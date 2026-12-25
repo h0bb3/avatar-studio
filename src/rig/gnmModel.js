@@ -2078,6 +2078,53 @@ export async function loadGnmModel(textures, onProgress) {
         const isBeard = n.includes('beard');
         const col = srcMat?.uniforms?.uColor?.value ?? (isBeard ? activeBeardColor : activeHairColor);
         const gray = srcMat?.uniforms?.uGray?.value ?? activeHairGray;
+        if (srcMat?.userData?.isSculptedHairCard || obj?.userData?.isSculptedHairCard) {
+          const colorTexImg = srcMat?.uniforms?.uColorTex?.value?.image || obj?.userData?.exportColorMap;
+          let bakedTex = null;
+          if (colorTexImg && (colorTexImg.width > 0 || colorTexImg.naturalWidth > 0)) {
+            const w = Math.min(512, colorTexImg.width || colorTexImg.naturalWidth);
+            const h = Math.min(512, colorTexImg.height || colorTexImg.naturalHeight);
+            const c = document.createElement('canvas');
+            c.width = w; c.height = h;
+            const ctx = c.getContext('2d');
+            ctx.drawImage(colorTexImg, 0, 0, w, h);
+            const imgData = ctx.getImageData(0, 0, w, h);
+            const d = imgData.data;
+            const cr = col.r ?? 0.25, cg = col.g ?? 0.18, cb = col.b ?? 0.14;
+            const gAmt = clamp(gray, 0, 1);
+            const linToSrgb = (v) => {
+              const x = clamp(v, 0, 1);
+              return x <= 0.0031308 ? x * 12.92 : 1.055 * Math.pow(x, 1 / 2.4) - 0.055;
+            };
+            for (let i = 0; i < d.length; i += 4) {
+              const lum = d[i] / 255;
+              const tr = cr * (1 - gAmt) + 0.50 * gAmt;
+              const tg = cg * (1 - gAmt) + 0.51 * gAmt;
+              const tb = cb * (1 - gAmt) + 0.53 * gAmt;
+              d[i] = Math.round(linToSrgb(tr * lum * 1.18) * 255);
+              d[i + 1] = Math.round(linToSrgb(tg * lum * 1.18) * 255);
+              d[i + 2] = Math.round(linToSrgb(tb * lum * 1.18) * 255);
+            }
+            ctx.putImageData(imgData, 0, 0);
+            bakedTex = new THREE.CanvasTexture(c);
+            bakedTex.colorSpace = THREE.SRGBColorSpace;
+            bakedTex.flipY = true;
+            bakedTex.needsUpdate = true;
+            tempTextures.push(bakedTex);
+          }
+          mat = new THREE.MeshStandardMaterial({
+            name: n,
+            map: bakedTex,
+            color: bakedTex ? new THREE.Color('#ffffff') : (col.isColor ? col.clone() : new THREE.Color(col)),
+            roughness: 0.58,
+            metalness: 0.0,
+            side: THREE.DoubleSide,
+            alphaTest: bakedTex ? 0.42 : 0.0,
+            transparent: false,
+          });
+          tempMaterials.push(mat);
+          return mat;
+        }
         const bakedHairTex = bakeHairAtlasTexture(col.isColor ? col : new THREE.Color(col), clamp(gray, 0, 1));
         mat = new THREE.MeshStandardMaterial({
           name: n,
@@ -2118,9 +2165,15 @@ export async function loadGnmModel(textures, onProgress) {
         }
         const clone = new THREE.Mesh(geom, toStandardMaterial(obj));
         clone.name = obj.name;
-        clone.position.copy(obj.position);
-        clone.quaternion.copy(obj.quaternion);
-        clone.scale.copy(obj.scale);
+        if (obj.userData?.isSculptedHairCard) {
+          obj.updateWorldMatrix(true, false);
+          clone.matrixAutoUpdate = true;
+          clone.applyMatrix4(obj.matrixWorld);
+        } else {
+          clone.position.copy(obj.position);
+          clone.quaternion.copy(obj.quaternion);
+          clone.scale.copy(obj.scale);
+        }
         if (dict && influences) {
           clone.morphTargetDictionary = dict;
           clone.morphTargetInfluences = influences;
@@ -2214,6 +2267,7 @@ export async function loadGnmModel(textures, onProgress) {
     update,
     getDeformedOrigVertices,
     getDeformedOrigNormals,
+    getBaseOrigVertices: () => basePos,
     getLandmarksWorld,
     getHeadMatrix,
     getDeformVersion: () => deformVersion,

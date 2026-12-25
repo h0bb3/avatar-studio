@@ -56,3 +56,38 @@ Third-Party Attributions & Modifications
    SHA-256: 64184e229b263107bc2b804c6625db1341ff2bb731874b0bcc2fe6544e0bc9ff
    Copyright Google LLC
    License: Apache License, Version 2.0
+
+4. MakeHuman Community Sculpted Hair & Beard Assets (public/assets/hair/)
+   Retargeted to Google GNM OpenXR Head v4 with Thin-Plate Spline warp, skull/ear
+   SDF clearance, UV-aligned tangents, sparse k=3 skinning weights, and normalized
+   512x512 luminance+alpha & tangent-space normal maps (scripts/build_hair_assets.py).
+
+   CC0 1.0 Universal (Public Domain Dedication):
+   - MakeHuman System Assets (`short01`, `short02`, `short04`, base mesh `base.obj`)
+     Author: MakeHuman System
+     Source: https://static.makehumancommunity.org/assets/assetpacks/makehuman_system_assets.html
+   - `toigo_curled_under_bob` (`classicBob`)
+     Author: MargaretToigo
+     Source: https://static.makehumancommunity.org/assets/assetpacks/hair01.html
+   - `rehmanpolanski_hair_bun_brown` (`highBun`)
+     Author: RehmanPolanski
+     Source: https://static.makehumancommunity.org/assets/assetpacks/hair01.html
+   - `grinsegold_beard_sigmund_wip` (`shortBoxed`)
+     Author: grinsegold
+     Source: https://static.makehumancommunity.org/assets/assetpacks/bodyparts05.html
+   - `culturalibre_faun_beard` (`goatee`)
+     Author: culturalibre
+     Source: https://static.makehumancommunity.org/assets/assetpacks/bodyparts05.html
+
+   Creative Commons Attribution 4.0 International (CC BY 4.0):
+   https://creativecommons.org/licenses/by/4.0/
+   - `elvs_short_daisy_hair` (`mediumWavy`) and `elvs_hazel_hair` (`longLayered`)
+     Author: Elvaerwyn
+     Source: https://static.makehumancommunity.org/assets/assetpacks/hair02.html
+     Changes: Retargeted to GNM Head v4, ear/skull clearance applied, textures
+     normalized to 512x512 recolorable luminance+alpha and tangent-space normals.
+   - `grinsegold_full_beard` (`fullBeard`) and `grinsegold_moustache` (`mustache`)
+     Author: grinsegold
+     Source: https://static.makehumancommunity.org/assets/assetpacks/bodyparts06.html
+     Changes: Retargeted to GNM Head v4, skin clearance applied, textures
+     normalized to 512x512 recolorable luminance+alpha and tangent-space normals.

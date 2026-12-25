@@ -492,12 +492,13 @@ async function init() {
   });
   studioScene.scene.add(gnmModel.group);
 
-  // Build anchored hair/brow/lash/beard system (82% -> 94%)
-  setProgress(86, 'Binding anchored hair, brows, lashes & beard…');
+  // Build sculpted hair-card + brow/lash/beard system (82% -> 94%)
+  setProgress(86, 'Loading sculpted hair, brows, lashes & beard…');
   hairSystem = createHairSystem(textures, gnmModel);
   if (hairSystem?.group) {
     studioScene.scene.add(hairSystem.group);
   }
+  await hairSystem.waitForReady?.();
 
   // Initialize expression map cleanly
   for (const name of gnmModel.expressionNames || []) {
@@ -614,7 +615,7 @@ async function init() {
         hs.style === 'buzz'
           ? Math.max(0.82, Math.min(1.0, (hs.density ?? 1.0) * 0.92))
           : 0.0,
-      hairlineTint: hs.style === 'bald' || hs.style === 'buzz' ? 0.0 : 1.0,
+      hairlineTint: hs.style === 'bald' || hs.style === 'buzz' ? 0.0 : 0.42,
     };
   }
 
@@ -1242,6 +1243,7 @@ async function init() {
     getIdentityState: () => ({ ...state.identity }),
     getAppearanceState: () => ({ ...state.appearance }),
     getHairState: () => ({ ...state.hair }),
+    waitForHairReady: () => hairSystem?.waitForReady?.() || Promise.resolve(),
     getStudioState: () => ({ ...state.studio }),
     getCameraState,
     getExpressions: () => ({ ...mergedExpr }),
@@ -1652,6 +1654,7 @@ async function init() {
       renderFrameNow(0);
     },
     getHairState: () => ({ ...state.hair }),
+    waitForHairReady: () => hairSystem?.waitForReady?.() || Promise.resolve(),
     getAppearanceState: () => ({ ...state.appearance }),
     uploadPhotos: (entries, opts) => uploadPhotos(entries, opts),
     fitAvatarFromPhotos: (opts) => fitAvatarFromPhotos(opts),
