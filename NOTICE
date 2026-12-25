@@ -1,0 +1,93 @@
+Avatar Studio
+Copyright 2026 h0bb3
+
+This repository contains software and derived 3D assets licensed under the Apache License, Version 2.0 (see LICENSE).
+
+Third-Party Attributions & Modifications
+========================================
+
+1. Google GNM (Generative aNthropometric Model) — OpenXR Head v4.0
+   Source: https://github.com/google/GNM
+   Weights: https://huggingface.co/google/gnm-v4 (v4_0/gnm_openxr_head.npz)
+   SHA-256: 92b12b276fa9612c529ff58ff68847691ba31ec3551f498f8f7e32a5dc544229
+   Copyright 2026 Google LLC
+   License: Apache License, Version 2.0
+
+   Modifications made by Avatar Studio (scripts/build_gnm_assets.py):
+   - Split per-corner triangle UVs into indexed render meshes partitioned by anatomical part
+     (`skin`, `eye_left_inner`, `eye_left_outer`, `eye_right_inner`, `eye_right_outer`,
+     `upper_teeth`, `lower_teeth`, `tongue`) in `public/assets/gnm_mesh.bin`.
+   - Added a procedural studio lower-bust pedestal cap closing the bottom neck ring.
+   - Selected and int16-quantized the top 64 head identity PCA modes plus float32
+     `joint_identity_basis` in `public/assets/gnm_identity.bin`.
+   - Sparsely encoded and int16-quantized all 68 OpenXR expression blendshapes in
+     `public/assets/gnm_expressions.bin`.
+   - Derived 25 bilaterally symmetric ridge-regressed semantic slider vectors in
+     `public/assets/semantic_sliders.json` and anatomical hair/beard/brow/lash anchor maps
+     in `public/assets/anchors.json`.
+   - Baked procedural anatomical UV mask textures under `public/assets/textures/`.
+
+2. GNM Tongue Animation Blendshapes (included within GNM OpenXR Head v4.0)
+   Copyright 2022 Salvador Medina
+   License: MIT License
+
+   Permission is hereby granted, free of charge, to any person obtaining a copy
+   of this software and associated documentation files (the "Software"), to deal
+   in the Software without restriction, including without limitation the rights
+   to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+   copies of the Software, and to permit persons to whom the Software is
+   furnished to do so, subject to the following conditions:
+
+   The above copyright notice and this permission notice shall be included in all
+   copies or substantial portions of the Software.
+
+   THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+   IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+   FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+   AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+   LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+   OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+   SOFTWARE.
+
+3. MediaPipe Tasks Vision & Face Landmarker Model (self-hosted in public/assets/mediapipe/)
+   Package: @mediapipe/tasks-vision (v1.5.0)
+   Model: face_landmarker.task (float16 v1)
+   Source: https://storage.googleapis.com/mediapipe-models/face_landmarker/face_landmarker/float16/1/face_landmarker.task
+   SHA-256: 64184e229b263107bc2b804c6625db1341ff2bb731874b0bcc2fe6544e0bc9ff
+   Copyright Google LLC
+   License: Apache License, Version 2.0
+
+4. MakeHuman Community Sculpted Hair & Beard Assets (public/assets/hair/)
+   Retargeted to Google GNM OpenXR Head v4 with Thin-Plate Spline warp, skull/ear
+   SDF clearance, UV-aligned tangents, sparse k=3 skinning weights, and normalized
+   512x512 luminance+alpha & tangent-space normal maps (scripts/build_hair_assets.py).
+
+   CC0 1.0 Universal (Public Domain Dedication):
+   - MakeHuman System Assets (`short01`, `short02`, `short04`, base mesh `base.obj`)
+     Author: MakeHuman System
+     Source: https://static.makehumancommunity.org/assets/assetpacks/makehuman_system_assets.html
+   - `toigo_curled_under_bob` (`classicBob`)
+     Author: MargaretToigo
+     Source: https://static.makehumancommunity.org/assets/assetpacks/hair01.html
+   - `rehmanpolanski_hair_bun_brown` (`highBun`)
+     Author: RehmanPolanski
+     Source: https://static.makehumancommunity.org/assets/assetpacks/hair01.html
+   - `grinsegold_beard_sigmund_wip` (`shortBoxed`)
+     Author: grinsegold
+     Source: https://static.makehumancommunity.org/assets/assetpacks/bodyparts05.html
+   - `culturalibre_faun_beard` (`goatee`)
+     Author: culturalibre
+     Source: https://static.makehumancommunity.org/assets/assetpacks/bodyparts05.html
+
+   Creative Commons Attribution 4.0 International (CC BY 4.0):
+   https://creativecommons.org/licenses/by/4.0/
+   - `elvs_short_daisy_hair` (`mediumWavy`) and `elvs_hazel_hair` (`longLayered`)
+     Author: Elvaerwyn
+     Source: https://static.makehumancommunity.org/assets/assetpacks/hair02.html
+     Changes: Retargeted to GNM Head v4, ear/skull clearance applied, textures
+     normalized to 512x512 recolorable luminance+alpha and tangent-space normals.
+   - `grinsegold_full_beard` (`fullBeard`) and `grinsegold_moustache` (`mustache`)
+     Author: grinsegold
+     Source: https://static.makehumancommunity.org/assets/assetpacks/bodyparts06.html
+     Changes: Retargeted to GNM Head v4, skin clearance applied, textures
+     normalized to 512x512 recolorable luminance+alpha and tangent-space normals.

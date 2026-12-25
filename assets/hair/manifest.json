@@ -1,0 +1,262 @@
+{
+  "version": 1,
+  "tpsRmsMm": 1.942,
+  "hair": [
+    {
+      "id": "shortTextured",
+      "kind": "hair",
+      "label": "Short Textured",
+      "bin": "shortTextured.bin",
+      "colorMap": "textures/shortTextured_color.png",
+      "normalMap": "textures/shortTextured_normal.png",
+      "texSize": [
+        512,
+        512
+      ],
+      "numVerts": 2061,
+      "numTris": 3344,
+      "earPenetrationCount": 0,
+      "triMidUnder3mm": 0,
+      "maxAbsX": 0.0836,
+      "binBytes": 151444,
+      "texBytes": 503903,
+      "author": "MakeHuman System",
+      "license": "CC0-1.0",
+      "source": "https://static.makehumancommunity.org/assets/assetpacks/makehuman_system_assets.html",
+      "origObj": "hair/short02/short02.obj"
+    },
+    {
+      "id": "sweptBack",
+      "kind": "hair",
+      "label": "Swept Back",
+      "bin": "sweptBack.bin",
+      "colorMap": "textures/sweptBack_color.png",
+      "normalMap": "textures/sweptBack_normal.png",
+      "texSize": [
+        512,
+        512
+      ],
+      "numVerts": 991,
+      "numTris": 1050,
+      "earPenetrationCount": 0,
+      "triMidUnder3mm": 0,
+      "maxAbsX": 0.0834,
+      "binBytes": 66136,
+      "texBytes": 828965,
+      "author": "MakeHuman System",
+      "license": "CC0-1.0",
+      "source": "https://static.makehumancommunity.org/assets/assetpacks/makehuman_system_assets.html",
+      "origObj": "hair/short04/short04.obj"
+    },
+    {
+      "id": "sidePart",
+      "kind": "hair",
+      "label": "Side Part",
+      "bin": "sidePart.bin",
+      "colorMap": "textures/sidePart_color.png",
+      "normalMap": "textures/sidePart_normal.png",
+      "texSize": [
+        512,
+        512
+      ],
+      "numVerts": 3177,
+      "numTris": 3678,
+      "earPenetrationCount": 0,
+      "triMidUnder3mm": 0,
+      "maxAbsX": 0.0835,
+      "binBytes": 215716,
+      "texBytes": 952586,
+      "author": "MakeHuman System",
+      "license": "CC0-1.0",
+      "source": "https://static.makehumancommunity.org/assets/assetpacks/makehuman_system_assets.html",
+      "origObj": "hair/short01/short01.obj"
+    },
+    {
+      "id": "classicBob",
+      "kind": "hair",
+      "label": "Classic Bob",
+      "bin": "classicBob.bin",
+      "colorMap": "textures/classicBob_color.png",
+      "normalMap": "textures/classicBob_normal.png",
+      "texSize": [
+        512,
+        512
+      ],
+      "numVerts": 1517,
+      "numTris": 2852,
+      "earPenetrationCount": 0,
+      "triMidUnder3mm": 0,
+      "maxAbsX": 0.1002,
+      "binBytes": 116164,
+      "texBytes": 796156,
+      "author": "MargaretToigo",
+      "license": "CC0-1.0",
+      "source": "https://static.makehumancommunity.org/assets/assetpacks/hair01.html",
+      "origObj": "hair/toigo_curled_under_bob/bob_curled_under.obj"
+    },
+    {
+      "id": "mediumWavy",
+      "kind": "hair",
+      "label": "Medium Wavy",
+      "bin": "mediumWavy.bin",
+      "colorMap": "textures/mediumWavy_color.png",
+      "normalMap": "textures/mediumWavy_normal.png",
+      "texSize": [
+        512,
+        512
+      ],
+      "numVerts": 3673,
+      "numTris": 3571,
+      "earPenetrationCount": 0,
+      "triMidUnder3mm": 0,
+      "maxAbsX": 0.1166,
+      "binBytes": 241216,
+      "texBytes": 756247,
+      "author": "Elvaerwyn",
+      "license": "CC-BY-4.0",
+      "source": "https://static.makehumancommunity.org/assets/assetpacks/hair02.html",
+      "origObj": "hair/elvs_short_daisy_hair/elvs_short_daisyh1.obj"
+    },
+    {
+      "id": "longLayered",
+      "kind": "hair",
+      "label": "Long Layered",
+      "bin": "longLayered.bin",
+      "colorMap": "textures/longLayered_color.png",
+      "normalMap": "textures/longLayered_normal.png",
+      "texSize": [
+        512,
+        512
+      ],
+      "numVerts": 4891,
+      "numTris": 4181,
+      "earPenetrationCount": 0,
+      "triMidUnder3mm": 0,
+      "maxAbsX": 0.2221,
+      "binBytes": 314308,
+      "texBytes": 705713,
+      "author": "Elvaerwyn",
+      "license": "CC-BY-4.0",
+      "source": "https://static.makehumancommunity.org/assets/assetpacks/hair02.html",
+      "origObj": "hair/elvs_hazel_hair/elvs_hazel_hair.obj"
+    },
+    {
+      "id": "highBun",
+      "kind": "hair",
+      "label": "High Bun",
+      "bin": "highBun.bin",
+      "colorMap": "textures/highBun_color.png",
+      "normalMap": "textures/highBun_normal.png",
+      "texSize": [
+        512,
+        512
+      ],
+      "numVerts": 2756,
+      "numTris": 4432,
+      "earPenetrationCount": 0,
+      "triMidUnder3mm": 0,
+      "maxAbsX": 0.0834,
+      "binBytes": 202024,
+      "texBytes": 841749,
+      "author": "RehmanPolanski",
+      "license": "CC0-1.0",
+      "source": "https://static.makehumancommunity.org/assets/assetpacks/hair01.html",
+      "origObj": "hair/rehmanpolanski_hair_bun_brown/hair_bun_brown.obj"
+    }
+  ],
+  "beards": [
+    {
+      "id": "shortBoxed",
+      "kind": "beard",
+      "label": "Short Boxed",
+      "bin": "shortBoxed.bin",
+      "colorMap": "textures/shortBoxed_color.png",
+      "normalMap": "textures/shortBoxed_normal.png",
+      "texSize": [
+        512,
+        512
+      ],
+      "numVerts": 535,
+      "numTris": 878,
+      "earPenetrationCount": 0,
+      "triMidUnder3mm": 0,
+      "maxAbsX": 0.0764,
+      "binBytes": 39448,
+      "texBytes": 586141,
+      "author": "grinsegold",
+      "license": "CC0-1.0",
+      "source": "https://static.makehumancommunity.org/assets/assetpacks/bodyparts05.html",
+      "origObj": "clothes/grinsegold_beard_sigmund_wip/beard_sigmund.obj"
+    },
+    {
+      "id": "fullBeard",
+      "kind": "beard",
+      "label": "Full Beard",
+      "bin": "fullBeard.bin",
+      "colorMap": "textures/fullBeard_color.png",
+      "normalMap": "textures/fullBeard_normal.png",
+      "texSize": [
+        512,
+        512
+      ],
+      "numVerts": 445,
+      "numTris": 748,
+      "earPenetrationCount": 0,
+      "triMidUnder3mm": 0,
+      "maxAbsX": 0.0758,
+      "binBytes": 33028,
+      "texBytes": 391062,
+      "author": "grinsegold",
+      "license": "CC-BY-4.0",
+      "source": "https://static.makehumancommunity.org/assets/assetpacks/bodyparts06.html",
+      "origObj": "clothes/grinsegold_full_beard/full_beard.obj"
+    },
+    {
+      "id": "goatee",
+      "kind": "beard",
+      "label": "Goatee",
+      "bin": "goatee.bin",
+      "colorMap": "textures/goatee_color.png",
+      "normalMap": "textures/goatee_normal.png",
+      "texSize": [
+        512,
+        512
+      ],
+      "numVerts": 4240,
+      "numTris": 6380,
+      "earPenetrationCount": 0,
+      "triMidUnder3mm": 0,
+      "maxAbsX": 0.0411,
+      "binBytes": 305536,
+      "texBytes": 148721,
+      "author": "culturalibre",
+      "license": "CC0-1.0",
+      "source": "https://static.makehumancommunity.org/assets/assetpacks/bodyparts05.html",
+      "origObj": "clothes/culturalibre_faun_beard/faun_beard.obj"
+    },
+    {
+      "id": "mustache",
+      "kind": "beard",
+      "label": "Mustache",
+      "bin": "mustache.bin",
+      "colorMap": "textures/mustache_color.png",
+      "normalMap": "textures/mustache_normal.png",
+      "texSize": [
+        512,
+        512
+      ],
+      "numVerts": 93,
+      "numTris": 120,
+      "earPenetrationCount": 0,
+      "triMidUnder3mm": 0,
+      "maxAbsX": 0.0368,
+      "binBytes": 6484,
+      "texBytes": 228396,
+      "author": "grinsegold",
+      "license": "CC-BY-4.0",
+      "source": "https://static.makehumancommunity.org/assets/assetpacks/bodyparts06.html",
+      "origObj": "clothes/grinsegold_moustache/moustache.obj"
+    }
+  ],
+  "totalBytes": 8431143
+}
