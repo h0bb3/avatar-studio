@@ -5,7 +5,7 @@
 
 import { INSTRUCTIONS, READS, TOOLS } from './schema.js';
 
-export const HOME_URL = 'https://avatar-studio.vibedit.app/';
+export const HOME_URL = 'https://h0bb3.github.io/avatar-studio/';
 export const DEFAULT_PUBLIC_URL = 'wss://vibedit.app/AvatarStudio/ws';
 
 /**

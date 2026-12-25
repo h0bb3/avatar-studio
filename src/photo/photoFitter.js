@@ -151,8 +151,8 @@ export function evaluateLandmarks3D(lmBasis, theta, out = new Float64Array(lmBas
   return out;
 }
 
-/** Initial weak-perspective pose from 2D-3D landmark correspondences. */
-function initPose(obsList, coords3D, yawInit = 0, pivot = HEAD_PIVOT) {
+/** Initial camera pose (with optional inverse depth `invD`) from 2D-3D landmark correspondences. */
+function initPose(obsList, coords3D, yawInit = 0, pivot = HEAD_PIVOT, invDInit = 1.35) {
   let sumX = 0;
   let sumY = 0;
   let sumW = 0;
@@ -167,12 +167,14 @@ function initPose(obsList, coords3D, yawInit = 0, pivot = HEAD_PIVOT) {
     const pz = coords3D[l3 + 2] - pivot[2];
     const rx = R[0] * px + R[1] * py + R[2] * pz;
     const ry = R[3] * px + R[4] * py + R[5] * pz;
+    const rz = R[6] * px + R[7] * py + R[8] * pz;
+    const pf = invDInit > 0 ? 1 / Math.max(0.25, 1 - rz * invDInit) : 1;
     const w = obs.weight;
     sumX += obs.x * w;
     sumY += obs.y * w;
     sumW += w;
-    sumRx += rx * w;
-    sumRy += ry * w;
+    sumRx += rx * pf * w;
+    sumRy += ry * pf * w;
   }
 
   const meanX = sumW > 0 ? sumX / sumW : 0;
@@ -189,8 +191,10 @@ function initPose(obsList, coords3D, yawInit = 0, pivot = HEAD_PIVOT) {
     const pz = coords3D[l3 + 2] - pivot[2];
     const rx = R[0] * px + R[1] * py + R[2] * pz;
     const ry = R[3] * px + R[4] * py + R[5] * pz;
+    const rz = R[6] * px + R[7] * py + R[8] * pz;
+    const pf = invDInit > 0 ? 1 / Math.max(0.25, 1 - rz * invDInit) : 1;
     var2D += obs.weight * ((obs.x - meanX) ** 2 + (obs.y - meanY) ** 2);
-    var3D += obs.weight * ((rx - meanRx) ** 2 + (ry - meanRy) ** 2);
+    var3D += obs.weight * ((rx * pf - meanRx) ** 2 + (ry * pf - meanRy) ** 2);
   }
   const scale = var3D > 1e-8 ? Math.sqrt(var2D / var3D) : 2000;
   return {
@@ -200,12 +204,14 @@ function initPose(obsList, coords3D, yawInit = 0, pivot = HEAD_PIVOT) {
     roll: 0,
     tx: meanX - scale * meanRx,
     ty: meanY + scale * meanRy,
+    invD: invDInit,
   };
 }
 
 /** Total weighted Huber loss for one photo's pose against 3D landmarks. */
-function evalPoseLoss(obsList, coords3D, pose, huberDeltaPx, pivot = HEAD_PIVOT) {
+function evalPoseLoss(obsList, coords3D, pose, huberDeltaPx, pivot = HEAD_PIVOT, invDPrior = 1.35, invDReg = 0) {
   const R = buildRotationYXZ(pose.yaw, pose.pitch, pose.roll);
+  const invD = pose.invD || 0;
   const s = pose.scale;
   let loss = 0;
   for (const obs of obsList) {
@@ -215,36 +221,46 @@ function evalPoseLoss(obsList, coords3D, pose, huberDeltaPx, pivot = HEAD_PIVOT)
     const pz = coords3D[l3 + 2] - pivot[2];
     const rx = R[0] * px + R[1] * py + R[2] * pz;
     const ry = R[3] * px + R[4] * py + R[5] * pz;
-    const ex = s * rx + pose.tx - obs.x;
-    const ey = -s * ry + pose.ty - obs.y;
+    const rz = R[6] * px + R[7] * py + R[8] * pz;
+    const pf = invD > 0 ? 1 / Math.max(0.25, 1 - rz * invD) : 1;
+    const ex = s * pf * rx + pose.tx - obs.x;
+    const ey = -s * pf * ry + pose.ty - obs.y;
     const r = Math.hypot(ex, ey);
     if (r <= huberDeltaPx) loss += 0.5 * obs.weight * r * r;
     else loss += obs.weight * huberDeltaPx * (r - 0.5 * huberDeltaPx);
+  }
+  if (invDReg > 0) {
+    const normRef = (s * 0.12) ** 2;
+    loss += 0.5 * invDReg * normRef * (invD - invDPrior) ** 2;
   }
   return loss;
 }
 
 /**
- * Refine weak-perspective pose `[scale, yaw, pitch, roll, tx, ty]` with
- * Levenberg-Marquardt using numerical angle Jacobians and exact scale/tx/ty Jacobians.
+ * Refine pose `[scale, yaw, pitch, roll, tx, ty, (invD)]` with
+ * Levenberg-Marquardt using numerical angle Jacobians and exact scale/tx/ty/invD Jacobians.
  */
 export function solveWeakPerspectivePose(obsList, coords3D, initialPose, opts = {}) {
   const maxIter = opts.maxIter ?? 8;
   const pivot = opts.pivot || HEAD_PIVOT;
   const huberDelta = opts.huberDeltaPx ?? Math.max(4, initialPose.scale * 0.012);
-  let pose = { ...initialPose };
+  const fitInvD = opts.fitInvD === true;
+  const invDPrior = opts.invDPrior ?? 1.35;
+  const invDReg = fitInvD ? (opts.invDReg ?? 5e-4) : 0;
+  const dim = fitInvD ? 7 : 6;
+  let pose = { ...initialPose, invD: initialPose.invD ?? 0 };
   let lambda = 1e-2;
   const epsAngle = 1e-4;
-  const JtJ = new Float64Array(36);
-  const Jtr = new Float64Array(6);
+  const JtJ = new Float64Array(dim * dim);
+  const Jtr = new Float64Array(dim);
   const rotBase = new Float64Array(9);
   const rotY = new Float64Array(9);
   const rotP = new Float64Array(9);
   const rotR = new Float64Array(9);
-  const jx = new Float64Array(6);
-  const jy = new Float64Array(6);
+  const jx = new Float64Array(dim);
+  const jy = new Float64Array(dim);
 
-  let currentLoss = evalPoseLoss(obsList, coords3D, pose, huberDelta, pivot);
+  let currentLoss = evalPoseLoss(obsList, coords3D, pose, huberDelta, pivot, invDPrior, invDReg);
 
   for (let iter = 0; iter < maxIter; iter++) {
     JtJ.fill(0);
@@ -254,6 +270,9 @@ export function solveWeakPerspectivePose(obsList, coords3D, initialPose, opts = 
     buildRotationYXZ(pose.yaw, pose.pitch + epsAngle, pose.roll, rotP);
     buildRotationYXZ(pose.yaw, pose.pitch, pose.roll + epsAngle, rotR);
     const s = pose.scale;
+    const invD = pose.invD || 0;
+    const normSpan = Math.max(1e-6, s * 0.12);
+    const ns = 1 / normSpan;
 
     for (const obs of obsList) {
       const l3 = obs.idx * 3;
@@ -263,54 +282,75 @@ export function solveWeakPerspectivePose(obsList, coords3D, initialPose, opts = 
 
       const rx = rotBase[0] * px + rotBase[1] * py + rotBase[2] * pz;
       const ry = rotBase[3] * px + rotBase[4] * py + rotBase[5] * pz;
+      const rz = rotBase[6] * px + rotBase[7] * py + rotBase[8] * pz;
+      const pf = invD > 0 ? 1 / Math.max(0.25, 1 - rz * invD) : 1;
 
-      const ex = s * rx + pose.tx - obs.x;
-      const ey = -s * ry + pose.ty - obs.y;
-      const errMag = Math.hypot(ex, ey);
-      const w = obs.weight * huberWeight(errMag, huberDelta);
+      const x0 = s * pf * rx;
+      const y0 = -s * pf * ry;
+      const ex = (x0 + pose.tx - obs.x) * ns;
+      const ey = (y0 + pose.ty - obs.y) * ns;
+      const errPx = Math.hypot(ex, ey) * normSpan;
+      const w = obs.weight * huberWeight(errPx, huberDelta);
 
       // Finite differences wrt [yaw, pitch, roll]
       const ryx = rotY[0] * px + rotY[1] * py + rotY[2] * pz;
       const ryy = rotY[3] * px + rotY[4] * py + rotY[5] * pz;
+      const ryz = rotY[6] * px + rotY[7] * py + rotY[8] * pz;
+      const pfy = invD > 0 ? 1 / Math.max(0.25, 1 - ryz * invD) : 1;
+
       const rpx = rotP[0] * px + rotP[1] * py + rotP[2] * pz;
       const rpy = rotP[3] * px + rotP[4] * py + rotP[5] * pz;
+      const rpz = rotP[6] * px + rotP[7] * py + rotP[8] * pz;
+      const pfp = invD > 0 ? 1 / Math.max(0.25, 1 - rpz * invD) : 1;
+
       const rrx = rotR[0] * px + rotR[1] * py + rotR[2] * pz;
       const rry = rotR[3] * px + rotR[4] * py + rotR[5] * pz;
+      const rrz = rotR[6] * px + rotR[7] * py + rotR[8] * pz;
+      const pfr = invD > 0 ? 1 / Math.max(0.25, 1 - rrz * invD) : 1;
 
       // Normalized scale parameter: delta_log_s -> ds = s * d_ls
-      jx[0] = s * rx;
-      jy[0] = -s * ry;
-      jx[1] = s * (ryx - rx) / epsAngle;
-      jy[1] = -s * (ryy - ry) / epsAngle;
-      jx[2] = s * (rpx - rx) / epsAngle;
-      jy[2] = -s * (rpy - ry) / epsAngle;
-      jx[3] = s * (rrx - rx) / epsAngle;
-      jy[3] = -s * (rry - ry) / epsAngle;
-      jx[4] = 1;
+      jx[0] = x0 * ns;
+      jy[0] = y0 * ns;
+      jx[1] = (s * pfy * ryx - x0) * (ns / epsAngle);
+      jy[1] = (-s * pfy * ryy - y0) * (ns / epsAngle);
+      jx[2] = (s * pfp * rpx - x0) * (ns / epsAngle);
+      jy[2] = (-s * pfp * rpy - y0) * (ns / epsAngle);
+      jx[3] = (s * pfr * rrx - x0) * (ns / epsAngle);
+      jy[3] = (-s * pfr * rry - y0) * (ns / epsAngle);
+      jx[4] = ns;
       jy[4] = 0;
       jx[5] = 0;
-      jy[5] = 1;
+      jy[5] = ns;
+      if (fitInvD) {
+        const dpf = pf * pf * rz;
+        jx[6] = rx * dpf / 0.12;
+        jy[6] = -ry * dpf / 0.12;
+      }
 
-      for (let a = 0; a < 6; a++) {
+      for (let a = 0; a < dim; a++) {
         Jtr[a] -= w * (jx[a] * ex + jy[a] * ey);
-        const row = a * 6;
-        for (let b = a; b < 6; b++) {
+        const row = a * dim;
+        for (let b = a; b < dim; b++) {
           JtJ[row + b] += w * (jx[a] * jx[b] + jy[a] * jy[b]);
         }
       }
     }
 
-    for (let a = 0; a < 6; a++) {
-      for (let b = 0; b < a; b++) JtJ[a * 6 + b] = JtJ[b * 6 + a];
+    for (let a = 0; a < dim; a++) {
+      for (let b = 0; b < a; b++) JtJ[a * dim + b] = JtJ[b * dim + a];
+    }
+    if (fitInvD && invDReg > 0) {
+      Jtr[6] -= invDReg * (invD - invDPrior);
+      JtJ[6 * dim + 6] += invDReg;
     }
 
     // Damped LM step with diagonal scaling
     const A = new Float64Array(JtJ);
-    for (let a = 0; a < 6; a++) {
-      const d = A[a * 6 + a];
-      A[a * 6 + a] = d + lambda * Math.max(d, 1e-4);
+    for (let a = 0; a < dim; a++) {
+      const d = A[a * dim + a];
+      A[a * dim + a] = d + lambda * Math.max(d, 1e-4);
     }
-    const step = solveLinearSystem(A, Jtr, 6);
+    const step = solveLinearSystem(A, Jtr, dim);
     const cand = {
       scale: clamp(pose.scale * Math.exp(clamp(step[0], -0.4, 0.4)), 10, 1e6),
       yaw: clamp(pose.yaw + clamp(step[1], -0.45, 0.45), -1.48, 1.48),
@@ -318,9 +358,10 @@ export function solveWeakPerspectivePose(obsList, coords3D, initialPose, opts = 
       roll: clamp(pose.roll + clamp(step[3], -0.35, 0.35), -0.95, 0.95),
       tx: pose.tx + step[4],
       ty: pose.ty + step[5],
+      invD: fitInvD ? clamp(invD + clamp(step[6], -0.4, 0.4), 0, 2.8) : invD,
     };
 
-    const candLoss = evalPoseLoss(obsList, coords3D, cand, huberDelta, pivot);
+    const candLoss = evalPoseLoss(obsList, coords3D, cand, huberDelta, pivot, invDPrior, invDReg);
     if (candLoss < currentLoss) {
       const imp = (currentLoss - candLoss) / Math.max(1e-9, currentLoss);
       pose = cand;
@@ -490,17 +531,21 @@ export function estimateAppearanceFromPhotos(photos) {
   const skinRgb = avg(skinSamples, null);
   let skinTone = 0.36;
   let skinUndertone = 'neutral';
+  let cheekHex = null;
   if (skinRgb) {
+    cheekHex = rgbToHex(skinRgb[0], skinRgb[1], skinRgb[2]);
     const linR = srgbToLinear(skinRgb[0]);
     const linG = srgbToLinear(skinRgb[1]);
     const linB = srgbToLinear(skinRgb[2]);
     const lum = 0.2126 * linR + 0.7152 * linG + 0.0722 * linB;
-    // Map linear luminance [0.028 .. 0.76] onto Fitzpatrick scale [1.0 .. 0.0]
-    skinTone = clamp(1 - (Math.pow(clamp(lum, 0.01, 0.9), 0.45) - 0.22) / 0.66, 0, 1);
+    // Calibrated against Avatar Studio skinShader.js rendered Fitzpatrick I-VI cheek luminance
+    // (sRGB I~0.88 -> lin 0.75, III~0.68 -> lin 0.42, V~0.42 -> lin 0.15, VI~0.24 -> lin 0.047)
+    const sLum = Math.pow(clamp(lum, 0.008, 0.92), 1 / 2.2);
+    skinTone = clamp((0.91 - sLum) / 0.70, 0, 1);
     const rg = linR / Math.max(0.01, linG);
     const gb = linG / Math.max(0.01, linB);
-    if (gb > 1.42 && rg < 1.38) skinUndertone = 'olive';
-    else if (gb > 1.35 && rg >= 1.25) skinUndertone = 'warm';
+    if (gb > 1.44 && rg < 1.38) skinUndertone = 'olive';
+    else if (gb > 1.32 && rg >= 1.22) skinUndertone = 'warm';
     else if (rg > 1.15 && gb < 1.18) skinUndertone = 'cool';
     else skinUndertone = 'neutral';
   }
@@ -512,6 +557,8 @@ export function estimateAppearanceFromPhotos(photos) {
   return {
     skinTone: Number(skinTone.toFixed(3)),
     skinUndertone,
+    cheekColor: cheekHex,
+    cheekRgb: skinRgb ? skinRgb.map((v) => Math.round(v)) : null,
     eyeColor: rgbToHex(eyeRgb[0], eyeRgb[1], eyeRgb[2]),
     lipColor: rgbToHex(lipRgb[0], lipRgb[1], lipRgb[2]),
     hairColor: rgbToHex(hairRgb[0], hairRgb[1], hairRgb[2]),
@@ -541,18 +588,32 @@ export function fitPhotos(photos, gnmData, options = {}) {
   const sliderDefs = gnmData.sliderDefs;
   const numSliders = sliderDefs.length;
   const pivot = options.pivot || HEAD_PIVOT;
-  const iterations = options.iterations ?? 16;
-  const lambdaPrior = options.lambdaPrior ?? 1.5e-5;
+  const iterations = options.iterations ?? 18;
+  const lambdaPrior = options.lambdaPrior ?? 1.2e-4;
   const lmDamp = options.lmDamp ?? 1e-5;
   const huberScaleFrac = options.huberScaleFrac ?? 0.055; // fraction of face span in normalized units
+  const minLandmarks = options.minLandmarks ?? 8;
+  const maxPerPhotoError = options.maxPerPhotoError ?? 0.055;
+  const maxGlobalError = options.maxGlobalError ?? 0.055;
+  const maxSaturatedSliders = options.maxSaturatedSliders ?? 10;
+  // Adaptive pinhole perspective (1 / cameraDistance in meters). Pass options.invD = 0 for strict weak-perspective.
+  const fitInvD = options.invD === undefined;
+  const initInvD = fitInvD ? (options.invDPrior ?? 1.35) : Math.max(0, Number(options.invD) || 0);
+  const invDPrior = options.invDPrior ?? 1.35;
+  const invDReg = options.invDReg ?? 5e-4;
 
   const landmarkDefs = gnmData.landmarkDefs || ALL_LANDMARKS;
   const lmBasis = buildLandmarkBasis(gnmData, landmarkDefs);
 
-  // Build normalized observation list per photo
-  const photoObs = [];
-  const usedNames = new Set();
-  for (const p of activePhotos) {
+  // Build normalized observation list per photo, gating out undetected or sparse photos
+  const initialObs = [];
+  const rejectedPhotos = [];
+  for (let pIdx = 0; pIdx < activePhotos.length; pIdx++) {
+    const p = activePhotos[pIdx];
+    if (p.detected === false || p.confidence === 0) {
+      rejectedPhotos.push({ index: pIdx, name: p.name || `photo-${pIdx + 1}`, reason: p.reason || 'No face detected' });
+      continue;
+    }
     const pWeight = p.weight !== undefined ? Math.max(0.05, Number(p.weight)) : 1.0;
     const obs = [];
     for (const lm of p.landmarks2D || []) {
@@ -563,14 +624,49 @@ export function fitPhotos(photos, gnmData, options = {}) {
       const w = (lm.weight !== undefined ? Math.max(0, Number(lm.weight)) : def?.weight ?? 1.0) * pWeight;
       if (w <= 0) continue;
       obs.push({ idx, name: lm.name, x: Number(lm.x), y: Number(lm.y), weight: w });
-      usedNames.add(lm.name);
     }
-    if (obs.length >= 4) {
-      photoObs.push({ photo: p, obs });
+    if (obs.length < minLandmarks) {
+      rejectedPhotos.push({
+        index: pIdx,
+        name: p.name || `photo-${pIdx + 1}`,
+        reason: `Only ${obs.length} recognized landmarks (need >= ${minLandmarks}).`,
+      });
+      continue;
     }
+    initialObs.push({ origIndex: pIdx, photo: p, obs });
   }
-  if (!photoObs.length) {
-    throw new Error('fitPhotos: no photo has at least 4 recognized landmarks');
+
+  if (!initialObs.length) {
+    const emptySliders = {};
+    for (const def of sliderDefs) emptySliders[def.id] = 0;
+    return {
+      sliders: emptySliders,
+      appearance: null,
+      poses: activePhotos.map(() => null),
+      residuals: activePhotos.map(() => []),
+      normalizedError: Infinity,
+      perPhotoErrors: activePhotos.map(() => Infinity),
+      acceptedPhotoIndices: [],
+      rejectedPhotos,
+      saturatedCount: 0,
+      landmarksUsed: 0,
+      canonicalCount: CANONICAL_LANDMARKS.length,
+      iterations: 0,
+      quality: {
+        status: 'rejected',
+        normalizedError: Infinity,
+        saturatedCount: 0,
+        acceptedCount: 0,
+        rejectedCount: rejectedPhotos.length,
+        warnings: ['No photo contained a valid face with enough landmarks.'],
+      },
+    };
+  }
+
+  let photoObs = initialObs;
+  const usedNames = new Set();
+  for (const item of photoObs) {
+    for (const o of item.obs) usedNames.add(o.name);
   }
 
   // Initialize theta = 0 and per-photo poses
@@ -587,15 +683,15 @@ export function fitPhotos(photos, gnmData, options = {}) {
   const coords3D = evaluateLandmarks3D(lmBasis, theta);
   const poses = photoObs.map(({ photo, obs }) => {
     const yawSeed = Number.isFinite(photo.yawEst) ? Number(photo.yawEst) : 0;
-    let bestPose = initPose(obs, coords3D, yawSeed, pivot);
-    bestPose = solveWeakPerspectivePose(obs, coords3D, bestPose, { maxIter: 10, pivot });
+    let bestPose = initPose(obs, coords3D, yawSeed, pivot, initInvD);
+    bestPose = solveWeakPerspectivePose(obs, coords3D, bestPose, { maxIter: 10, pivot, fitInvD, invDPrior, invDReg });
     // Multi-angle seed fallback if yawEst was omitted (tests frontal, ±35°, ±60°)
     if (!Number.isFinite(photo.yawEst)) {
-      let bestLoss = evalPoseLoss(obs, coords3D, bestPose, bestPose.scale * 0.02, pivot);
+      let bestLoss = evalPoseLoss(obs, coords3D, bestPose, bestPose.scale * 0.02, pivot, invDPrior, fitInvD ? invDReg : 0);
       for (const yCand of [-0.95, -0.52, 0.52, 0.95]) {
-        let pCand = initPose(obs, coords3D, yCand, pivot);
-        pCand = solveWeakPerspectivePose(obs, coords3D, pCand, { maxIter: 8, pivot });
-        const loss = evalPoseLoss(obs, coords3D, pCand, pCand.scale * 0.02, pivot);
+        let pCand = initPose(obs, coords3D, yCand, pivot, initInvD);
+        pCand = solveWeakPerspectivePose(obs, coords3D, pCand, { maxIter: 8, pivot, fitInvD, invDPrior, invDReg });
+        const loss = evalPoseLoss(obs, coords3D, pCand, pCand.scale * 0.02, pivot, invDPrior, fitInvD ? invDReg : 0);
         if (loss < bestLoss) {
           bestLoss = loss;
           bestPose = pCand;
@@ -631,8 +727,11 @@ export function fitPhotos(photos, gnmData, options = {}) {
         const pz = p3[l3 + 2] - pivot[2];
         const rx = rot[0] * px + rot[1] * py + rot[2] * pz;
         const ry = rot[3] * px + rot[4] * py + rot[5] * pz;
-        const ex = (pose.scale * rx + pose.tx - o.x) * normScale;
-        const ey = (-pose.scale * ry + pose.ty - o.y) * normScale;
+        const rz = rot[6] * px + rot[7] * py + rot[8] * pz;
+        const invD = pose.invD || 0;
+        const pf = invD > 0 ? 1 / Math.max(0.25, 1 - rz * invD) : 1;
+        const ex = (pose.scale * pf * rx + pose.tx - o.x) * normScale;
+        const ey = (-pose.scale * pf * ry + pose.ty - o.y) * normScale;
         const r = Math.hypot(ex, ey);
         if (r <= huberScaleFrac) dataLoss += 0.5 * o.weight * r * r;
         else dataLoss += o.weight * huberScaleFrac * (r - 0.5 * huberScaleFrac);
@@ -652,13 +751,16 @@ export function fitPhotos(photos, gnmData, options = {}) {
     actualIters = outer + 1;
     evaluateLandmarks3D(lmBasis, theta, coords3D);
 
-    // (a) Update per-photo weak-perspective pose
+    // (a) Update per-photo camera pose (including adaptive pinhole perspective invD)
     for (let i = 0; i < photoObs.length; i++) {
       const huberPx = poses[i].scale * faceSpan3D * huberScaleFrac;
       poses[i] = solveWeakPerspectivePose(photoObs[i].obs, coords3D, poses[i], {
         maxIter: outer < 3 ? 10 : 6,
         huberDeltaPx: huberPx,
         pivot,
+        fitInvD,
+        invDPrior,
+        invDReg,
       });
     }
 
@@ -680,21 +782,29 @@ export function fitPhotos(photos, gnmData, options = {}) {
         const pz = coords3D[l3 + 2] - pivot[2];
         const rx = rot[0] * px + rot[1] * py + rot[2] * pz;
         const ry = rot[3] * px + rot[4] * py + rot[5] * pz;
-        const ex = (pose.scale * rx + pose.tx - o.x) * normScale;
-        const ey = (-pose.scale * ry + pose.ty - o.y) * normScale;
+        const rz = rot[6] * px + rot[7] * py + rot[8] * pz;
+        const invD = pose.invD || 0;
+        const pf = invD > 0 ? 1 / Math.max(0.25, 1 - rz * invD) : 1;
+        const ex = (pose.scale * pf * rx + pose.tx - o.x) * normScale;
+        const ey = (-pose.scale * pf * ry + pose.ty - o.y) * normScale;
         const errMag = Math.hypot(ex, ey);
         const w = o.weight * huberWeight(errMag, huberScaleFrac);
         totalW += o.weight;
 
-        // Analytical Jacobian wrt semantic sliders in normalized image units
+        // Analytical Jacobian wrt semantic sliders in normalized image units (including perspective dpf/drz)
         const bBase = o.idx * numSliders * 3;
+        const pf2InvD = pf * pf * invD;
         for (let s = 0; s < numSliders; s++) {
           const b = bBase + s * 3;
           const bx = basis[b];
           const by = basis[b + 1];
           const bz = basis[b + 2];
-          jx[s] = (rot[0] * bx + rot[1] * by + rot[2] * bz) * invSpan;
-          jy[s] = -(rot[3] * bx + rot[4] * by + rot[5] * bz) * invSpan;
+          const drx = rot[0] * bx + rot[1] * by + rot[2] * bz;
+          const dry = rot[3] * bx + rot[4] * by + rot[5] * bz;
+          const drz = rot[6] * bx + rot[7] * by + rot[8] * bz;
+          const dpf = pf2InvD * drz;
+          jx[s] = (pf * drx + rx * dpf) * invSpan;
+          jy[s] = -(pf * dry + ry * dpf) * invSpan;
         }
 
         for (let a = 0; a < numSliders; a++) {
@@ -740,8 +850,8 @@ export function fitPhotos(photos, gnmData, options = {}) {
 
   // Final pose polish & residual diagnostics
   evaluateLandmarks3D(lmBasis, theta, coords3D);
-  const residuals = [];
-  const perPhotoErrors = [];
+  const residualsByItem = [];
+  const perPhotoErrorsByItem = [];
   let sumSq = 0;
   let count = 0;
 
@@ -751,6 +861,9 @@ export function fitPhotos(photos, gnmData, options = {}) {
       maxIter: 8,
       huberDeltaPx: poses[i].scale * faceSpan3D * huberScaleFrac,
       pivot,
+      fitInvD,
+      invDPrior,
+      invDReg,
     });
     const pose = poses[i];
     buildRotationYXZ(pose.yaw, pose.pitch, pose.roll, rot);
@@ -773,28 +886,108 @@ export function fitPhotos(photos, gnmData, options = {}) {
       sumSq += e * e;
       count++;
     }
-    residuals.push(pRes);
-    perPhotoErrors.push(Math.sqrt(pSq / Math.max(1, obs.length)));
+    residualsByItem.push(pRes);
+    perPhotoErrorsByItem.push(Math.sqrt(pSq / Math.max(1, obs.length)));
+  }
+
+  // Outlier-view gate: reject individual views whose residual exceeds maxPerPhotoError
+  const fullPoses = activePhotos.map(() => null);
+  const fullResiduals = activePhotos.map(() => []);
+  const fullErrors = activePhotos.map(() => Infinity);
+  const acceptedPhotoIndices = [];
+  const acceptedPhotosForAppearance = [];
+  let accSumSq = 0;
+  let accCount = 0;
+
+  for (let i = 0; i < photoObs.length; i++) {
+    const item = photoObs[i];
+    const pErr = perPhotoErrorsByItem[i];
+    fullPoses[item.origIndex] = poses[i];
+    fullResiduals[item.origIndex] = residualsByItem[i];
+    fullErrors[item.origIndex] = pErr;
+    if (pErr <= maxPerPhotoError) {
+      acceptedPhotoIndices.push(item.origIndex);
+      acceptedPhotosForAppearance.push({
+        ...item.photo,
+        landmarks2D: item.photo.landmarks2D,
+      });
+      for (const r of residualsByItem[i]) {
+        accSumSq += r.error * r.error;
+        accCount++;
+      }
+    } else {
+      rejectedPhotos.push({
+        index: item.origIndex,
+        name: item.photo.name || `photo-${item.origIndex + 1}`,
+        reason: `Residual error ${pErr.toFixed(4)} exceeded limit (${maxPerPhotoError}).`,
+        error: Number(pErr.toFixed(4)),
+      });
+    }
   }
 
   const sliders = {};
+  let saturatedCount = 0;
   for (let s = 0; s < numSliders; s++) {
     const def = sliderDefs[s];
-    sliders[def.id] = Number(clamp(theta[s], def.min ?? -1, def.max ?? 1).toFixed(4));
+    const val = Number(clamp(theta[s], def.min ?? -1, def.max ?? 1).toFixed(4));
+    sliders[def.id] = val;
+    if (Math.abs(val) >= 0.96) saturatedCount++;
   }
 
-  const appearance = estimateAppearanceFromPhotos(activePhotos);
-  const normalizedError = Math.sqrt(sumSq / Math.max(1, count));
+  const normalizedError = accCount > 0
+    ? Math.sqrt(accSumSq / accCount)
+    : Math.sqrt(sumSq / Math.max(1, count));
+
+  const warnings = [];
+  let status = 'good';
+  if (acceptedPhotoIndices.length === 0) {
+    status = 'rejected';
+    warnings.push(`All views exceeded residual threshold (${maxPerPhotoError}).`);
+  } else if (normalizedError > maxGlobalError) {
+    status = 'rejected';
+    warnings.push(`Global residual ${normalizedError.toFixed(4)} > ${maxGlobalError}.`);
+  } else if (saturatedCount >= maxSaturatedSliders) {
+    status = 'rejected';
+    warnings.push(`${saturatedCount} sliders saturated at ±1 (limit ${maxSaturatedSliders}).`);
+  } else {
+    if (rejectedPhotos.length > 0) {
+      warnings.push(`Skipped ${rejectedPhotos.length} low-quality view(s).`);
+      status = 'warn';
+    }
+    if (saturatedCount >= 5) {
+      warnings.push(`${saturatedCount} sliders near limits — consider clearer frontal/3-4 photos.`);
+      status = 'warn';
+    }
+    if (normalizedError > 0.032) {
+      warnings.push(`Moderate fit residual (${normalizedError.toFixed(4)}).`);
+      status = 'warn';
+    }
+  }
+
+  const appearance = acceptedPhotosForAppearance.length > 0
+    ? estimateAppearanceFromPhotos(acceptedPhotosForAppearance)
+    : estimateAppearanceFromPhotos(activePhotos);
 
   return {
     sliders,
     appearance,
-    poses,
-    residuals,
+    poses: fullPoses,
+    residuals: fullResiduals,
     normalizedError,
-    perPhotoErrors,
+    perPhotoErrors: fullErrors,
+    acceptedPhotoIndices,
+    rejectedPhotos,
+    saturatedCount,
     landmarksUsed: usedNames.size,
     canonicalCount: CANONICAL_LANDMARKS.length,
     iterations: actualIters,
+    quality: {
+      status,
+      normalizedError: Number(normalizedError.toFixed(6)),
+      saturatedCount,
+      acceptedCount: acceptedPhotoIndices.length,
+      rejectedCount: rejectedPhotos.length,
+      warnings,
+    },
   };
 }

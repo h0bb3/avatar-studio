@@ -98,6 +98,7 @@ function buildPhotoZBuffer(pos, skinR2O, skinIdx, pose, width, height, zSize, pi
   const s = pose.scale;
   const tx = pose.tx;
   const ty = pose.ty;
+  const invD = pose.invD || 0;
   const sx = zSize / Math.max(1, width);
   const sy = zSize / Math.max(1, height);
 
@@ -114,8 +115,9 @@ function buildPhotoZBuffer(pos, skinR2O, skinIdx, pose, width, height, zSize, pi
     const rx = R[0] * x + R[1] * y + R[2] * z;
     const ry = R[3] * x + R[4] * y + R[5] * z;
     const rz = R[6] * x + R[7] * y + R[8] * z;
-    pxArr[i] = (s * rx + tx) * sx;
-    pyArr[i] = (-s * ry + ty) * sy;
+    const pf = invD > 0 ? 1 / Math.max(0.25, 1 - rz * invD) : 1;
+    pxArr[i] = (s * pf * rx + tx) * sx;
+    pyArr[i] = (-s * pf * ry + ty) * sy;
     pzArr[i] = rz;
   }
 
@@ -245,6 +247,15 @@ export function projectPhotosToBuffer(photos, poses, gnmData, options = {}) {
   const delight = options.delight !== false;
   const pivot = options.pivot || HEAD_PIVOT;
   const zEps = options.zEps ?? 0.0045; // 4.5 mm visibility tolerance
+  const allowedIndices = Array.isArray(options.acceptedPhotoIndices)
+    ? new Set(options.acceptedPhotoIndices)
+    : null;
+  const perPhotoErrors = Array.isArray(options.perPhotoErrors) ? options.perPhotoErrors : null;
+  const maxProjectError = options.maxProjectError ?? 0.048;
+  const maxProjectYaw = options.maxProjectYaw ?? 1.05; // ~60 deg; never smear extreme side profiles
+  // Lit/tone-mapped photos appear paler when re-lit by the PBR studio lights + ACES tone mapper.
+  // Scale linear diffuse reflectance down slightly (and apply mild contrast restore) so rendered cheek matches source.
+  const albedoGain = options.albedoGain ?? 0.68;
 
   const {
     basePos,
@@ -261,9 +272,12 @@ export function projectPhotosToBuffer(photos, poses, gnmData, options = {}) {
 
   const validPhotos = [];
   for (let i = 0; i < Math.min(10, photos.length); i++) {
+    if (allowedIndices && !allowedIndices.has(i)) continue;
+    if (perPhotoErrors && Number.isFinite(perPhotoErrors[i]) && perPhotoErrors[i] > maxProjectError) continue;
     const photo = photos[i];
     const pose = poses[i];
     if (!photo?.imageData?.data || !pose) continue;
+    if (Math.abs(pose.yaw || 0) > maxProjectYaw) continue;
     const zInfo = buildPhotoZBuffer(
       deformedPos,
       skinRenderToOrig,
@@ -436,8 +450,10 @@ export function projectPhotosToBuffer(photos, poses, gnmData, options = {}) {
           const ncz = R[6] * wnx + R[7] * wny + R[8] * wnz;
           if (ncz <= 0.14) continue;
 
-          const uPx = vp.pose.scale * rx + vp.pose.tx;
-          const vPx = -vp.pose.scale * ry + vp.pose.ty;
+          const invD = vp.pose.invD || 0;
+          const pf = invD > 0 ? 1 / Math.max(0.25, 1 - rz * invD) : 1;
+          const uPx = vp.pose.scale * pf * rx + vp.pose.tx;
+          const vPx = -vp.pose.scale * pf * ry + vp.pose.ty;
           if (uPx < 1 || uPx >= vp.imageData.width - 1 || vPx < 1 || vPx >= vp.imageData.height - 1) continue;
 
           const zx = clamp(Math.floor(uPx * vp.sx), 0, vp.zSize - 1);
@@ -527,6 +543,7 @@ export function projectPhotosToBuffer(photos, poses, gnmData, options = {}) {
     let gSum = 0;
     let bSum = 0;
     let wSum = 0;
+    let maxNcz = 0;
 
     for (const vp of validPhotos) {
       const R = vp.rot;
@@ -534,10 +551,12 @@ export function projectPhotosToBuffer(photos, poses, gnmData, options = {}) {
       const ry = R[3] * px + R[4] * py + R[5] * pz;
       const rz = R[6] * px + R[7] * py + R[8] * pz;
       const ncz = R[6] * wnx + R[7] * wny + R[8] * wnz;
-      if (ncz <= 0.08) continue;
+      if (ncz <= 0.25) continue;
 
-      const uPx = vp.pose.scale * rx + vp.pose.tx;
-      const vPx = -vp.pose.scale * ry + vp.pose.ty;
+      const invD = vp.pose.invD || 0;
+      const pf = invD > 0 ? 1 / Math.max(0.25, 1 - rz * invD) : 1;
+      const uPx = vp.pose.scale * pf * rx + vp.pose.tx;
+      const vPx = -vp.pose.scale * pf * ry + vp.pose.ty;
       const iw = vp.imageData.width;
       const ih = vp.imageData.height;
       if (uPx < 0 || uPx >= iw - 1 || vPx < 0 || vPx >= ih - 1) continue;
@@ -546,13 +565,13 @@ export function projectPhotosToBuffer(photos, poses, gnmData, options = {}) {
       const zy = clamp(Math.floor(vPx * vp.sy), 0, vp.zSize - 1);
       if (rz < vp.zBuf[zy * vp.zSize + zx] - zEps) continue;
 
-      // View weighting: pow(max(0, dot(N, V)), 3) * soft border fade
+      // View weighting: pow(max(0, dot(N, V)), 4) * soft border fade to prevent ghosting at oblique angles
       const edgeFade =
-        smoothstep(0, 6, uPx) *
-        smoothstep(0, 6, iw - 1 - uPx) *
-        smoothstep(0, 6, vPx) *
-        smoothstep(0, 6, ih - 1 - vPx);
-      const w = Math.pow(ncz, 3) * edgeFade * vp.weight;
+        smoothstep(0, 8, uPx) *
+        smoothstep(0, 8, iw - 1 - uPx) *
+        smoothstep(0, 8, vPx) *
+        smoothstep(0, 8, ih - 1 - vPx);
+      const w = Math.pow(ncz, 4) * edgeFade * vp.weight;
       if (w < 1e-4) continue;
 
       samplePhotoLinear(vp.imageData, uPx, vPx, rgbTmp);
@@ -576,10 +595,16 @@ export function projectPhotosToBuffer(photos, poses, gnmData, options = {}) {
         cb = clamp(cb * shadeGain * expB, 0, 1);
       }
 
+      // Compensate for lit/tone-mapped input radiance before PBR re-lighting in skinShader
+      cr = clamp(Math.pow(cr, 1.12) * albedoGain, 0, 1);
+      cg = clamp(Math.pow(cg, 1.12) * albedoGain, 0, 1);
+      cb = clamp(Math.pow(cb, 1.12) * albedoGain, 0, 1);
+
       rSum += cr * w;
       gSum += cg * w;
       bSum += cb * w;
       wSum += w;
+      if (ncz > maxNcz) maxNcz = ncz;
     }
 
     if (texFaceEligible[ti]) eligibleFaceTexels++;
@@ -587,9 +612,10 @@ export function projectPhotosToBuffer(photos, poses, gnmData, options = {}) {
       accumR[ti] = rSum / wSum;
       accumG[ti] = gSum / wSum;
       accumB[ti] = bSum / wSum;
-      // Gently feather very low total view weight near silhouette grazes
+      // Smooth grazing-angle feather so single-view projections blend seamlessly into base skin
+      const angleFade = smoothstep(0.28, 0.62, maxNcz);
       const confFade = smoothstep(0.008, 0.085, wSum);
-      accumW[ti] = maskA * confFade;
+      accumW[ti] = maskA * Math.min(angleFade, confFade);
       if (texFaceEligible[ti] && accumW[ti] >= 0.35) coveredFaceTexels++;
     }
   }

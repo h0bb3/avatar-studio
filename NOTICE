@@ -48,3 +48,11 @@ Third-Party Attributions & Modifications
    LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
    OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
    SOFTWARE.
+
+3. MediaPipe Tasks Vision & Face Landmarker Model (self-hosted in public/assets/mediapipe/)
+   Package: @mediapipe/tasks-vision (v1.5.0)
+   Model: face_landmarker.task (float16 v1)
+   Source: https://storage.googleapis.com/mediapipe-models/face_landmarker/face_landmarker/float16/1/face_landmarker.task
+   SHA-256: 64184e229b263107bc2b804c6625db1341ff2bb731874b0bcc2fe6544e0bc9ff
+   Copyright Google LLC
+   License: Apache License, Version 2.0

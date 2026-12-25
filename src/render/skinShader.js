@@ -85,6 +85,23 @@ function exprVal(expr, name) {
   return typeof v === 'number' && Number.isFinite(v) ? THREE.MathUtils.clamp(v, 0, 1) : 0;
 }
 
+const BIRTHMARK_TYPES = {
+  none: 0,
+  cafeAuLait: 1,
+  portWine: 2,
+  cheekPatch: 3,
+  foreheadMark: 4,
+};
+
+const MAX_SKIN_MARKS = 8;
+
+function resolveBirthmarkType(val) {
+  if (typeof val === 'number' && Number.isFinite(val)) {
+    return THREE.MathUtils.clamp(Math.round(val), 0, 4);
+  }
+  return BIRTHMARK_TYPES[val] ?? 0;
+}
+
 export function createSkinMaterial(textures = {}, opts = {}) {
   const skinMasksTex = configureDataTexture(textures.skinMasks || textures.skin_masks) || makeFallbackTex(0, 0, 72, 255);
   const wrinkleMasksTex = configureDataTexture(textures.wrinkleMasks || textures.wrinkle_masks) || makeFallbackTex(0, 0, 0, 0);
@@ -93,6 +110,9 @@ export function createSkinMaterial(textures = {}, opts = {}) {
   const suppliedHairlineMask = textures.hairlineMask || textures.hairline_mask;
   const hairlineMaskTex = configureDataTexture(suppliedHairlineMask) || makeFallbackTex(0, 0, 0, 0);
   const photoAlbedoFallback = makeFallbackTex(0, 0, 0, 0, THREE.SRGBColorSpace);
+
+  const skinMarkPosArr = Array.from({ length: MAX_SKIN_MARKS }, () => new THREE.Vector4(0, 0, 0, 0.001));
+  const skinMarkColArr = Array.from({ length: MAX_SKIN_MARKS }, () => new THREE.Vector4(0, 0, 0, 0));
 
   const uniforms = {
     uSkinMasks: { value: skinMasksTex },
@@ -105,6 +125,17 @@ export function createSkinMaterial(textures = {}, opts = {}) {
     uSkinBaseColor: { value: sampleSkinTone(0.36, 'neutral') },
     uSkinTone: { value: 0.36 },
     uSkinVariation: { value: 0.45 },
+    uSkinRedness: { value: 0.22 },
+    uUnderEyeShadow: { value: 0.20 },
+    uMoles: { value: 0.22 },
+    uBlemishes: { value: 0.12 },
+    uAgeSpots: { value: 0.0 },
+    uSkinSeed: { value: 1.0 },
+    uBirthmarkType: { value: 0 },
+    uBirthmarkStrength: { value: 0.0 },
+    uSkinMarkPos: { value: skinMarkPosArr },
+    uSkinMarkCol: { value: skinMarkColArr },
+    uSkinMarkCount: { value: 0 },
     uFreckles: { value: 0.14 },
     uSSS: { value: 0.62 },
     uRoughnessOffset: { value: 0.0 },
@@ -164,7 +195,7 @@ export function createSkinMaterial(textures = {}, opts = {}) {
     envMapIntensity: 0.66,
   });
 
-  material.customProgramCacheKey = () => 'avatar-studio-skin-v7';
+  material.customProgramCacheKey = () => 'avatar-studio-skin-v8';
 
   material.onBeforeCompile = (shader) => {
     Object.assign(shader.uniforms, uniforms);
@@ -208,6 +239,17 @@ export function createSkinMaterial(textures = {}, opts = {}) {
         uniform vec3 uSkinBaseColor;
         uniform float uSkinTone;
         uniform float uSkinVariation;
+        uniform float uSkinRedness;
+        uniform float uUnderEyeShadow;
+        uniform float uMoles;
+        uniform float uBlemishes;
+        uniform float uAgeSpots;
+        uniform float uSkinSeed;
+        uniform int uBirthmarkType;
+        uniform float uBirthmarkStrength;
+        uniform vec4 uSkinMarkPos[8];
+        uniform vec4 uSkinMarkCol[8];
+        uniform int uSkinMarkCount;
         uniform float uFreckles;
         uniform float uSSS;
         uniform float uRoughnessOffset;
@@ -378,6 +420,63 @@ export function createSkinMaterial(textures = {}, opts = {}) {
           float earRearFade = 1.0 - 0.78 * earRearY * earRearZ * earRearX;
           return edgeMask * earRearFade * clamp(tint, 0.0, 1.0);
         }
+
+        // Deterministic asymmetric procedural beauty marks / nevi (returns xy: x=albedo mask, y=raised height)
+        vec2 evalProceduralMoles(vec3 restPos, float seed, float molesAmt) {
+          if (molesAmt <= 0.005) return vec2(0.0);
+          float maskSum = 0.0;
+          float hSum = 0.0;
+          for (int i = 0; i < 7; i++) {
+            float fi = float(i);
+            float h1 = hash21(vec2(seed * 3.17 + fi * 13.7, seed * 1.91 + 7.3));
+            float h2 = hash21(vec2(seed * 7.43 + fi * 29.1, seed * 4.29 + 19.7));
+            float h3 = hash21(vec2(seed * 11.1 + fi * 41.3, seed * 2.57 + 31.1));
+            float h4 = hash21(vec2(seed * 5.83 + fi * 53.9, seed * 8.13 + 3.1));
+            // Active threshold scales naturally with molesAmt so 0.22 shows ~1-2 tasteful beauty marks
+            float present = step(1.0 - clamp(molesAmt * 0.92 + 0.06, 0.0, 1.0), h4);
+            if (present < 0.5) continue;
+            // Asymmetric side selection & anatomical placement on front/3-4 facial planes
+            float side = (h1 > 0.48) ? 1.0 : -1.0;
+            float px = side * mix(0.014, 0.060, fract(h1 * 2.37));
+            float py = mix(0.195, 0.348, h2);
+            // Keep clear of immediate eye opening (y ~ 0.292..0.312, |x| ~ 0.017..0.047) & center lips
+            if (py > 0.290 && py < 0.314 && abs(px) > 0.016 && abs(px) < 0.048) {
+              py -= 0.028;
+            }
+            if (py > 0.220 && py < 0.244 && abs(px) < 0.027) {
+              px += side * 0.016;
+            }
+            // Approximate convex front face Z from X/Y so distance is tight against skin surface
+            float pz = 0.130 - (px * px) * 7.5 - pow((py - 0.275) * 2.2, 2.0) * 0.018;
+            float rad = mix(0.00085, 0.00235, h3 * h3);
+            vec3 dVec = restPos - vec3(px, py, pz);
+            // Weigh XY slightly tighter than Z so slight nose/cheek depth variation doesn't hide the mark
+            float d = length(vec3(dVec.x, dVec.y, dVec.z * 0.38));
+            float m = 1.0 - smoothstep(rad * 0.42, rad * 1.18, d);
+            float frontGate = smoothstep(0.055, 0.088, restPos.z);
+            m *= frontGate;
+            float strength = mix(0.68, 0.96, fract(h3 * 4.7));
+            maskSum = max(maskSum, m * strength);
+            float bump = (1.0 - smoothstep(0.0, rad * 0.95, d)) * frontGate * smoothstep(0.0011, 0.0020, rad);
+            hSum = max(hSum, bump);
+          }
+          return vec2(maskSum, hSum);
+        }
+
+        // Raised micro-bump height for custom user/MCP skin marks (beauty marks / small raised moles)
+        float evalCustomMarkBump(vec3 restPos) {
+          float hSum = 0.0;
+          for (int i = 0; i < 8; i++) {
+            if (i >= uSkinMarkCount) break;
+            vec4 mp = uSkinMarkPos[i];
+            vec4 mc = uSkinMarkCol[i];
+            if (mc.a <= 0.40 || mp.w <= 0.0001 || mp.w > 0.0045) continue;
+            float d = length(restPos - mp.xyz);
+            float b = (1.0 - smoothstep(0.0, mp.w * 0.95, d)) * mc.a;
+            hSum = max(hSum, b);
+          }
+          return hSum;
+        }
         `
       )
       // --- Albedo composition: melanin, vascularity, variation, freckles, lips, brows, hairline/buzz, makeup, stubble, AO ---
@@ -404,33 +503,150 @@ export function createSkinMaterial(textures = {}, opts = {}) {
         // 1. Base calibrated skin tone
         vec3 baseCol = uSkinBaseColor;
 
-        // 2. Subtle regional facial warmth/coolness zones (classic portrait color zoning:
-        //    golden forehead, rosy cheeks/nose, slightly cooler/olive lower jaw)
+        // 2. Organic multi-scale facial color zoning + melanin/hemoglobin mottling
+        //    (golden forehead, warm cheeks/nose bridge, slightly cooler/olive lower jaw & eye hollows)
+        vec2 seedOff = vec2(uSkinSeed * 1.73, uSkinSeed * 2.91);
         float foreheadZone = smoothstep(0.315, 0.355, vSkinRestPos.y) * smoothstep(0.03, 0.10, vSkinRestPos.z);
         float jawZone = smoothstep(0.245, 0.195, vSkinRestPos.y) * smoothstep(0.01, 0.08, vSkinRestPos.z);
-        baseCol *= mix(vec3(1.0), vec3(1.035, 1.015, 0.945), foreheadZone * uSkinVariation * 0.55);
-        baseCol *= mix(vec3(1.0), vec3(0.955, 0.985, 1.025), jawZone * uSkinVariation * 0.45);
+        float templeZone = smoothstep(0.042, 0.068, abs(vSkinRestPos.x)) * smoothstep(0.295, 0.335, vSkinRestPos.y) * smoothstep(0.01, 0.08, vSkinRestPos.z);
+        baseCol *= mix(vec3(1.0), vec3(1.042, 1.016, 0.935), foreheadZone * uSkinVariation * 0.62);
+        baseCol *= mix(vec3(1.0), vec3(0.948, 0.986, 1.032), jawZone * uSkinVariation * 0.52);
+        baseCol *= mix(vec3(1.0), vec3(0.96, 0.94, 0.93), templeZone * uSkinVariation * 0.32);
 
-        // Fine organic mottled melanin & capillary variation (breaks up CG plastic uniformity)
-        float mottle = fbm2(vSkinUv * 14.0) - 0.5;
-        float microMottle = fbm2(vSkinUv * 38.0 + 4.3) - 0.5;
-        baseCol *= 1.0 + (mottle * 0.10 + microMottle * 0.04) * uSkinVariation;
+        // Multi-scale mottled melanin & hemoglobin variation (macro + mid patches + micro-capillary)
+        float macroMottle = fbm2(vSkinUv * 7.5 + seedOff * 0.37) - 0.5;
+        float mottle = fbm2(vSkinUv * 15.0 + seedOff) - 0.5;
+        float microMottle = fbm2(vSkinUv * 42.0 + seedOff * 1.9 + 4.3) - 0.5;
+        float capNoise = fbm2(vSkinUv * 96.0 + seedOff * 2.7 + 9.1) - 0.5;
+        float varAmp = 0.25 + 0.95 * uSkinVariation;
+        baseCol *= 1.0 + (macroMottle * 0.085 + mottle * 0.095 + microMottle * 0.042) * varAmp;
+        // Separate warm hemoglobin vs melanin shift across mid-scale mottling
+        vec3 mottleHue = mix(vec3(1.045, 0.97, 0.94), vec3(0.955, 1.015, 1.025), smoothstep(-0.28, 0.28, mottle));
+        baseCol *= mix(vec3(1.0), mottleHue, uSkinVariation * 0.58);
+        // Very subtle micro-capillary pinkness on face
+        float faceFrontGate = smoothstep(0.055, 0.105, vSkinRestPos.z) * headVascGate * (1.0 - lipMask) * (1.0 - mouthSockMask);
+        baseCol = mix(baseCol, baseCol * vec3(1.08, 0.92, 0.90), clamp(capNoise * 1.8, 0.0, 1.0) * faceFrontGate * uSkinRedness * 0.28);
 
         // Subtle rosy subcutaneous vascularity on nose tip, ears, cheeks (gated above neck)
         vec3 vascTint = mix(vec3(0.86, 0.28, 0.24), vec3(0.55, 0.18, 0.14), uSkinTone);
         float vascAmt = clamp((vascMask - 0.24) * (0.28 + 0.30 * uSSS), 0.0, 0.38) * (1.0 - lipMask * 0.7) * headVascGate;
         baseCol = mix(baseCol, baseCol * mix(vec3(1.0), vec3(1.22, 0.80, 0.74), 0.85) + vascTint * 0.045, vascAmt);
 
-        // 3. Freckles anchored across nose bridge & upper cheeks
+        // 2b. Erythema / skinRedness (cheek apples, nose wings/tip, ear rims)
+        if (uSkinRedness > 0.005) {
+          float earZone = smoothstep(0.068, 0.088, abs(vSkinRestPos.x)) * smoothstep(0.245, 0.268, vSkinRestPos.y) * smoothstep(0.308, 0.288, vSkinRestPos.y);
+          float noseWingL = length((vSkinRestPos.xy - vec2( 0.014, 0.263)) / vec2(0.013, 0.012));
+          float noseWingR = length((vSkinRestPos.xy - vec2(-0.014, 0.263)) / vec2(0.013, 0.012));
+          float noseRed = exp(-min(noseWingL, noseWingR) * min(noseWingL, noseWingR) * 1.35) * smoothstep(0.110, 0.132, vSkinRestPos.z);
+          float ckRedL = length((vSkinRestPos.xy - vec2( 0.039, 0.273)) / vec2(0.028, 0.022));
+          float ckRedR = length((vSkinRestPos.xy - vec2(-0.039, 0.273)) / vec2(0.028, 0.022));
+          float ckRed = exp(-min(ckRedL, ckRedR) * min(ckRedL, ckRedR) * 1.3) * smoothstep(0.072, 0.106, vSkinRestPos.z);
+          float redNoise = 0.72 + 0.56 * fbm2(vSkinUv * 28.0 + seedOff * 1.3);
+          float redAmt = clamp((ckRed * 0.68 + noseRed * 0.78 + earZone * 0.52) * redNoise * uSkinRedness, 0.0, 0.72)
+            * headVascGate * (1.0 - lipMask) * (1.0 - mouthSockMask);
+          vec3 erythemaCol = mix(vec3(0.76, 0.24, 0.20), vec3(0.36, 0.11, 0.08), uSkinTone);
+          baseCol = mix(baseCol, mix(baseCol * vec3(1.14, 0.78, 0.75), erythemaCol, 0.42), redAmt * 0.46);
+        }
+
+        // 2c. Infraorbital thin-skin under-eye shadow (subtle cool/violet translucency beneath lower lids)
+        if (uUnderEyeShadow > 0.005) {
+          float ueDx = abs(vSkinRestPos.x) - 0.03085;
+          float ueDy = vSkinRestPos.y - 0.2925;
+          float ueMask = exp(-pow(ueDx / 0.0155, 2.0) - pow(ueDy / 0.0068, 2.0))
+            * smoothstep(0.2985, 0.2940, vSkinRestPos.y)
+            * smoothstep(0.086, 0.108, vSkinRestPos.z)
+            * (1.0 - mouthSockMask);
+          vec3 ueTint = mix(vec3(0.42, 0.34, 0.42), vec3(0.14, 0.10, 0.13), uSkinTone);
+          baseCol = mix(baseCol, baseCol * vec3(0.84, 0.79, 0.88) * 0.90 + ueTint * 0.08, ueMask * uUnderEyeShadow * 0.52);
+        }
+
+        // 3. Freckles anchored across nose bridge & upper cheeks (seed-shifted)
         if (uFreckles > 0.005) {
           float fRegion = smoothstep(0.255, 0.278, vSkinRestPos.y) * smoothstep(0.312, 0.285, vSkinRestPos.y)
             * smoothstep(0.075, 0.025, abs(vSkinRestPos.x)) * smoothstep(0.078, 0.118, vSkinRestPos.z)
             * (1.0 - lipMask) * (1.0 - mouthSockMask);
-          float fn1 = smoothstep(0.68, 0.86, valueNoise(vSkinUv * 115.0));
-          float fn2 = smoothstep(0.72, 0.90, valueNoise(vSkinUv * 210.0 + 11.7));
+          float fn1 = smoothstep(0.68, 0.86, valueNoise(vSkinUv * 115.0 + seedOff * 3.1));
+          float fn2 = smoothstep(0.72, 0.90, valueNoise(vSkinUv * 210.0 + seedOff * 5.7 + 11.7));
           float freckleMask = clamp((fn1 * 0.75 + fn2 * 0.65) * fRegion * uFreckles, 0.0, 0.85);
           vec3 freckleCol = mix(vec3(0.29, 0.13, 0.06), vec3(0.08, 0.03, 0.015), uSkinTone);
           baseCol = mix(baseCol, freckleCol, freckleMask * 0.62);
+        }
+
+        // 3b. Subtle asymmetric micro-blemishes / tiny capillary specks
+        if (uBlemishes > 0.005) {
+          float bRegion = smoothstep(0.205, 0.232, vSkinRestPos.y) * smoothstep(0.352, 0.328, vSkinRestPos.y)
+            * smoothstep(0.068, 0.030, abs(vSkinRestPos.x)) * smoothstep(0.075, 0.110, vSkinRestPos.z)
+            * (1.0 - lipMask) * (1.0 - mouthSockMask);
+          float bn1 = smoothstep(0.84, 0.95, valueNoise(vSkinUv * 68.0 + seedOff * 4.7 + 23.1));
+          float bn2 = smoothstep(0.86, 0.96, valueNoise(vSkinUv * 140.0 + seedOff * 6.3 + 5.9));
+          float bSpot = clamp((bn1 * 0.75 + bn2 * 0.55) * bRegion * uBlemishes, 0.0, 0.78);
+          vec3 blemCol = mix(vec3(0.62, 0.26, 0.22), vec3(0.24, 0.10, 0.07), uSkinTone);
+          baseCol = mix(baseCol, blemCol, bSpot * 0.42);
+        }
+
+        // 3c. Asymmetric solar lentigines (age / sun spots on forehead, temples, cheeks)
+        if (uAgeSpots > 0.005) {
+          float aRegion = (smoothstep(0.312, 0.335, vSkinRestPos.y) * smoothstep(0.370, 0.348, vSkinRestPos.y)
+            + smoothstep(0.245, 0.268, vSkinRestPos.y) * smoothstep(0.305, 0.285, vSkinRestPos.y) * smoothstep(0.025, 0.052, abs(vSkinRestPos.x)))
+            * smoothstep(0.045, 0.095, vSkinRestPos.z) * (1.0 - lipMask) * (1.0 - mouthSockMask);
+          float aPatch = fbm2(vSkinUv * 26.0 + seedOff * 2.1 + 17.4);
+          float aFine = valueNoise(vSkinUv * 58.0 + seedOff * 3.9 + 41.2);
+          float aMask = clamp(smoothstep(0.66, 0.84, aPatch * 0.6 + aFine * 0.55) * clamp(aRegion, 0.0, 1.0) * uAgeSpots, 0.0, 0.82);
+          vec3 ageCol = mix(vec3(0.34, 0.20, 0.11), vec3(0.10, 0.055, 0.03), uSkinTone);
+          baseCol = mix(baseCol, ageCol, aMask * 0.56);
+        }
+
+        // 3d. Asymmetric organic birthmark patch (cafeAuLait, portWine, cheekPatch, foreheadMark)
+        if (uBirthmarkType > 0 && uBirthmarkStrength > 0.005) {
+          float bmSide = (hash21(vec2(uSkinSeed * 4.3, 19.7)) > 0.5) ? 1.0 : -1.0;
+          vec3 bmCenter = vec3(bmSide * 0.038, 0.266, 0.106);
+          vec3 bmScale = vec3(0.022, 0.018, 0.030);
+          vec3 bmCol = mix(vec3(0.46, 0.30, 0.18), vec3(0.19, 0.11, 0.06), uSkinTone);
+          if (uBirthmarkType == 2) {
+            // portWine: vascular plum/berry patch across cheek/temple
+            bmCenter = vec3(bmSide * 0.044, 0.282, 0.102);
+            bmScale = vec3(0.028, 0.034, 0.036);
+            bmCol = mix(vec3(0.50, 0.15, 0.20), vec3(0.24, 0.06, 0.09), uSkinTone);
+          } else if (uBirthmarkType == 3) {
+            // cheekPatch: soft warm tan/brown cheek patch
+            bmCenter = vec3(bmSide * 0.042, 0.262, 0.108);
+            bmScale = vec3(0.020, 0.016, 0.028);
+            bmCol = mix(vec3(0.38, 0.22, 0.12), vec3(0.15, 0.08, 0.045), uSkinTone);
+          } else if (uBirthmarkType == 4) {
+            // foreheadMark: irregular organic mark off-center on forehead
+            bmCenter = vec3(bmSide * 0.022, 0.340, 0.118);
+            bmScale = vec3(0.018, 0.014, 0.026);
+            bmCol = mix(vec3(0.42, 0.24, 0.14), vec3(0.16, 0.09, 0.05), uSkinTone);
+          }
+          vec3 bmRel = (vSkinRestPos - bmCenter) / bmScale;
+          float bmWarp = (fbm2(vSkinUv * 18.0 + seedOff * 1.6 + 8.3) - 0.5) * 0.72
+            + (valueNoise(vSkinUv * 44.0 + seedOff * 2.4) - 0.5) * 0.24;
+          float bmDist = length(bmRel) + bmWarp;
+          float bmMask = (1.0 - smoothstep(0.42, 1.02, bmDist)) * (1.0 - mouthSockMask) * (1.0 - lipMask * 0.85);
+          baseCol = mix(baseCol, bmCol, clamp(bmMask * uBirthmarkStrength * 0.78, 0.0, 0.82));
+        }
+
+        // 3e. Asymmetric procedural beauty marks / nevi (with raised micro-bump in normal pass)
+        vec2 moleEval = evalProceduralMoles(vSkinRestPos, uSkinSeed, uMoles);
+        if (moleEval.x > 0.005) {
+          vec3 moleCol = mix(vec3(0.13, 0.068, 0.038), vec3(0.035, 0.018, 0.012), uSkinTone);
+          baseCol = mix(baseCol, moleCol, clamp(moleEval.x * (1.0 - mouthSockMask) * (1.0 - lipMask * 0.65), 0.0, 0.92));
+        }
+
+        // 3f. Arbitrary custom user/MCP skin marks (moles, beauty marks, scars, birthmarks)
+        if (uSkinMarkCount > 0) {
+          for (int i = 0; i < 8; i++) {
+            if (i >= uSkinMarkCount) break;
+            vec4 mp = uSkinMarkPos[i];
+            vec4 mc = uSkinMarkCol[i];
+            if (mc.a <= 0.002 || mp.w <= 0.0001) continue;
+            float md = length(vSkinRestPos - mp.xyz);
+            float softEdge = (mp.w > 0.006)
+              ? (fbm2(vSkinUv * 26.0 + float(i) * 7.1) - 0.5) * mp.w * 0.45
+              : 0.0;
+            float mm = (1.0 - smoothstep(mp.w * 0.45, mp.w * 1.15, md + softEdge)) * mc.a * (1.0 - mouthSockMask);
+            baseCol = mix(baseCol, mc.rgb, clamp(mm, 0.0, 0.96));
+          }
         }
 
         // 4. Cheek blush makeup
@@ -451,14 +667,15 @@ export function createSkinMaterial(textures = {}, opts = {}) {
           baseCol = mix(baseCol, uEyeshadowColor, lidEnv * uEyeshadow * 0.68);
         }
         // Dark crisp eyeliner along the baked lash-line border around eyes
-        float lashZone = smoothstep(0.290, 0.296, vSkinRestPos.y) * smoothstep(0.317, 0.311, vSkinRestPos.y) * eyeFront;
+        float lashZone = smoothstep(0.290, 0.296, vSkinRestPos.y) * smoothstep(0.314, 0.309, vSkinRestPos.y) * eyeFront;
         float lashMask = browLashMask * lashZone;
         if (uEyeliner > 0.005) {
           baseCol = mix(baseCol, vec3(0.018, 0.015, 0.016), lashMask * uEyeliner * 0.88);
         }
 
         // 6. Eyebrow & lash root pigment shadow (underneath hair cards for dense natural roots)
-        float browZone = smoothstep(0.315, 0.320, vSkinRestPos.y);
+        // Lowered to match real GNM orbital brow bone (~y = 0.315-0.321)
+        float browZone = smoothstep(0.311, 0.315, vSkinRestPos.y);
         baseCol = mix(baseCol, uBrowColor * 0.82, browLashMask * browZone * uBrowTint * 0.72);
         // Subtle baseline darkening along eyelids even with eyeliner = 0
         baseCol = mix(baseCol, uBrowColor * 0.42, lashMask * 0.36);
@@ -665,6 +882,9 @@ export function createSkinMaterial(textures = {}, opts = {}) {
             float bGrain = follicle3D(vSkinRestPos, 540.0, 0.34, 0.14) * 0.65 + follicle3D(vSkinRestPos + vec3(0.011, 0.023, 0.037), 820.0, 0.30, 0.22) * 0.35;
             wH += bGrain * buzzN * 0.18;
           }
+          // Subtle lenticular raised bump on larger procedural moles & custom beauty marks
+          float mBump = max(evalProceduralMoles(vSkinRestPos, uSkinSeed, uMoles).y, evalCustomMarkBump(vSkinRestPos));
+          wH += mBump * 0.42 * (1.0 - mouthM);
           normal = perturbByHeight(normal, -vViewPosition, dFdx(wH), dFdy(wH), 0.014 * (1.0 - mouthM));
         }
         `
@@ -732,6 +952,33 @@ export function createSkinMaterial(textures = {}, opts = {}) {
     }
     if (appearanceState.skinVariation !== undefined) {
       uniforms.uSkinVariation.value = THREE.MathUtils.clamp(appearanceState.skinVariation, 0, 1);
+    }
+    if (appearanceState.skinRedness !== undefined) {
+      uniforms.uSkinRedness.value = THREE.MathUtils.clamp(appearanceState.skinRedness, 0, 1);
+    }
+    if (appearanceState.underEyeShadow !== undefined) {
+      uniforms.uUnderEyeShadow.value = THREE.MathUtils.clamp(appearanceState.underEyeShadow, 0, 1);
+    }
+    if (appearanceState.moles !== undefined) {
+      uniforms.uMoles.value = THREE.MathUtils.clamp(appearanceState.moles, 0, 1);
+    }
+    if (appearanceState.blemishes !== undefined) {
+      uniforms.uBlemishes.value = THREE.MathUtils.clamp(appearanceState.blemishes, 0, 1);
+    }
+    if (appearanceState.ageSpots !== undefined) {
+      uniforms.uAgeSpots.value = THREE.MathUtils.clamp(appearanceState.ageSpots, 0, 1);
+    }
+    if (appearanceState.skinSeed !== undefined && Number.isFinite(Number(appearanceState.skinSeed))) {
+      uniforms.uSkinSeed.value = Number(appearanceState.skinSeed);
+    }
+    if (appearanceState.birthmark !== undefined) {
+      uniforms.uBirthmarkType.value = resolveBirthmarkType(appearanceState.birthmark);
+    }
+    if (appearanceState.birthmarkStrength !== undefined) {
+      uniforms.uBirthmarkStrength.value = THREE.MathUtils.clamp(appearanceState.birthmarkStrength, 0, 1);
+    }
+    if (Array.isArray(appearanceState.skinMarks)) {
+      setSkinMarks(appearanceState.skinMarks);
     }
     if (appearanceState.freckles !== undefined) {
       uniforms.uFreckles.value = THREE.MathUtils.clamp(appearanceState.freckles, 0, 1);
@@ -879,7 +1126,57 @@ export function createSkinMaterial(textures = {}, opts = {}) {
     };
   }
 
-  return { material, update, setPhotoAlbedo, clearPhotoAlbedo, getPhotoAlbedoState };
+  function setSkinMarks(marks) {
+    const list = Array.isArray(marks) ? marks : [];
+    const count = Math.min(list.length, MAX_SKIN_MARKS);
+    uniforms.uSkinMarkCount.value = count;
+    for (let i = 0; i < MAX_SKIN_MARKS; i++) {
+      if (i < count && list[i]) {
+        const m = list[i];
+        const p = Array.isArray(m.pos) ? m.pos : (Array.isArray(m.position) ? m.position : [m.x ?? 0, m.y ?? 0, m.z ?? 0]);
+        const rad = THREE.MathUtils.clamp(Number(m.radius ?? m.size ?? 0.0018) || 0.0018, 0.0004, 0.08);
+        skinMarkPosArr[i].set(Number(p[0]) || 0, Number(p[1]) || 0, Number(p[2]) || 0, rad);
+        if (Array.isArray(m.color)) {
+          _tmpCol.setRGB(Number(m.color[0]) || 0, Number(m.color[1]) || 0, Number(m.color[2]) || 0);
+        } else if (m.color && m.color.isColor) {
+          _tmpCol.copy(m.color);
+        } else {
+          _tmpCol.set(m.color || '#2b1810');
+        }
+        const opacity = THREE.MathUtils.clamp(Number(m.opacity ?? 0.85), 0, 1);
+        skinMarkColArr[i].set(_tmpCol.r, _tmpCol.g, _tmpCol.b, opacity);
+      } else {
+        skinMarkPosArr[i].set(0, 0, 0, 0.001);
+        skinMarkColArr[i].set(0, 0, 0, 0);
+      }
+    }
+  }
+
+  function getSkinMarks() {
+    const out = [];
+    for (let i = 0; i < uniforms.uSkinMarkCount.value; i++) {
+      const p = skinMarkPosArr[i];
+      const c = skinMarkColArr[i];
+      out.push({
+        pos: [p.x, p.y, p.z],
+        radius: p.w,
+        color: `#${_tmpCol.setRGB(c.r, c.g, c.b).getHexString()}`,
+        opacity: c.a,
+      });
+    }
+    return out;
+  }
+
+  return {
+    material,
+    uniforms,
+    update,
+    setSkinMarks,
+    getSkinMarks,
+    setPhotoAlbedo,
+    clearPhotoAlbedo,
+    getPhotoAlbedoState,
+  };
 }
 
 /**

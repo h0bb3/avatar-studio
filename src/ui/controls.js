@@ -363,6 +363,7 @@ export function createStudioUI({
   // Registries for live state sync
   const identityPresetCards = new Map();
   const semanticControls = new Map();
+  const asymmetryControls = {};
   const appearanceControls = {};
   const hairControls = {};
   const exprPresetChips = new Map();
@@ -504,6 +505,44 @@ export function createStudioUI({
     });
 
     panel.appendChild(createSection('Sculpt Identity (25)', null, ...sculptorChildren));
+
+    // Natural Facial Asymmetry
+    const as = initialState?.asymmetry || {};
+    const addAsymSlider = (key, label, opts = {}) => {
+      const ctrl = createSliderControl({
+        label,
+        min: opts.min ?? -1,
+        max: opts.max ?? 1,
+        step: 0.01,
+        value: as[key] ?? opts.defaultValue ?? 0,
+        defaultValue: opts.defaultValue ?? 0,
+        bipolar: opts.bipolar ?? true,
+        onInput: (val) => callbacks.onAsymmetryChange?.({ [key]: val }),
+      });
+      asymmetryControls[key] = ctrl;
+      return ctrl.root;
+    };
+    const randAsymBtn = el(
+      'button',
+      {
+        type: 'button',
+        class: 'btn btn--sm btn--ghost',
+        onClick: () => callbacks.onRandomizeAsymmetry?.(),
+      },
+      'Shuffle',
+    );
+    panel.appendChild(
+      createSection(
+        'Natural Asymmetry',
+        randAsymBtn,
+        addAsymSlider('asymmetry', 'Overall Asymmetry', { min: 0, max: 1, defaultValue: 0.14, bipolar: false }),
+        addAsymSlider('eyeHeightAsym', 'Eye Height L/R'),
+        addAsymSlider('browAsym', 'Brow Arch L/R'),
+        addAsymSlider('noseDeviation', 'Nose Bridge Drift'),
+        addAsymSlider('mouthAsym', 'Mouth Corner L/R'),
+        addAsymSlider('jawAsym', 'Jaw Line L/R'),
+      ),
+    );
   }
 
   // =========================================================================
@@ -586,6 +625,98 @@ export function createStudioUI({
         addApSlider('skinRoughness', 'Roughness', { defaultValue: 0.48 }),
         addApSlider('sssStrength', 'Subsurface Glow (SSS)', { defaultValue: 0.65 }),
         addApSlider('wrinkles', 'Wrinkles', { defaultValue: 0.15 }),
+      ),
+    );
+
+    // Complexion, Birthmarks & Skin Marks
+    const BIRTHMARK_TYPES = [
+      { id: 'none', label: 'None' },
+      { id: 'cafeAuLait', label: 'Café' },
+      { id: 'portWine', label: 'Port' },
+      { id: 'cheekPatch', label: 'Cheek' },
+      { id: 'foreheadMark', label: 'Brow' },
+    ];
+    const bmSeg = el('div', { class: 'segmented' });
+    const bmBtns = new Map();
+    for (const bm of BIRTHMARK_TYPES) {
+      const btn = el(
+        'button',
+        {
+          type: 'button',
+          class: 'seg-btn',
+          onClick: () => callbacks.onAppearanceChange({ birthmark: bm.id }),
+        },
+        bm.label,
+      );
+      bmBtns.set(bm.id, btn);
+      bmSeg.appendChild(btn);
+    }
+    appearanceControls.birthmarkBtns = bmBtns;
+
+    const shuffleSeedBtn = el(
+      'button',
+      {
+        type: 'button',
+        class: 'btn btn--sm btn--ghost',
+        onClick: () => callbacks.onAppearanceChange({ skinSeed: Number((Math.random() * 50 + 0.5).toFixed(2)) }),
+      },
+      'New Seed',
+    );
+    const addMoleBtn = el(
+      'button',
+      {
+        type: 'button',
+        class: 'btn btn--sm',
+        onClick: () => {
+          const cur = Array.isArray(appearanceControls._marks) ? [...appearanceControls._marks] : [];
+          if (cur.length >= 8) {
+            toast('Max 8 custom marks', 'warn');
+            return;
+          }
+          const side = Math.random() < 0.5 ? -1 : 1;
+          cur.push({
+            x: Number((side * (0.018 + Math.random() * 0.042)).toFixed(4)),
+            y: Number((0.215 + Math.random() * 0.115).toFixed(4)),
+            z: 0.118,
+            radius: Number((0.0012 + Math.random() * 0.0018).toFixed(4)),
+            color: '#2b1912',
+            opacity: 0.85,
+          });
+          appearanceControls._marks = cur;
+          callbacks.onAppearanceChange({ skinMarks: cur });
+          toast(`Added custom mark (${cur.length}/8)`);
+        },
+      },
+      'Add Beauty Mark',
+    );
+    const clearMarksBtn = el(
+      'button',
+      {
+        type: 'button',
+        class: 'btn btn--sm',
+        onClick: () => {
+          appearanceControls._marks = [];
+          callbacks.onAppearanceChange({ skinMarks: [] });
+          toast('Cleared custom marks');
+        },
+      },
+      'Clear Marks',
+    );
+    appearanceControls._marks = Array.isArray(ap.skinMarks) ? [...ap.skinMarks] : [];
+
+    panel.appendChild(
+      createSection(
+        'Complexion & Marks',
+        shuffleSeedBtn,
+        addApSlider('skinRedness', 'Redness / Erythema', { defaultValue: 0.22 }),
+        addApSlider('underEyeShadow', 'Under-Eye Shadow', { defaultValue: 0.20 }),
+        addApSlider('moles', 'Moles & Nevi', { defaultValue: 0.22 }),
+        addApSlider('blemishes', 'Micro-Blemishes', { defaultValue: 0.12 }),
+        addApSlider('ageSpots', 'Age / Sun Spots', { defaultValue: 0.0 }),
+        el('div', { class: 'color-row-label' }, 'Birthmark'),
+        bmSeg,
+        addApSlider('birthmarkStrength', 'Birthmark Strength', { defaultValue: 0.0 }),
+        el('div', { class: 'btn-row' }, addMoleBtn, clearMarksBtn),
       ),
     );
 
@@ -1399,9 +1530,9 @@ export function createStudioUI({
       el(
         'div',
         { class: 'license-note' },
-        el('strong', {}, 'Privacy-First Local Fitting'),
+        el('strong', {}, 'Privacy & Local Processing'),
         document.createElement('br'),
-        'Landmark detection, shape optimization, and delighted UV texture projection run entirely in your browser. Uploaded photos are never saved or sent to any server.',
+        'Self-hosted MediaPipe Face Landmarker, shape optimization, and UV albedo projection run locally in your browser. Uploaded photos stay in memory and are never saved. If Connect AI (MCP) is enabled, photo-derived payloads sent via upload_photos, render_image, or export_glb pass transiently through the relay (not stored).',
       ),
     );
 
@@ -1629,7 +1760,7 @@ export function createStudioUI({
         el('div', { class: 'mcp-url-row' }, mcpUrlInput, mcpCopyBtn),
         el('div', { class: 'btn-row' }, mcpToggleBtn, mcpRotateBtn),
         mcpLastTool,
-        el('p', { class: 'section-subtitle' }, 'Gives an MCP client direct control of this browser tab via wss://vibedit.app/AvatarStudio/ws. Room code stays in memory only on shared origins.'),
+        el('p', { class: 'section-subtitle' }, 'Gives an MCP client direct control of this browser tab via wss://vibedit.app/AvatarStudio/ws. Room code stays in memory only on shared origins. When enabled, tool payloads (including upload_photos, render_image, export_glb) pass transiently through the relay without being stored.'),
       ),
     );
 
@@ -1667,6 +1798,7 @@ export function createStudioUI({
     const toneKeys = [
       'skinTone', 'skinVariation', 'freckles', 'poreStrength',
       'skinRoughness', 'sssStrength', 'wrinkles',
+      'skinRedness', 'underEyeShadow', 'moles', 'blemishes', 'ageSpots', 'birthmarkStrength',
       'limbalRing', 'pupilSize',
       'lipOpacity', 'lipGloss', 'blush', 'eyeshadow', 'eyeliner',
       'stubble',
@@ -1675,6 +1807,14 @@ export function createStudioUI({
       if (ap[k] !== undefined && appearanceControls[k]) {
         appearanceControls[k].setValue(ap[k]);
       }
+    }
+    if (ap.birthmark && appearanceControls.birthmarkBtns) {
+      for (const [id, btn] of appearanceControls.birthmarkBtns.entries()) {
+        btn.classList.toggle('is-active', id === ap.birthmark);
+      }
+    }
+    if (Array.isArray(ap.skinMarks)) {
+      appearanceControls._marks = [...ap.skinMarks];
     }
     if (ap.skinTone !== undefined && appearanceControls.rampBtns) {
       let bestId = null;
@@ -1710,6 +1850,14 @@ export function createStudioUI({
     if (ap.collarColor) {
       appearanceControls.collarColor?.setValue(ap.collarColor);
       appearanceControls.collarSwatches?.setActive(ap.collarColor);
+    }
+  }
+
+  function syncAsymmetry(as = {}) {
+    for (const k of ['asymmetry', 'eyeHeightAsym', 'browAsym', 'noseDeviation', 'mouthAsym', 'jawAsym']) {
+      if (as[k] !== undefined && asymmetryControls[k]) {
+        asymmetryControls[k].setValue(as[k]);
+      }
     }
   }
 
@@ -1885,9 +2033,16 @@ export function createStudioUI({
       const lmsEl = document.getElementById('fit-m-lms');
       if (errEl) errEl.textContent = Number.isFinite(f.normalizedError) ? f.normalizedError.toFixed(4) : '—';
       if (covEl) covEl.textContent = Number.isFinite(f.coverage) ? `${Math.round(f.coverage * 100)}%` : '—';
-      if (viewsEl) viewsEl.textContent = String(f.photoCount ?? photos.length);
+      if (viewsEl) viewsEl.textContent = String(f.acceptedCount ?? f.photoCount ?? photos.length);
       if (lmsEl) lmsEl.textContent = String(f.landmarksUsed ?? '—');
-      photoUI.statusText.textContent = `Fit complete (${f.iterations ?? '?'} iters).`;
+      const q = f.quality;
+      if (q?.status === 'rejected') {
+        photoUI.statusText.textContent = `Fit rejected: ${(q.warnings || ['Low confidence']).join(' ')}`;
+      } else if (q?.status === 'warn') {
+        photoUI.statusText.textContent = `Fit applied with warnings: ${(q.warnings || []).join(' ')}`;
+      } else {
+        photoUI.statusText.textContent = `Fit complete (${f.iterations ?? '?'} iters).`;
+      }
     } else if (ps.statusMessage) {
       photoUI.metricsGrid.hidden = true;
       photoUI.statusText.textContent = ps.statusMessage;
@@ -1942,6 +2097,7 @@ export function createStudioUI({
 
   if (initialState) {
     syncIdentity(initialState.identity, initialState.presetId);
+    if (initialState.asymmetry) syncAsymmetry(initialState.asymmetry);
     syncAppearance(initialState.appearance);
     syncHair(initialState.hair);
     syncExpressions(initialState.expressions, initialState.expressionPresetId);
@@ -1955,6 +2111,7 @@ export function createStudioUI({
     setTab,
     getActiveTab: () => activeTab,
     syncIdentity,
+    syncAsymmetry,
     syncAppearance,
     syncHair,
     syncExpressions,

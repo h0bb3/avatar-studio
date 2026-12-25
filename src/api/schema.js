@@ -144,7 +144,7 @@ export const TOOLS = [
   {
     name: 'set_identity',
     description:
-      'Update one or more bilaterally symmetric semantic identity sliders in [-1, 1]. Unspecified sliders keep their current values unless reset is true.',
+      'Update one or more bilaterally symmetric semantic identity sliders in [-1, 1] and/or natural facial micro-asymmetry parameters. Unspecified values keep their current state unless reset is true.',
     inputSchema: {
       type: 'object',
       properties: {
@@ -154,13 +154,26 @@ export const TOOLS = [
           properties: sliderProps,
           additionalProperties: { type: 'number', minimum: -1, maximum: 1 },
         },
+        asymmetry: {
+          type: 'object',
+          description: 'Optional natural facial micro-asymmetry parameters.',
+          properties: {
+            asymmetry: { type: 'number', minimum: 0, maximum: 1 },
+            asymmetrySeed: { type: 'number' },
+            eyeHeightAsym: { type: 'number', minimum: -1, maximum: 1 },
+            browAsym: { type: 'number', minimum: -1, maximum: 1 },
+            noseDeviation: { type: 'number', minimum: -1, maximum: 1 },
+            mouthAsym: { type: 'number', minimum: -1, maximum: 1 },
+            jawAsym: { type: 'number', minimum: -1, maximum: 1 },
+          },
+          additionalProperties: false,
+        },
         reset: {
           type: 'boolean',
           description: 'If true, reset unspecified identity sliders to 0 before applying.',
           default: false,
         },
       },
-      required: ['sliders'],
       additionalProperties: false,
     },
   },
@@ -176,6 +189,35 @@ export const TOOLS = [
         freckles: { type: 'number', minimum: 0, maximum: 1 },
         blush: { type: 'number', minimum: 0, maximum: 1 },
         wrinkles: { type: 'number', minimum: 0, maximum: 1 },
+        skinRedness: { type: 'number', minimum: 0, maximum: 1 },
+        underEyeShadow: { type: 'number', minimum: 0, maximum: 1 },
+        moles: { type: 'number', minimum: 0, maximum: 1 },
+        blemishes: { type: 'number', minimum: 0, maximum: 1 },
+        ageSpots: { type: 'number', minimum: 0, maximum: 1 },
+        skinSeed: { type: 'number' },
+        birthmark: {
+          type: 'string',
+          enum: ['none', 'cafeAuLait', 'portWine', 'cheekPatch', 'foreheadMark'],
+        },
+        birthmarkStrength: { type: 'number', minimum: 0, maximum: 1 },
+        skinMarks: {
+          type: 'array',
+          maxItems: 8,
+          description: 'Up to 8 custom moles/birthmarks in rest-space meters ({ x, y, z, radius, color, opacity }).',
+          items: {
+            type: 'object',
+            properties: {
+              x: { type: 'number' },
+              y: { type: 'number' },
+              z: { type: 'number' },
+              radius: { type: 'number', minimum: 0.0005, maximum: 0.04 },
+              color: { type: 'string' },
+              opacity: { type: 'number', minimum: 0, maximum: 1 },
+            },
+            required: ['x', 'y', 'z'],
+            additionalProperties: false,
+          },
+        },
         poreStrength: { type: 'number', minimum: 0, maximum: 1 },
         roughness: { type: 'number', minimum: 0, maximum: 1 },
         sssStrength: { type: 'number', minimum: 0, maximum: 1 },
@@ -287,7 +329,7 @@ export const TOOLS = [
   {
     name: 'upload_photos',
     description:
-      'Upload 1 to 10 reference face photos (base64 data URLs or raw base64 strings) into the browser session for multi-photo identity fitting and albedo projection. Photos remain in browser memory and are not persisted.',
+      'Upload 1 to 10 reference face photos (base64 data URLs or raw base64 strings) into the browser session for multi-photo identity fitting and albedo projection. When MCP is connected, photo payloads pass transiently through the relay (not stored). Optional landmarks2D/yawEst allow explicit overrides.',
     inputSchema: {
       type: 'object',
       properties: {
@@ -312,8 +354,29 @@ export const TOOLS = [
               viewHint: {
                 type: 'string',
                 enum: ['auto', 'front', 'threeQuarterL', 'threeQuarterR', 'profileL', 'profileR'],
-                description: 'Optional head pose hint for the photo.',
+                description: 'Optional head pose hint used as yaw seed.',
                 default: 'auto',
+              },
+              yawEst: {
+                type: 'number',
+                minimum: -1.57,
+                maximum: 1.57,
+                description: 'Optional explicit head yaw in radians.',
+              },
+              landmarks2D: {
+                type: 'array',
+                description: 'Optional explicit landmark overrides ({ name, x, y, weight? } in pixels).',
+                items: {
+                  type: 'object',
+                  properties: {
+                    name: { type: 'string' },
+                    x: { type: 'number' },
+                    y: { type: 'number' },
+                    weight: { type: 'number', minimum: 0 },
+                  },
+                  required: ['name', 'x', 'y'],
+                  additionalProperties: false,
+                },
               },
             },
             required: ['dataUrl'],
@@ -454,7 +517,7 @@ export const TOOLS = [
   {
     name: 'export_glb',
     description:
-      'Export the current avatar bust (with baked sRGB skin/eye/hair textures and optional 68 OpenXR morph targets) as a binary glTF (.glb) asset.',
+      'Export the current avatar bust (with baked sRGB skin/eye/hair textures and optional 68 OpenXR morph targets) as a binary glTF (.glb) asset. Returns compact metadata and triggers a browser download by default; pass includeBase64: true to receive base64 bytes (up to 24 MB).',
     inputSchema: {
       type: 'object',
       properties: {
@@ -462,6 +525,16 @@ export const TOOLS = [
           type: 'boolean',
           description: 'Include the 68 OpenXR blendshape morph targets in the exported GLB.',
           default: true,
+        },
+        download: {
+          type: 'boolean',
+          description: 'Trigger a browser file download of the exported GLB.',
+          default: true,
+        },
+        includeBase64: {
+          type: 'boolean',
+          description: 'Include base64-encoded GLB payload in the tool response (capped at 24 MB raw).',
+          default: false,
         },
         filename: {
           type: 'string',

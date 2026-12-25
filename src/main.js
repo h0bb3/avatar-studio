@@ -241,9 +241,30 @@ function defaultAppearanceState() {
     eyeshadow: 0.08,
     eyeshadowColor: '#5b4b52',
     eyeliner: 0.15,
+    skinRedness: 0.22,
+    underEyeShadow: 0.20,
+    moles: 0.22,
+    blemishes: 0.12,
+    ageSpots: 0.0,
+    skinSeed: 1.0,
+    birthmark: 'none',
+    birthmarkStrength: 0.0,
+    skinMarks: [],
     stubble: 0.0,
     stubbleColor: '#3a2d24',
     collarColor: '#1d2028',
+  };
+}
+
+function defaultAsymmetryState() {
+  return {
+    asymmetry: 0.14,
+    asymmetrySeed: 1,
+    eyeHeightAsym: 0.0,
+    browAsym: 0.0,
+    noseDeviation: 0.0,
+    mouthAsym: 0.0,
+    jawAsym: 0.0,
   };
 }
 
@@ -397,6 +418,7 @@ async function init() {
   const state = {
     presetId: null,
     identity: {},
+    asymmetry: defaultAsymmetryState(),
     appearance: defaultAppearanceState(),
     hair: defaultHairState(),
     studio: defaultStudioState(),
@@ -535,11 +557,21 @@ async function init() {
     if (next.collarColor && !next.pedestalColor) next.pedestalColor = next.collarColor;
     if (next.pedestalColor && !next.collarColor) next.collarColor = next.pedestalColor;
     Object.assign(state.appearance, next);
+    if (Array.isArray(next.skinMarks)) {
+      gnmModel.setSkinMarks?.(next.skinMarks);
+    }
     if (next.browColor !== undefined) {
       state.hair.browColor = next.browColor;
       ui?.syncHair(state.hair);
     }
     ui?.syncAppearance(state.appearance);
+  }
+
+  function applyAsymmetryState(partial = {}) {
+    Object.assign(state.asymmetry, partial);
+    gnmModel.setAsymmetry?.(state.asymmetry);
+    hairSystem?.update?.(state.hair, gnmModel, keyLightDir);
+    ui?.syncAsymmetry?.(state.asymmetry);
   }
 
   function applyHairState(partial = {}) {
@@ -644,15 +676,22 @@ async function init() {
   }
 
   function applyPreset(id) {
-    const preset = getPresetById(id) || AVATAR_PRESETS?.[0];
+    const preset = getPresetById(id);
     if (!preset) return false;
     state.presetId = preset.id;
 
-    // Reset identity sliders first so presets are deterministic
+    // Clear any projected photo albedo so the previous subject's face never sticks onto a preset
+    if (photoState.hasAlbedo) {
+      clearPhotoAlbedo();
+    }
+
+    // Reset identity sliders & asymmetry so presets are deterministic
     const resetId = {};
     for (const s of gnmModel.sliders || []) resetId[s.id] = s.default ?? 0;
     state.identity = { ...resetId, ...(preset.identity || {}) };
     gnmModel.setSemanticSliders(state.identity);
+    state.asymmetry = { ...defaultAsymmetryState(), ...(preset.asymmetry || {}) };
+    gnmModel.setAsymmetry?.(state.asymmetry);
 
     // Reset hair to defaults + preset override
     state.hair = { ...defaultHairState(), ...(preset.hair || {}) };
@@ -675,6 +714,7 @@ async function init() {
     }
 
     ui?.syncIdentity(state.identity, state.presetId);
+    ui?.syncAsymmetry?.(state.asymmetry);
     ui?.syncAppearance(state.appearance);
     ui?.syncHair(state.hair);
     ui?.syncStudio(state.studio, getCameraState());
@@ -926,7 +966,7 @@ async function init() {
       const dataUrl = String(entry.dataUrl || '');
       if (!dataUrl) continue;
       const imageData = await loadImageData(dataUrl);
-      const detectOpts = {};
+      const detectOpts = { viewHint: entry.viewHint || 'auto' };
       if (Array.isArray(entry.landmarks2D) && entry.landmarks2D.length) {
         detectOpts.landmarks2D = entry.landmarks2D;
       }
@@ -960,6 +1000,9 @@ async function init() {
   function clearPhotos() {
     photoState.photos = [];
     photoState.statusMessage = '';
+    if (photoState.hasAlbedo) {
+      clearPhotoAlbedo();
+    }
     syncPhotoUI();
   }
 
@@ -998,16 +1041,36 @@ async function init() {
       const prepared = photoState.photos.map((p) => ({
         name: p.name,
         imageData: p.imageData,
+        detected: p.detected.detected,
+        reason: p.detected.reason,
         landmarks2D: p.detected.landmarks2D,
         yawEst: p.detected.yawEst,
         bbox: p.detected.bbox,
         confidence: p.detected.confidence,
-        weight: p.detected.confidence || 1.0,
+        weight: p.detected.confidence || 0,
       }));
       const fit = fitPhotos(prepared, gnmData, {
         iterations: opts.iterations,
         lambdaPrior: opts.regularization !== undefined ? Number(opts.regularization) * 1e-4 : undefined,
       });
+
+      // Quality gate: refuse to apply sliders or project albedo on rejected fits
+      if (fit.quality?.status === 'rejected') {
+        photoState.lastFit = {
+          normalizedError: Number.isFinite(fit.normalizedError) ? Number(fit.normalizedError.toFixed(6)) : null,
+          perPhotoErrors: fit.perPhotoErrors.map((e) => (Number.isFinite(e) ? Number(e.toFixed(6)) : null)),
+          landmarksUsed: fit.landmarksUsed,
+          iterations: fit.iterations,
+          photoCount: prepared.length,
+          acceptedCount: fit.acceptedPhotoIndices.length,
+          rejectedPhotos: fit.rejectedPhotos,
+          saturatedCount: fit.saturatedCount,
+          quality: fit.quality,
+          coverage: 0,
+        };
+        photoState.statusMessage = `Fit rejected: ${(fit.quality.warnings || ['Low confidence']).join(' ')}`;
+        return getPhotoFitSummary();
+      }
 
       // Apply fitted identity sliders
       applySemanticSliders(fit.sliders, true);
@@ -1028,24 +1091,32 @@ async function init() {
         const proj = projectPhotosToAlbedo(prepared, fit.poses, gnmData, {
           size: 1024,
           sliders: fit.sliders,
+          acceptedPhotoIndices: fit.acceptedPhotoIndices,
+          perPhotoErrors: fit.perPhotoErrors,
           delight: true,
         });
-        if (activePhotoAlbedo?.dispose) activePhotoAlbedo.dispose();
-        activePhotoAlbedo = proj;
-        const initStrength = 0.85;
-        gnmModel.setPhotoAlbedo(proj.texture, initStrength, proj.canvas);
-        photoState.hasAlbedo = true;
-        photoState.albedoStrength = initStrength;
-        coverage = proj.coverage;
-        albedoStats = proj.stats;
+        if (proj.photoCount > 0) {
+          if (activePhotoAlbedo?.dispose) activePhotoAlbedo.dispose();
+          activePhotoAlbedo = proj;
+          const initStrength = 0.85;
+          gnmModel.setPhotoAlbedo(proj.texture, initStrength, proj.canvas);
+          photoState.hasAlbedo = true;
+          photoState.albedoStrength = initStrength;
+          coverage = proj.coverage;
+          albedoStats = proj.stats;
+        }
       }
 
       photoState.lastFit = {
         normalizedError: Number(fit.normalizedError.toFixed(6)),
-        perPhotoErrors: fit.perPhotoErrors.map((e) => Number(e.toFixed(6))),
+        perPhotoErrors: fit.perPhotoErrors.map((e) => (Number.isFinite(e) ? Number(e.toFixed(6)) : null)),
         landmarksUsed: fit.landmarksUsed,
         iterations: fit.iterations,
         photoCount: prepared.length,
+        acceptedCount: fit.acceptedPhotoIndices.length,
+        rejectedPhotos: fit.rejectedPhotos,
+        saturatedCount: fit.saturatedCount,
+        quality: fit.quality,
         coverage: Number(coverage.toFixed(4)),
         albedoStats,
         sliders: fit.sliders,
@@ -1072,10 +1143,10 @@ async function init() {
     });
   }
 
-  async function exportGLBBytesInternal() {
+  async function exportGLBBytesInternal({ includeMorphs = true, download = false, includeBase64 = true, filename } = {}) {
     renderFrameNow(0);
     const shaderAppearance = buildShaderAppearance();
-    const result = await gnmModel.exportGLB?.(hairSystem?.group, shaderAppearance, state.hair);
+    const result = await gnmModel.exportGLB?.(hairSystem?.group, shaderAppearance, state.hair, { includeMorphs });
     let buf;
     if (result instanceof Blob) {
       buf = await result.arrayBuffer();
@@ -1087,10 +1158,22 @@ async function init() {
       throw new Error('exportGLB did not return a Blob or ArrayBuffer');
     }
     const bytes = new Uint8Array(buf);
-    let binary = '';
-    const chunk = 0x8000;
-    for (let i = 0; i < bytes.length; i += chunk) {
-      binary += String.fromCharCode(...bytes.subarray(i, i + chunk));
+    let downloaded = false;
+    if (download) {
+      downloadBlob(
+        new Blob([buf], { type: 'model/gltf-binary' }),
+        filename || `avatar-studio-${state.presetId || 'custom'}.glb`,
+      );
+      downloaded = true;
+    }
+    let base64;
+    if (includeBase64) {
+      let binary = '';
+      const chunk = 0x8000;
+      for (let i = 0; i < bytes.length; i += chunk) {
+        binary += String.fromCharCode(...bytes.subarray(i, i + chunk));
+      }
+      base64 = btoa(binary);
     }
     const view = new DataView(buf);
     const magic = view.getUint32(0, true);
@@ -1110,8 +1193,9 @@ async function init() {
       jsonChunkType,
       json,
       morphTargetCount,
+      downloaded,
       hasProjectedPhotoSkin: Boolean(photoState.hasAlbedo && photoState.albedoStrength > 0),
-      base64: btoa(binary),
+      base64,
     };
   }
 
@@ -1120,6 +1204,7 @@ async function init() {
     getFullState: () => ({
       presetId: state.presetId,
       identity: { ...state.identity },
+      asymmetry: { ...state.asymmetry },
       appearance: { ...state.appearance },
       hair: { ...state.hair },
       studio: { ...state.studio },
@@ -1156,7 +1241,11 @@ async function init() {
     getExpressions: () => ({ ...mergedExpr }),
     applyPreset: (id) => applyPreset(id),
     setSemanticSliders: (map) => applySemanticSliders(map, true),
+    setAsymmetry: (partial) => applyAsymmetryState(partial),
+    getAsymmetry: () => ({ ...state.asymmetry }),
     setAppearance: (partial) => applyAppearanceState(partial),
+    setSkinMarks: (marks) => applyAppearanceState({ skinMarks: Array.isArray(marks) ? marks : [] }),
+    getSkinMarks: () => gnmModel.getSkinMarks?.() || [],
     setHair: (partial) => applyHairState(partial),
     setExpressionPreset: (id) => applyExpressionPreset(id),
     setExpressions: (map) => applyExpressionsMap(map, true),
@@ -1193,7 +1282,7 @@ async function init() {
     },
     renderNow: () => renderFrameNow(0),
     renderImage: (opts) => renderImageWithSize(opts),
-    exportGLBBytes: () => exportGLBBytesInternal(),
+    exportGLBBytes: (opts) => exportGLBBytesInternal(opts),
   };
 
   const runMcpTool = createToolRunner(mcpStudioController);
@@ -1246,10 +1335,22 @@ async function init() {
         }
       },
       onSemanticSlider: (id, val) => applySemanticSliders({ [id]: val }, true),
+      onAsymmetryChange: (partial) => applyAsymmetryState(partial),
+      onRandomizeAsymmetry: () => {
+        applyAsymmetryState({
+          asymmetrySeed: Math.floor(Math.random() * 999) + 1,
+          eyeHeightAsym: Number(((Math.random() * 2 - 1) * 0.45).toFixed(2)),
+          browAsym: Number(((Math.random() * 2 - 1) * 0.55).toFixed(2)),
+          noseDeviation: Number(((Math.random() * 2 - 1) * 0.35).toFixed(2)),
+          mouthAsym: Number(((Math.random() * 2 - 1) * 0.40).toFixed(2)),
+          jawAsym: Number(((Math.random() * 2 - 1) * 0.35).toFixed(2)),
+        });
+      },
       onResetIdentity: () => {
         const reset = {};
         for (const s of gnmModel.sliders || []) reset[s.id] = s.default ?? 0;
         applySemanticSliders(reset, true);
+        applyAsymmetryState({ ...defaultAsymmetryState(), asymmetry: 0 });
         ui.toast('Identity reset to GNM neutral');
       },
       onRandomizeIdentity: () => {
@@ -1392,7 +1493,14 @@ async function init() {
       onFitPhotos: async () => {
         try {
           const res = await fitAvatarFromPhotos({ applyAlbedo: true });
-          ui.toast(`Fit done · err ${res.lastFit?.normalizedError?.toFixed(4)}`);
+          const q = res.lastFit?.quality;
+          if (q?.status === 'rejected') {
+            ui.toast(`Fit rejected: ${(q.warnings || ['low quality'])[0]}`, 'error');
+          } else if (q?.status === 'warn') {
+            ui.toast(`Fit applied (${res.lastFit?.normalizedError?.toFixed(4)}) with warning`, 'warn');
+          } else {
+            ui.toast(`Fit done · err ${res.lastFit?.normalizedError?.toFixed(4)}`);
+          }
         } catch (err) {
           ui.toast(`Fit failed: ${err.message}`, 'error');
         }
@@ -1476,6 +1584,16 @@ async function init() {
       applySemanticSliders(map, true);
       renderFrameNow(0);
     },
+    setAsymmetry: (partial) => {
+      applyAsymmetryState(partial);
+      renderFrameNow(0);
+    },
+    getAsymmetry: () => ({ ...state.asymmetry }),
+    setSkinMarks: (marks) => {
+      applyAppearanceState({ skinMarks: Array.isArray(marks) ? marks : [] });
+      renderFrameNow(0);
+    },
+    getSkinMarks: () => gnmModel.getSkinMarks?.() || [],
     setAppearance: (partial) => {
       applyAppearanceState(partial);
       renderFrameNow(0);

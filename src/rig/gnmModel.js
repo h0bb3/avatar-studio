@@ -103,6 +103,61 @@ function srgbByteToLinear(b) {
   return c <= 0.04045 ? c / 12.92 : Math.pow((c + 0.055) / 1.055, 2.4);
 }
 
+function asymHash(seed, salt) {
+  const s = Math.sin(seed * 12.9898 + salt * 78.233) * 43758.5453;
+  return (s - Math.floor(s)) * 2 - 1;
+}
+
+function hash21JS(x, y) {
+  let px = x * 123.34;
+  let py = y * 456.21;
+  px -= Math.floor(px);
+  py -= Math.floor(py);
+  const d = px * (px + 45.32) + py * (py + 45.32);
+  px += d;
+  py += d;
+  const r = px * py;
+  return r - Math.floor(r);
+}
+
+function valueNoise2JS(x, y) {
+  const ix = Math.floor(x);
+  const iy = Math.floor(y);
+  const fx = x - ix;
+  const fy = y - iy;
+  const ux = fx * fx * (3 - 2 * fx);
+  const uy = fy * fy * (3 - 2 * fy);
+  const a = hash21JS(ix, iy);
+  const b = hash21JS(ix + 1, iy);
+  const c = hash21JS(ix, iy + 1);
+  const d = hash21JS(ix + 1, iy + 1);
+  return (a + (b - a) * ux) + ((c + (d - c) * ux) - (a + (b - a) * ux)) * uy;
+}
+
+function fbm2JS(x, y) {
+  let v = 0;
+  let a = 0.5;
+  let px = x;
+  let py = y;
+  for (let i = 0; i < 3; i++) {
+    v += a * valueNoise2JS(px, py);
+    const nx = (0.8 * px + 0.6 * py) * 2.03;
+    const ny = (-0.6 * px + 0.8 * py) * 2.03;
+    px = nx;
+    py = ny;
+    a *= 0.5;
+  }
+  return v;
+}
+
+const BIRTHMARK_TYPES_EXPORT = {
+  none: 0,
+  cafeAuLait: 1,
+  portWine: 2,
+  cheekPatch: 3,
+  foreheadMark: 4,
+};
+
 function loadImageIfNeeded(tex, fallbackUrl) {
   const img = tex?.image;
   if (img && img.width > 0 && img.height > 0) return Promise.resolve(img);
@@ -238,6 +293,15 @@ export async function loadGnmModel(textures, onProgress) {
   const neckPose = { pitch: 0, yaw: 0, roll: 0 };
   const headPose = { pitch: 0, yaw: 0, roll: 0 };
   const eyeGaze = { x: 0, y: 0 };
+  const asymmetryState = {
+    asymmetry: 0.0,
+    asymmetrySeed: 1.0,
+    eyeHeightAsym: 0.0,
+    browAsym: 0.0,
+    noseDeviation: 0.0,
+    mouthAsym: 0.0,
+    jawAsym: 0.0,
+  };
   let lastAppearanceState = {};
   let photoAlbedoState = { texture: null, canvas: null, strength: 0.0 };
 
@@ -595,6 +659,118 @@ export async function loadGnmModel(textures, onProgress) {
     }
   }
 
+  function applyFacialAsymmetry() {
+    const overall = clamp(asymmetryState.asymmetry, 0, 1);
+    const seed = Number.isFinite(asymmetryState.asymmetrySeed) ? asymmetryState.asymmetrySeed : 1.0;
+
+    const effEye = clamp(asymmetryState.eyeHeightAsym + overall * asymHash(seed, 11.3) * 0.55, -1, 1);
+    const effBrow = clamp(asymmetryState.browAsym + overall * asymHash(seed, 23.7) * 0.65, -1, 1);
+    const effNose = clamp(asymmetryState.noseDeviation + overall * asymHash(seed, 37.1) * 0.60, -1, 1);
+    const effMouth = clamp(asymmetryState.mouthAsym + overall * asymHash(seed, 51.9) * 0.60, -1, 1);
+    const effJaw = clamp(asymmetryState.jawAsym + overall * asymHash(seed, 71.3) * 0.60, -1, 1);
+
+    if (
+      Math.abs(effEye) < 1e-5 &&
+      Math.abs(effBrow) < 1e-5 &&
+      Math.abs(effNose) < 1e-5 &&
+      Math.abs(effMouth) < 1e-5 &&
+      Math.abs(effJaw) < 1e-5
+    ) {
+      return;
+    }
+
+    // Max displacements kept anatomically subtle (~1.4-2.4 mm at slider=1.0)
+    const eyeDy = effEye * 0.0014;
+    const browDy = effBrow * 0.0018;
+    const noseDx = effNose * 0.0018;
+    const mouthDy = effMouth * 0.0016;
+    const jawDx = effJaw * 0.0024;
+
+    // Move eye joint centers by exact same vertical offset so eyes stay perfectly seated
+    jointPos[2 * 3 + 1] += eyeDy;
+    jointPos[3 * 3 + 1] -= eyeDy;
+
+    for (let i = 0; i < numOrig; i++) {
+      const i3 = i * 3;
+      const i4 = i * 4;
+      const x = basePos[i3];
+      const y = basePos[i3 + 1];
+      const z = basePos[i3 + 2];
+      const ax = Math.abs(x);
+      const side = x >= 0 ? 1.0 : -1.0;
+
+      const wEyeL = skinWeights[i4 + 2];
+      const wEyeR = skinWeights[i4 + 3];
+      if (wEyeL > 0.5) {
+        canonicalRest[i3 + 1] += eyeDy;
+        continue;
+      }
+      if (wEyeR > 0.5) {
+        canonicalRest[i3 + 1] -= eyeDy;
+        continue;
+      }
+
+      let dx = 0;
+      let dy = 0;
+
+      // 1. Eye socket vertical micro-offset (tracks eye joints smoothly into orbital bone)
+      if (Math.abs(eyeDy) > 1e-6 && z > 0.060 && y > 0.278 && y < 0.326 && ax > 0.006 && ax < 0.066) {
+        const em =
+          smoothstep(0.060, 0.095, z) *
+          smoothstep(0.278, 0.292, y) *
+          smoothstep(0.326, 0.312, y) *
+          smoothstep(0.006, 0.018, ax) *
+          smoothstep(0.066, 0.048, ax);
+        dy += side * eyeDy * em;
+      }
+
+      // 2. Brow ridge height asymmetry (moves anchored brows & forehead crest smoothly)
+      if (Math.abs(browDy) > 1e-6 && z > 0.065 && y > 0.308 && y < 0.354 && ax > 0.005 && ax < 0.068) {
+        const bm =
+          smoothstep(0.065, 0.100, z) *
+          smoothstep(0.308, 0.318, y) *
+          smoothstep(0.354, 0.332, y) *
+          smoothstep(0.005, 0.016, ax) *
+          smoothstep(0.068, 0.048, ax);
+        dy += side * browDy * bm;
+      }
+
+      // 3. Subtle nasal septum / tip lateral drift
+      if (Math.abs(noseDx) > 1e-6 && z > 0.098 && y > 0.244 && y < 0.308 && ax < 0.032) {
+        const nm =
+          smoothstep(0.098, 0.128, z) *
+          smoothstep(0.244, 0.264, y) *
+          smoothstep(0.308, 0.285, y) *
+          smoothstep(0.032, 0.010, ax);
+        dx += noseDx * nm;
+      }
+
+      // 4. Gentle mouth corner height tilt (left up / right down or vice versa)
+      if (Math.abs(mouthDy) > 1e-6 && z > 0.075 && y > 0.205 && y < 0.258 && ax < 0.056) {
+        const mm =
+          smoothstep(0.075, 0.112, z) *
+          smoothstep(0.205, 0.224, y) *
+          smoothstep(0.258, 0.240, y) *
+          smoothstep(0.002, 0.022, ax) *
+          smoothstep(0.056, 0.030, ax);
+        dy += side * mouthDy * mm;
+      }
+
+      // 5. Subtle chin / mandible lateral asymmetry (tapers smoothly toward neck)
+      if (Math.abs(jawDx) > 1e-6 && z > -0.020 && y > 0.155 && y < 0.246 && ax < 0.082) {
+        const jm =
+          smoothstep(-0.020, 0.060, z) *
+          smoothstep(0.155, 0.186, y) *
+          smoothstep(0.246, 0.214, y) *
+          smoothstep(0.082, 0.030, ax);
+        dx += jawDx * jm;
+      }
+
+      canonicalRest[i3] += dx;
+      canonicalRest[i3 + 1] += dy;
+    }
+  }
+
   function evaluateMesh() {
     const idChanged = identityDirty;
     const exChanged = exprDirty;
@@ -624,6 +800,9 @@ export async function loadGnmModel(textures, onProgress) {
           jointPos[j] += coeff * jointIdBasis[jBase + j];
         }
       }
+
+      // Apply subtle natural facial asymmetry right after PCA, before eyes & blendshapes
+      applyFacialAsymmetry();
 
       // Rebuild centered eye geometries in local eye space
       updateEyePartGeometry('eye_left_inner', 2);
@@ -803,6 +982,51 @@ export async function loadGnmModel(textures, onProgress) {
     return new Float32Array(rawIdentity);
   }
 
+  function setAsymmetry(opts = {}) {
+    if (!opts || typeof opts !== 'object') return;
+    let changed = false;
+    const keys = [
+      ['asymmetry', 0, 1],
+      ['eyeHeightAsym', -1, 1],
+      ['browAsym', -1, 1],
+      ['noseDeviation', -1, 1],
+      ['mouthAsym', -1, 1],
+      ['jawAsym', -1, 1],
+    ];
+    for (const [k, lo, hi] of keys) {
+      if (Object.prototype.hasOwnProperty.call(opts, k) && opts[k] !== undefined) {
+        const next = clamp(Number(opts[k]) || 0, lo, hi);
+        if (Math.abs(next - asymmetryState[k]) > 1e-6) {
+          asymmetryState[k] = next;
+          changed = true;
+        }
+      }
+    }
+    if (Object.prototype.hasOwnProperty.call(opts, 'asymmetrySeed') && opts.asymmetrySeed !== undefined) {
+      const nextSeed = Number(opts.asymmetrySeed);
+      if (Number.isFinite(nextSeed) && Math.abs(nextSeed - asymmetryState.asymmetrySeed) > 1e-6) {
+        asymmetryState.asymmetrySeed = nextSeed;
+        changed = true;
+      }
+    }
+    if (changed) identityDirty = true;
+  }
+
+  function getAsymmetry() {
+    return { ...asymmetryState };
+  }
+
+  function setSkinMarks(marks) {
+    skinMatCtrl.setSkinMarks(marks);
+    if (Array.isArray(marks)) {
+      lastAppearanceState = { ...lastAppearanceState, skinMarks: marks.map((m) => ({ ...m })) };
+    }
+  }
+
+  function getSkinMarks() {
+    return skinMatCtrl.getSkinMarks();
+  }
+
   function setExpressions(values = {}) {
     let changed = false;
     for (let i = 0; i < numExpr; i++) {
@@ -971,7 +1195,8 @@ export async function loadGnmModel(textures, onProgress) {
     };
   }
 
-  async function exportGLB(extraGroup, appearanceOverride, hairOverride) {
+  async function exportGLB(extraGroup, appearanceOverride, hairOverride, exportOptions = {}) {
+    const includeMorphs = exportOptions?.includeMorphs !== false;
     evaluateMesh();
 
     const appState = appearanceOverride ? { ...lastAppearanceState, ...appearanceOverride } : lastAppearanceState;
@@ -1040,18 +1265,20 @@ export async function loadGnmModel(textures, onProgress) {
       const pPx = photoSrc ? readImagePixels(photoSrc, W, H) : null;
       const photoStrength = photoActive ? clamp(photoAlbedoState.strength, 0, 1) : 0;
 
-      // Rasterize mouthSock mask onto the 1024x1024 UV canvas when photo albedo compositing is active
-      let mouthSockUv = null;
-      if (pPx && partMeta.skin?.geom?.attributes?.mouthSock) {
-        mouthSockUv = new Float32Array(W * H);
+      // Rasterize rest-space position (x,y,z) + mouthSock mask onto the 1024x1024 UV canvas
+      // so exported skin texture accurately composites redness, under-eye shadow, moles,
+      // blemishes, age spots, birthmarks, custom marks, and photo albedo masking.
+      const restPosUv = new Float32Array(W * H * 3);
+      const restValidUv = new Uint8Array(W * H);
+      let mouthSockUv = pPx ? new Float32Array(W * H) : null;
+      if (partMeta.skin?.geom?.attributes?.aRestPos && partMeta.skin?.geom?.attributes?.uv) {
         const sGeom = partMeta.skin.geom;
         const uvArr = sGeom.attributes.uv.array;
-        const msArr = sGeom.attributes.mouthSock.array;
+        const rpArr = sGeom.attributes.aRestPos.array;
+        const msArr = sGeom.attributes.mouthSock?.array || null;
         const idxArr = sGeom.index.array;
         for (let t = 0; t < idxArr.length; t += 3) {
           const ia = idxArr[t], ib = idxArr[t + 1], ic = idxArr[t + 2];
-          const msMax = Math.max(msArr[ia], msArr[ib], msArr[ic]);
-          if (msMax < 0.05) continue;
           const ax = uvArr[ia * 2] * (W - 1), ay = (1 - uvArr[ia * 2 + 1]) * (H - 1);
           const bx = uvArr[ib * 2] * (W - 1), by = (1 - uvArr[ib * 2 + 1]) * (H - 1);
           const cx = uvArr[ic * 2] * (W - 1), cy = (1 - uvArr[ic * 2 + 1]) * (H - 1);
@@ -1062,6 +1289,9 @@ export async function loadGnmModel(textures, onProgress) {
           const maxX = Math.min(W - 1, Math.ceil(Math.max(ax, bx, cx)));
           const minY = Math.max(0, Math.floor(Math.min(ay, by, cy)));
           const maxY = Math.min(H - 1, Math.ceil(Math.max(ay, by, cy)));
+          const rxa = rpArr[ia * 3], rya = rpArr[ia * 3 + 1], rza = rpArr[ia * 3 + 2];
+          const rxb = rpArr[ib * 3], ryb = rpArr[ib * 3 + 1], rzb = rpArr[ib * 3 + 2];
+          const rxc = rpArr[ic * 3], ryc = rpArr[ic * 3 + 1], rzc = rpArr[ic * 3 + 2];
           for (let y = minY; y <= maxY; y++) {
             const py = y + 0.5;
             for (let x = minX; x <= maxX; x++) {
@@ -1070,7 +1300,14 @@ export async function loadGnmModel(textures, onProgress) {
               const w1 = ((cy - ay) * (px - cx) + (ax - cx) * (py - cy)) * invD;
               const w2 = 1 - w0 - w1;
               if (w0 < -0.002 || w1 < -0.002 || w2 < -0.002) continue;
-              mouthSockUv[y * W + x] = Math.max(mouthSockUv[y * W + x], w0 * msArr[ia] + w1 * msArr[ib] + w2 * msArr[ic]);
+              const idx = y * W + x;
+              restValidUv[idx] = 1;
+              restPosUv[idx * 3] = w0 * rxa + w1 * rxb + w2 * rxc;
+              restPosUv[idx * 3 + 1] = w0 * rya + w1 * ryb + w2 * ryc;
+              restPosUv[idx * 3 + 2] = w0 * rza + w1 * rzb + w2 * rzc;
+              if (mouthSockUv && msArr) {
+                mouthSockUv[idx] = Math.max(mouthSockUv[idx], w0 * msArr[ia] + w1 * msArr[ib] + w2 * msArr[ic]);
+              }
             }
           }
         }
@@ -1080,6 +1317,109 @@ export async function loadGnmModel(textures, onProgress) {
       const undertone = appState.skinUndertone ?? appState.undertone ?? 'neutral';
       const baseCol = sampleSkinToneExport(skinTone, undertone);
       const sss = clamp(appState.sss ?? appState.sssStrength ?? 0.62, 0, 1);
+      const skinVar = clamp(appState.skinVariation ?? skinMatCtrl.uniforms?.uSkinVariation?.value ?? 0.45, 0, 1);
+      const skinRedness = clamp(appState.skinRedness ?? skinMatCtrl.uniforms?.uSkinRedness?.value ?? 0.22, 0, 1);
+      const underEyeShadow = clamp(appState.underEyeShadow ?? skinMatCtrl.uniforms?.uUnderEyeShadow?.value ?? 0.20, 0, 1);
+      const frecklesAmt = clamp(appState.freckles ?? skinMatCtrl.uniforms?.uFreckles?.value ?? 0.14, 0, 1);
+      const molesAmt = clamp(appState.moles ?? skinMatCtrl.uniforms?.uMoles?.value ?? 0.22, 0, 1);
+      const blemishesAmt = clamp(appState.blemishes ?? skinMatCtrl.uniforms?.uBlemishes?.value ?? 0.12, 0, 1);
+      const ageSpotsAmt = clamp(appState.ageSpots ?? skinMatCtrl.uniforms?.uAgeSpots?.value ?? 0.0, 0, 1);
+      const skinSeed = Number.isFinite(Number(appState.skinSeed))
+        ? Number(appState.skinSeed)
+        : (skinMatCtrl.uniforms?.uSkinSeed?.value ?? 1.0);
+      const seedOffX = skinSeed * 1.73;
+      const seedOffY = skinSeed * 2.91;
+      const birthmarkType = typeof appState.birthmark === 'number'
+        ? clamp(Math.round(appState.birthmark), 0, 4)
+        : (appState.birthmark !== undefined
+          ? (BIRTHMARK_TYPES_EXPORT[appState.birthmark] ?? 0)
+          : (skinMatCtrl.uniforms?.uBirthmarkType?.value ?? 0));
+      const birthmarkStrength = clamp(
+        appState.birthmarkStrength ?? skinMatCtrl.uniforms?.uBirthmarkStrength?.value ?? 0.0,
+        0,
+        1
+      );
+
+      // Precompute procedural moles list (exact match to skinShader.js evalProceduralMoles!)
+      const procMoles = [];
+      if (molesAmt > 0.005) {
+        for (let mi = 0; mi < 7; mi++) {
+          const h1 = hash21JS(skinSeed * 3.17 + mi * 13.7, skinSeed * 1.91 + 7.3);
+          const h2 = hash21JS(skinSeed * 7.43 + mi * 29.1, skinSeed * 4.29 + 19.7);
+          const h3 = hash21JS(skinSeed * 11.1 + mi * 41.3, skinSeed * 2.57 + 31.1);
+          const h4 = hash21JS(skinSeed * 5.83 + mi * 53.9, skinSeed * 8.13 + 3.1);
+          if (h4 < 1.0 - clamp(molesAmt * 0.92 + 0.06, 0, 1)) continue;
+          const side = h1 > 0.48 ? 1 : -1;
+          const f1 = (h1 * 2.37) % 1;
+          let mx = side * (0.014 + (0.060 - 0.014) * f1);
+          let my = 0.195 + (0.348 - 0.195) * h2;
+          if (my > 0.290 && my < 0.314 && Math.abs(mx) > 0.016 && Math.abs(mx) < 0.048) my -= 0.028;
+          if (my > 0.220 && my < 0.244 && Math.abs(mx) < 0.027) mx += side * 0.016;
+          const mz = 0.130 - (mx * mx) * 7.5 - Math.pow((my - 0.275) * 2.2, 2) * 0.018;
+          const rad = 0.00085 + (0.00235 - 0.00085) * (h3 * h3);
+          const str = 0.68 + (0.96 - 0.68) * ((h3 * 4.7) % 1);
+          procMoles.push({ x: mx, y: my, z: mz, rad, str });
+        }
+      }
+      const moleColR = 0.13 + (0.035 - 0.13) * skinTone;
+      const moleColG = 0.068 + (0.018 - 0.068) * skinTone;
+      const moleColB = 0.038 + (0.012 - 0.038) * skinTone;
+
+      // Birthmark placement (exact match to skinShader.js!)
+      const bmSide = hash21JS(skinSeed * 4.3, 19.7) > 0.5 ? 1 : -1;
+      let bmCx = bmSide * 0.038, bmCy = 0.266, bmCz = 0.106;
+      let bmSx = 0.022, bmSy = 0.018, bmSz = 0.030;
+      let bmColR = 0.46 + (0.19 - 0.46) * skinTone;
+      let bmColG = 0.30 + (0.11 - 0.30) * skinTone;
+      let bmColB = 0.18 + (0.06 - 0.18) * skinTone;
+      if (birthmarkType === 2) {
+        bmCx = bmSide * 0.044; bmCy = 0.282; bmCz = 0.102;
+        bmSx = 0.028; bmSy = 0.034; bmSz = 0.036;
+        bmColR = 0.50 + (0.24 - 0.50) * skinTone;
+        bmColG = 0.15 + (0.06 - 0.15) * skinTone;
+        bmColB = 0.20 + (0.09 - 0.20) * skinTone;
+      } else if (birthmarkType === 3) {
+        bmCx = bmSide * 0.042; bmCy = 0.262; bmCz = 0.108;
+        bmSx = 0.020; bmSy = 0.016; bmSz = 0.028;
+        bmColR = 0.38 + (0.15 - 0.38) * skinTone;
+        bmColG = 0.22 + (0.08 - 0.22) * skinTone;
+        bmColB = 0.12 + (0.045 - 0.12) * skinTone;
+      } else if (birthmarkType === 4) {
+        bmCx = bmSide * 0.022; bmCy = 0.340; bmCz = 0.118;
+        bmSx = 0.018; bmSy = 0.014; bmSz = 0.026;
+        bmColR = 0.42 + (0.16 - 0.42) * skinTone;
+        bmColG = 0.24 + (0.09 - 0.24) * skinTone;
+        bmColB = 0.14 + (0.05 - 0.14) * skinTone;
+      }
+
+      // Custom skin marks (either from appearance override or live shader uniforms)
+      const customMarks = [];
+      const uMarkCount = skinMatCtrl.uniforms?.uSkinMarkCount?.value ?? 0;
+      const uMarkPos = skinMatCtrl.uniforms?.uSkinMarkPos?.value || [];
+      const uMarkCol = skinMatCtrl.uniforms?.uSkinMarkCol?.value || [];
+      if (Array.isArray(appState.skinMarks)) {
+        for (const m of appState.skinMarks.slice(0, 8)) {
+          if (!m) continue;
+          const p = Array.isArray(m.pos) ? m.pos : (Array.isArray(m.position) ? m.position : [m.x ?? 0, m.y ?? 0, m.z ?? 0]);
+          const mc = new THREE.Color(m.color || '#2b1810');
+          customMarks.push({
+            x: Number(p[0]) || 0,
+            y: Number(p[1]) || 0,
+            z: Number(p[2]) || 0,
+            rad: clamp(Number(m.radius ?? m.size ?? 0.0018) || 0.0018, 0.0004, 0.08),
+            r: mc.r, g: mc.g, b: mc.b,
+            a: clamp(Number(m.opacity ?? 0.85), 0, 1),
+          });
+        }
+      } else {
+        for (let mi = 0; mi < uMarkCount; mi++) {
+          const mp = uMarkPos[mi];
+          const mc = uMarkCol[mi];
+          if (!mp || !mc || mc.w <= 0.002) continue;
+          customMarks.push({ x: mp.x, y: mp.y, z: mp.z, rad: mp.w, r: mc.x, g: mc.y, b: mc.z, a: mc.w });
+        }
+      }
+
       const lipCol = new THREE.Color(appState.lipColor || '#b56468');
       const lipOp = clamp(appState.lipOpacity ?? appState.lipStrength ?? 0.42, 0, 1);
       const browTintAmt = clamp(appState.browTint ?? 0.55, 0, 1);
@@ -1115,8 +1455,29 @@ export async function loadGnmModel(textures, onProgress) {
         let g = baseCol.g;
         let b = baseCol.b;
 
+        const hasRest = restValidUv[i] === 1;
+        const rx = hasRest ? restPosUv[i * 3] : 0;
+        const ry = hasRest ? restPosUv[i * 3 + 1] : 0.27;
+        const rz = hasRest ? restPosUv[i * 3 + 2] : 0.0;
+        const arx = Math.abs(rx);
+        const uvx = (i % W) / (W - 1);
+        const uvy = 1 - ((i / W) | 0) / (H - 1);
+        const headGate = hasRest ? smoothstep(0.198, 0.228, ry) : 1.0;
+
+        // Multi-scale mottling & zoning (matches skinShader.js!)
+        if (hasRest && skinVar > 0.005) {
+          const fhZ = smoothstep(0.315, 0.355, ry) * smoothstep(0.03, 0.10, rz);
+          const jawZ = smoothstep(0.245, 0.195, ry) * smoothstep(0.01, 0.08, rz);
+          const m1 = fbm2JS(uvx * 7.5 + seedOffX * 0.37, uvy * 7.5 + seedOffY * 0.37) - 0.5;
+          const m2 = fbm2JS(uvx * 15.0 + seedOffX, uvy * 15.0 + seedOffY) - 0.5;
+          const mul = 1.0 + (m1 * 0.085 + m2 * 0.095) * (0.25 + 0.95 * skinVar);
+          r *= (1 + (1.042 - 1) * fhZ * skinVar * 0.62) * (1 + (0.948 - 1) * jawZ * skinVar * 0.52) * mul;
+          g *= (1 + (1.016 - 1) * fhZ * skinVar * 0.62) * (1 + (0.986 - 1) * jawZ * skinVar * 0.52) * mul;
+          b *= (1 + (0.935 - 1) * fhZ * skinVar * 0.62) * (1 + (1.032 - 1) * jawZ * skinVar * 0.52) * mul;
+        }
+
         // Vascularity warmth (cheeks/nose/ears)
-        const vascAmt = clamp((sB - 0.24) * (0.28 + 0.30 * sss), 0, 0.36) * (1 - sR * 0.7);
+        const vascAmt = clamp((sB - 0.24) * (0.28 + 0.30 * sss), 0, 0.36) * (1 - sR * 0.7) * headGate;
         if (vascAmt > 0.001) {
           const mr = r * 1.19 + vascTintR * 0.045;
           const mg = g * 0.83 + vascTintG * 0.045;
@@ -1124,6 +1485,151 @@ export async function loadGnmModel(textures, onProgress) {
           r += (mr - r) * vascAmt;
           g += (mg - g) * vascAmt;
           b += (mb - b) * vascAmt;
+        }
+
+        if (hasRest) {
+          // Erythema / skinRedness
+          if (skinRedness > 0.005) {
+            const earZ = smoothstep(0.068, 0.088, arx) * smoothstep(0.245, 0.268, ry) * smoothstep(0.308, 0.288, ry);
+            const nwL = Math.hypot((rx - 0.014) / 0.013, (ry - 0.263) / 0.012);
+            const nwR = Math.hypot((rx + 0.014) / 0.013, (ry - 0.263) / 0.012);
+            const nwMin = Math.min(nwL, nwR);
+            const noseRed = Math.exp(-nwMin * nwMin * 1.35) * smoothstep(0.110, 0.132, rz);
+            const ckL = Math.hypot((rx - 0.039) / 0.028, (ry - 0.273) / 0.022);
+            const ckR = Math.hypot((rx + 0.039) / 0.028, (ry - 0.273) / 0.022);
+            const ckMin = Math.min(ckL, ckR);
+            const ckRed = Math.exp(-ckMin * ckMin * 1.3) * smoothstep(0.072, 0.106, rz);
+            const redAmt = clamp((ckRed * 0.68 + noseRed * 0.78 + earZ * 0.52) * skinRedness, 0, 0.72) * headGate * (1 - sR);
+            if (redAmt > 0.002) {
+              const eR = 0.76 + (0.36 - 0.76) * skinTone;
+              const eG = 0.24 + (0.11 - 0.24) * skinTone;
+              const eB = 0.20 + (0.08 - 0.20) * skinTone;
+              const mixR = r * 1.14 * 0.58 + eR * 0.42;
+              const mixG = g * 0.78 * 0.58 + eG * 0.42;
+              const mixB = b * 0.75 * 0.58 + eB * 0.42;
+              const w = redAmt * 0.46;
+              r += (mixR - r) * w;
+              g += (mixG - g) * w;
+              b += (mixB - b) * w;
+            }
+          }
+
+          // Infraorbital under-eye shadow
+          if (underEyeShadow > 0.005) {
+            const ueDx = arx - 0.03085;
+            const ueDy = ry - 0.2925;
+            const ueMask = Math.exp(-((ueDx / 0.0155) ** 2) - ((ueDy / 0.0068) ** 2))
+              * smoothstep(0.2985, 0.2940, ry) * smoothstep(0.086, 0.108, rz);
+            if (ueMask > 0.004) {
+              const ueR = 0.42 + (0.14 - 0.42) * skinTone;
+              const ueG = 0.34 + (0.10 - 0.34) * skinTone;
+              const ueB = 0.42 + (0.13 - 0.42) * skinTone;
+              const w = ueMask * underEyeShadow * 0.52;
+              r += (r * 0.756 + ueR * 0.08 - r) * w;
+              g += (g * 0.711 + ueG * 0.08 - g) * w;
+              b += (b * 0.792 + ueB * 0.08 - b) * w;
+            }
+          }
+
+          // Freckles
+          if (frecklesAmt > 0.005) {
+            const fReg = smoothstep(0.255, 0.278, ry) * smoothstep(0.312, 0.285, ry)
+              * smoothstep(0.075, 0.025, arx) * smoothstep(0.078, 0.118, rz) * (1 - sR);
+            if (fReg > 0.01) {
+              const fn1 = smoothstep(0.68, 0.86, valueNoise2JS(uvx * 115 + seedOffX * 3.1, uvy * 115 + seedOffY * 3.1));
+              const fn2 = smoothstep(0.72, 0.90, valueNoise2JS(uvx * 210 + seedOffX * 5.7 + 11.7, uvy * 210 + seedOffY * 5.7 + 11.7));
+              const fm = clamp((fn1 * 0.75 + fn2 * 0.65) * fReg * frecklesAmt, 0, 0.85) * 0.62;
+              if (fm > 0.003) {
+                r += ((0.29 + (0.08 - 0.29) * skinTone) - r) * fm;
+                g += ((0.13 + (0.03 - 0.13) * skinTone) - g) * fm;
+                b += ((0.06 + (0.015 - 0.06) * skinTone) - b) * fm;
+              }
+            }
+          }
+
+          // Blemishes
+          if (blemishesAmt > 0.005) {
+            const bReg = smoothstep(0.205, 0.232, ry) * smoothstep(0.352, 0.328, ry)
+              * smoothstep(0.068, 0.030, arx) * smoothstep(0.075, 0.110, rz) * (1 - sR);
+            if (bReg > 0.01) {
+              const bn1 = smoothstep(0.84, 0.95, valueNoise2JS(uvx * 68 + seedOffX * 4.7 + 23.1, uvy * 68 + seedOffY * 4.7 + 23.1));
+              const bn2 = smoothstep(0.86, 0.96, valueNoise2JS(uvx * 140 + seedOffX * 6.3 + 5.9, uvy * 140 + seedOffY * 6.3 + 5.9));
+              const bm = clamp((bn1 * 0.75 + bn2 * 0.55) * bReg * blemishesAmt, 0, 0.78) * 0.42;
+              if (bm > 0.003) {
+                r += ((0.62 + (0.24 - 0.62) * skinTone) - r) * bm;
+                g += ((0.26 + (0.10 - 0.26) * skinTone) - g) * bm;
+                b += ((0.22 + (0.07 - 0.22) * skinTone) - b) * bm;
+              }
+            }
+          }
+
+          // Age spots
+          if (ageSpotsAmt > 0.005) {
+            const aReg = clamp(
+              smoothstep(0.312, 0.335, ry) * smoothstep(0.370, 0.348, ry)
+              + smoothstep(0.245, 0.268, ry) * smoothstep(0.305, 0.285, ry) * smoothstep(0.025, 0.052, arx),
+              0,
+              1
+            ) * smoothstep(0.045, 0.095, rz) * (1 - sR);
+            if (aReg > 0.01) {
+              const ap = fbm2JS(uvx * 26 + seedOffX * 2.1 + 17.4, uvy * 26 + seedOffY * 2.1 + 17.4);
+              const af = valueNoise2JS(uvx * 58 + seedOffX * 3.9 + 41.2, uvy * 58 + seedOffY * 3.9 + 41.2);
+              const am = clamp(smoothstep(0.66, 0.84, ap * 0.6 + af * 0.55) * aReg * ageSpotsAmt, 0, 0.82) * 0.56;
+              if (am > 0.003) {
+                r += ((0.34 + (0.10 - 0.34) * skinTone) - r) * am;
+                g += ((0.20 + (0.055 - 0.20) * skinTone) - g) * am;
+                b += ((0.11 + (0.03 - 0.11) * skinTone) - b) * am;
+              }
+            }
+          }
+
+          // Birthmark patch
+          if (birthmarkType > 0 && birthmarkStrength > 0.005) {
+            const brx = (rx - bmCx) / bmSx;
+            const bry = (ry - bmCy) / bmSy;
+            const brz = (rz - bmCz) / bmSz;
+            const bmD0 = Math.hypot(brx, bry, brz);
+            if (bmD0 < 1.55) {
+              const bmWarp = (fbm2JS(uvx * 18 + seedOffX * 1.6 + 8.3, uvy * 18 + seedOffY * 1.6 + 8.3) - 0.5) * 0.72
+                + (valueNoise2JS(uvx * 44 + seedOffX * 2.4, uvy * 44 + seedOffY * 2.4) - 0.5) * 0.24;
+              const bmM = clamp((1 - smoothstep(0.42, 1.02, bmD0 + bmWarp)) * (1 - sR * 0.85) * birthmarkStrength * 0.78, 0, 0.82);
+              if (bmM > 0.003) {
+                r += (bmColR - r) * bmM;
+                g += (bmColG - g) * bmM;
+                b += (bmColB - b) * bmM;
+              }
+            }
+          }
+
+          // Procedural moles
+          if (procMoles.length > 0 && rz > 0.055) {
+            const fg = smoothstep(0.055, 0.088, rz) * (1 - sR * 0.65);
+            for (let mi = 0; mi < procMoles.length; mi++) {
+              const m = procMoles[mi];
+              const d = Math.hypot(rx - m.x, ry - m.y, (rz - m.z) * 0.38);
+              if (d < m.rad * 1.2) {
+                const mm = clamp((1 - smoothstep(m.rad * 0.42, m.rad * 1.18, d)) * m.str * fg, 0, 0.92);
+                r += (moleColR - r) * mm;
+                g += (moleColG - g) * mm;
+                b += (moleColB - b) * mm;
+              }
+            }
+          }
+
+          // Custom user/MCP skin marks
+          if (customMarks.length > 0) {
+            for (let mi = 0; mi < customMarks.length; mi++) {
+              const m = customMarks[mi];
+              const d = Math.hypot(rx - m.x, ry - m.y, rz - m.z);
+              if (d < m.rad * 1.6) {
+                const soft = m.rad > 0.006 ? (fbm2JS(uvx * 26 + mi * 7.1, uvy * 26 + mi * 7.1) - 0.5) * m.rad * 0.45 : 0;
+                const mm = clamp((1 - smoothstep(m.rad * 0.45, m.rad * 1.15, d + soft)) * m.a, 0, 0.96);
+                r += (m.r - r) * mm;
+                g += (m.g - g) * mm;
+                b += (m.b - b) * mm;
+              }
+            }
+          }
         }
 
         // Brow/lash root pigment
@@ -1428,6 +1934,9 @@ export async function loadGnmModel(textures, onProgress) {
       const morphPosAttrs = [];
       const dict = {};
       const influences = [];
+      if (!includeMorphs) {
+        return { geom: cloneGeom, dict: null, influences: null };
+      }
       for (let e = 0; e < numExpr; e++) {
         const info = expressions[e];
         const deltaArr = new Float32Array(numVerts * 3);
@@ -1692,6 +2201,10 @@ export async function loadGnmModel(textures, onProgress) {
     getSemanticSliders,
     setRawIdentity,
     getRawIdentity,
+    setAsymmetry,
+    getAsymmetry,
+    setSkinMarks,
+    getSkinMarks,
     setExpressions,
     getExpressions,
     setHeadPose,

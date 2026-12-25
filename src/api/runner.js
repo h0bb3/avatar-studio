@@ -1,9 +1,26 @@
 /**
  * Avatar Studio — MCP Tool Runner
- * Executes the 14 MCP tools from src/api/schema.js against the live studio controller.
+ * Executes the 14 MCP tools from src/api/schema.js against the live studio controller
+ * with strict enum/key validation and compact GLB export metadata by default.
  */
 
 const ANGLE_RAD_TO_DEG = 180 / Math.PI;
+const MAX_BASE64_GLB_BYTES = 24 * 1024 * 1024;
+const VALID_CAMERA_ALIASES = new Set([
+  'default',
+  'bust',
+  'front',
+  'face',
+  'threeQuarter',
+  'threeQuarterL',
+  'threeQuarterR',
+  'profile',
+  'profileL',
+  'profileR',
+  'back',
+  'eyes',
+  'mouth',
+]);
 
 function normalizePhotoInput(entry, idx) {
   if (!entry || typeof entry !== 'object') {
@@ -18,12 +35,19 @@ function normalizePhotoInput(entry, idx) {
     const mime = entry.mimeType || 'image/jpeg';
     dataUrl = `data:${mime};base64,${raw}`;
   }
-  return {
+  const out = {
     name: entry.name ? String(entry.name) : `photo-${idx + 1}`,
     dataUrl,
     mimeType: entry.mimeType || (dataUrl.match(/^data:([^;,]+)/)?.[1] ?? 'image/jpeg'),
     viewHint: entry.viewHint || 'auto',
   };
+  if (Number.isFinite(Number(entry.yawEst))) {
+    out.yawEst = Number(entry.yawEst);
+  }
+  if (Array.isArray(entry.landmarks2D) && entry.landmarks2D.length > 0) {
+    out.landmarks2D = entry.landmarks2D;
+  }
+  return out;
 }
 
 function normalizeAppearanceArgs(args = {}) {
@@ -73,13 +97,15 @@ function normalizeStudioArgs(args = {}) {
 export function createToolRunner(studio) {
   return async function runTool(name, args = {}) {
     try {
+      const presetsInfo = () => studio.listPresets();
+
       switch (name) {
         case 'get_state': {
           return { ok: true, result: studio.getFullState() };
         }
 
         case 'list_presets': {
-          return { ok: true, result: studio.listPresets() };
+          return { ok: true, result: presetsInfo() };
         }
 
         case 'apply_preset': {
@@ -88,7 +114,8 @@ export function createToolRunner(studio) {
           }
           const ok = studio.applyPreset(args.id);
           if (!ok) {
-            return { ok: false, error: `Unknown preset "${args.id}".` };
+            const validIds = presetsInfo().avatars.map((a) => a.id).join(', ');
+            return { ok: false, error: `Unknown preset "${args.id}". Valid presets: ${validIds}` };
           }
           studio.renderNow();
           return {
@@ -101,28 +128,39 @@ export function createToolRunner(studio) {
         }
 
         case 'set_identity': {
-          if (!args.sliders || typeof args.sliders !== 'object') {
-            return { ok: false, error: 'set_identity requires object "sliders".' };
+          const hasSliders = args.sliders && typeof args.sliders === 'object';
+          const hasAsym = args.asymmetry && typeof args.asymmetry === 'object';
+          if (!hasSliders && !hasAsym && !args.reset) {
+            return { ok: false, error: 'set_identity requires "sliders", "asymmetry", or reset: true.' };
           }
-          const map = {};
-          if (args.reset) {
-            for (const s of studio.getSliderDefs()) {
-              map[s.id] = s.default ?? 0;
+          if (hasSliders || args.reset) {
+            const defs = studio.getSliderDefs();
+            const validKeys = new Set(defs.map((s) => s.id));
+            const map = {};
+            if (args.reset) {
+              for (const s of defs) map[s.id] = s.default ?? 0;
             }
-          }
-          for (const [k, v] of Object.entries(args.sliders)) {
-            const num = Number(v);
-            if (!Number.isFinite(num)) {
-              return { ok: false, error: `Invalid numeric value for slider "${k}".` };
+            for (const [k, v] of Object.entries(args.sliders || {})) {
+              if (!validKeys.has(k)) {
+                return { ok: false, error: `Unknown identity slider "${k}".` };
+              }
+              const num = Number(v);
+              if (!Number.isFinite(num)) {
+                return { ok: false, error: `Invalid numeric value for slider "${k}".` };
+              }
+              map[k] = Math.max(-1, Math.min(1, num));
             }
-            map[k] = Math.max(-1, Math.min(1, num));
+            studio.setSemanticSliders(map);
           }
-          studio.setSemanticSliders(map);
+          if (hasAsym) {
+            studio.setAsymmetry?.(args.asymmetry);
+          }
           studio.renderNow();
           return {
             ok: true,
             result: {
               identity: studio.getIdentityState(),
+              asymmetry: studio.getAsymmetry?.(),
             },
           };
         }
@@ -140,6 +178,16 @@ export function createToolRunner(studio) {
         }
 
         case 'set_hair': {
+          const p = presetsInfo();
+          if (args.style !== undefined && !p.hairStyles.includes(args.style)) {
+            return { ok: false, error: `Unknown hair style "${args.style}". Valid: ${p.hairStyles.join(', ')}` };
+          }
+          if (args.browStyle !== undefined && !p.browStyles.includes(args.browStyle)) {
+            return { ok: false, error: `Unknown brow style "${args.browStyle}". Valid: ${p.browStyles.join(', ')}` };
+          }
+          if (args.beardStyle !== undefined && !p.beardStyles.includes(args.beardStyle)) {
+            return { ok: false, error: `Unknown beard style "${args.beardStyle}". Valid: ${p.beardStyles.join(', ')}` };
+          }
           studio.setHair(args);
           studio.renderNow();
           return {
@@ -151,6 +199,14 @@ export function createToolRunner(studio) {
         }
 
         case 'set_expressions': {
+          const validExpr = new Set(presetsInfo().expressionNames);
+          if (args.weights && typeof args.weights === 'object') {
+            for (const k of Object.keys(args.weights)) {
+              if (!validExpr.has(k)) {
+                return { ok: false, error: `Unknown expression blendshape "${k}".` };
+              }
+            }
+          }
           if (typeof args.liveAnimation === 'boolean') {
             studio.setLiveAnimation(args.liveAnimation);
           }
@@ -238,6 +294,13 @@ export function createToolRunner(studio) {
         }
 
         case 'set_studio': {
+          const p = presetsInfo();
+          if (args.lightingPreset !== undefined && !p.lighting.includes(args.lightingPreset)) {
+            return { ok: false, error: `Unknown lightingPreset "${args.lightingPreset}". Valid: ${p.lighting.join(', ')}` };
+          }
+          if (args.cameraPreset !== undefined && !VALID_CAMERA_ALIASES.has(args.cameraPreset) && !p.cameras.includes(args.cameraPreset)) {
+            return { ok: false, error: `Unknown cameraPreset "${args.cameraPreset}". Valid: ${p.cameras.join(', ')}` };
+          }
           const studioPatch = normalizeStudioArgs(args);
           if (Object.keys(studioPatch).length > 0) {
             studio.setStudio(studioPatch);
@@ -263,6 +326,10 @@ export function createToolRunner(studio) {
 
         case 'render_image': {
           const camera = args.camera || 'default';
+          const p = presetsInfo();
+          if (!VALID_CAMERA_ALIASES.has(camera) && !p.cameras.includes(camera)) {
+            return { ok: false, error: `Unknown camera "${camera}". Valid: ${[...VALID_CAMERA_ALIASES].join(', ')}` };
+          }
           const width = args.width ? Math.max(128, Math.min(2048, Math.round(Number(args.width)))) : null;
           const height = args.height ? Math.max(128, Math.min(2048, Math.round(Number(args.height)))) : null;
           const png = studio.renderImage({ camera, width, height });
@@ -279,19 +346,28 @@ export function createToolRunner(studio) {
 
         case 'export_glb': {
           const includeMorphs = args.includeMorphs !== false;
+          const download = args.download !== false;
+          const includeBase64 = Boolean(args.includeBase64);
           const filename = args.filename ? String(args.filename) : `avatar-studio-${studio.getPresetId() || 'custom'}.glb`;
-          const glb = await studio.exportGLBBytes({ includeMorphs });
-          return {
-            ok: true,
-            result: {
-              filename,
-              mimeType: 'model/gltf-binary',
-              byteLength: glb.byteLength,
-              morphTargetCount: glb.morphTargetCount,
-              hasProjectedPhotoSkin: glb.hasProjectedPhotoSkin,
-              base64: glb.base64,
-            },
+          const glb = await studio.exportGLBBytes({ includeMorphs, download, includeBase64, filename });
+          const out = {
+            filename,
+            mimeType: 'model/gltf-binary',
+            byteLength: glb.byteLength,
+            morphTargetCount: glb.morphTargetCount,
+            hasProjectedPhotoSkin: glb.hasProjectedPhotoSkin,
+            downloaded: Boolean(glb.downloaded),
           };
+          if (includeBase64) {
+            if (glb.byteLength > MAX_BASE64_GLB_BYTES) {
+              return {
+                ok: false,
+                error: `GLB size (${(glb.byteLength / 1048576).toFixed(1)} MB) exceeds 24 MB inline base64 cap; retry with includeMorphs: false or download: true.`,
+              };
+            }
+            out.base64 = glb.base64;
+          }
+          return { ok: true, result: out };
         }
 
         default:

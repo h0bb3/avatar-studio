@@ -94,7 +94,7 @@ function createRelay(options = {}) {
   const opt = {
     origins: ['https://avatar-studio.vibedit.app', 'https://h0bb3.github.io'],
     allowLocalOrigins: allowLocalOption,
-    homepage: 'https://avatar-studio.vibedit.app/',
+    homepage: 'https://h0bb3.github.io/avatar-studio/',
     callTimeoutMs: 90_000,
     helloTimeoutMs: 10_000,
     pingMs: 30_000,
@@ -448,6 +448,12 @@ function createRelay(options = {}) {
     if (req.method !== 'POST') {
       res.writeHead(405, { 'Content-Type': 'application/json', Allow: 'POST' });
       res.end(JSON.stringify({ error: 'Method not allowed. Use POST for Streamable HTTP MCP.' }));
+      return;
+    }
+    const origin = req.headers?.origin;
+    if (origin && !allowedOrigin(origin)) {
+      res.writeHead(403, { 'Content-Type': 'application/json' });
+      res.end(JSON.stringify({ error: 'Origin not allowed.' }));
       return;
     }
     if (typeof code !== 'string' || !CODE_RE.test(code)) {

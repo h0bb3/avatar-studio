@@ -729,67 +729,82 @@ def generate_hair_atlas(tex_dir: Path, rng: np.random.Generator | None = None) -
     Image.fromarray(hnorm_rgb, "RGB").save(tex_dir / "hair_strand_normal.png")
 
 
-def build_uv_textures(
+def fit_sphere_least_squares(pts: np.ndarray) -> tuple[np.ndarray, float]:
+    """Fit an exact sphere (center, radius) to 3D points via linear least squares."""
+    A = np.column_stack([2.0 * pts, np.ones(len(pts), dtype=np.float64)])
+    b = (pts.astype(np.float64) ** 2).sum(axis=1)
+    sol, *_ = np.linalg.lstsq(A, b, rcond=None)
+    center = sol[:3].astype(np.float32)
+    radius = float(np.sqrt(max(sol[3] + float(np.dot(center, center)), 1e-12)))
+    return center, radius
+
+
+def brow_curve_y(ax: np.ndarray | float, eye_c_y: float) -> np.ndarray | float:
+    """Natural orbital brow-ridge height curve anchored directly over the eye."""
+    t = np.clip((ax - 0.0150) / 0.0355, 0.0, 1.0)
+    arch = np.sin((t ** 1.15) * math.pi)
+    return eye_c_y + 0.0170 + 0.0007 * arch - 0.0036 * (t ** 2)
+
+
+def compute_skin_masks_vertex_data(
     verts: np.ndarray,
     normals: np.ndarray,
     tris: np.ndarray,
-    tri_uvs: np.ndarray,
-    skin_tri_indices: np.ndarray,
     vg_map: dict[str, np.ndarray],
-) -> None:
-    TEX_DIR.mkdir(parents=True, exist_ok=True)
+) -> tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray, np.ndarray]:
+    """Compute per-vertex skin_masks (lip, brow/lash, vasc, ao) and nostril mask."""
     N = len(verts)
     x, y, z = verts[:, 0], verts[:, 1], verts[:, 2]
     ax = np.abs(x)
 
-    eye_l = verts[vg_map["left_eye"]].mean(axis=0)
-    eye_r = verts[vg_map["right_eye"]].mean(axis=0)
+    eye_l = verts[vg_map["left_eye"] & vg_map["scleras"]].mean(axis=0)
+    eye_r = verts[vg_map["right_eye"] & vg_map["scleras"]].mean(axis=0)
     lip_u = vg_map["upper_lip"]
     lip_l = vg_map["lower_lip"]
     lips = lip_u | lip_l
     mouth_sock = vg_map["mouth_sock"]
     ears = vg_map["ears"]
-    nose = vg_map["nose_region"]
-    brows = vg_map["left_brow_region"] | vg_map["right_brow_region"]
-    forehead = vg_map["forehead_region"]
-    chin = vg_map["chin_region"]
-    cheeks = vg_map["left_cheek_region"] | vg_map["right_cheek_region"]
     skin_ext = vg_map["skin_exterior"]
 
     # --- 1. skin_masks.png (R=lip vermilion, G=brow/lash tint, B=vascularity/SSS, A=AO) ---
-    # Compute precise 3D distance to upper/lower lip rim loops for razor-clean vermilion mask
+    # Measure exact X extent of GNM upper_lip / lower_lip vermilion vertices (~0.02450 m).
+    # Restrict lip_mask strictly to skin_ext & (~mouth_sock) with a smooth commissure taper
+    # that reaches EXACT 0.0 at lip_corner_x so ZERO vermilion bleeds past mouth corners!
     lip_pts = verts[lips]
-    lip_tree = cKDTree(lip_pts)
-    dist_to_lip, _ = lip_tree.query(verts)
-    lip_y_center = float(lip_pts[:, 1].mean())
-    lip_half_w = float(np.abs(lip_pts[:, 0]).max()) + 0.002
-    # Lip vermilion: slightly taller vertically in center (cupid's bow), tapering to corners
-    u_lip = np.clip(ax / lip_half_w, 0.0, 1.5)
-    taper = np.sqrt(np.maximum(0.0, 1.0 - np.clip(u_lip, 0.0, 1.0) ** 2))
-    dy_lip = y - (lip_y_center + 0.0008 * np.cos(u_lip * np.pi * 1.4))
-    # Upper lip has soft cupid's bow; lower lip slightly fuller
-    cupid = 0.0014 * np.exp(-((ax - 0.0055) / 0.0055) ** 2) - 0.0009 * np.exp(-(ax / 0.0038) ** 2)
-    upper_bound = 0.0068 * taper + cupid * taper
+    lip_corner_x = float(np.abs(lip_pts[:, 0]).max())
+    u_lip = np.clip(ax / lip_corner_x, 0.0, 1.5)
+    u_clamped = np.clip(u_lip, 0.0, 1.0)
+    taper = np.sqrt(np.maximum(0.0, 1.0 - u_clamped ** 2))
+    commissure_taper = smoothstep(lip_corner_x, lip_corner_x - 0.0040, ax)
+    # Centerline follows real GNM lip seam (~0.2314 at midline -> ~0.2305 at corners)
+    lip_y_mid = 0.2314 - 0.0009 * (u_clamped ** 1.5)
+    dy_lip = y - lip_y_mid
+    # Upper lip cupid's bow; lower lip slightly fuller
+    cupid = 0.0014 * np.exp(-((ax - 0.0055) / 0.0052) ** 2) - 0.0009 * np.exp(-(ax / 0.0036) ** 2)
+    upper_bound = (0.0080 + cupid) * taper
     lower_bound = -0.0082 * taper
-    lip_zone = (z > 0.105) & (ax < lip_half_w + 0.004) & (y > 0.214) & (y < 0.252)
-    in_upper = smoothstep(upper_bound + 0.0024, upper_bound - 0.0018, dy_lip)
-    in_lower = smoothstep(lower_bound - 0.0025, lower_bound + 0.0018, dy_lip)
-    lip_mask = np.where(lip_zone, in_upper * in_lower, 0.0)
-    lip_mask = np.maximum(lip_mask, (lips | (mouth_sock & (z > 0.108))).astype(np.float32) * 0.92)
-    lip_mask = np.clip(lip_mask, 0.0, 1.0)
+    lip_zone = skin_ext & (~mouth_sock) & (z > 0.112) & (ax < lip_corner_x) & (y > 0.221) & (y < 0.244)
+    in_upper = smoothstep(upper_bound + 0.0016, upper_bound - 0.0014, dy_lip)
+    in_lower = smoothstep(lower_bound - 0.0016, lower_bound + 0.0014, dy_lip)
+    lip_mask = np.where(lip_zone, in_upper * in_lower * commissure_taper, 0.0).astype(np.float32)
+    lip_vg_boost = np.where(lips & skin_ext & (~mouth_sock) & (ax < lip_corner_x), commissure_taper * 0.94, 0.0)
+    lip_mask = np.maximum(lip_mask, lip_vg_boost)
+    # Hard safety gate: zero vermilion at/past true corners and zero on mouth_sock
+    lip_mask = np.where((ax >= lip_corner_x) | mouth_sock | (~skin_ext), 0.0, lip_mask)
+    lip_mask = np.clip(lip_mask, 0.0, 1.0).astype(np.float32)
 
-    # Brow & lash-line tint mask (soft anatomical pigment beneath brow cards and along eyelids)
+    # Brow & lash-line tint mask anchored directly onto GNM's real orbital brow bone
     brow_mask = np.zeros(N, dtype=np.float32)
     for side in (1.0, -1.0):
         ec = eye_l if side > 0 else eye_r
-        bx = (x - side * 0.029) * side  # -0.015 (inner) to +0.028 (outer)
-        # Natural gently arched brow curve
-        arch_y = 0.3275 + 0.0048 * np.sin(np.clip((bx + 0.015) / 0.044, 0.0, 1.0) * math.pi * 0.88) - 0.0022 * np.clip(bx / 0.028, 0.0, 1.0) ** 2
+        in_side = (x * side) > 0.0
+        arch_y = brow_curve_y(ax, float(ec[1]))
+        t_b = np.clip((ax - 0.0150) / 0.0355, 0.0, 1.0)
         dist_b = np.abs(y - arch_y)
-        half_thick = 0.0046 * (1.0 - 0.45 * np.clip((bx + 0.010) / 0.038, 0.0, 1.0) ** 1.4)
-        bm = smoothstep(half_thick + 0.003, half_thick - 0.0015, dist_b)
-        bm *= smoothstep(-0.020, -0.011, bx) * smoothstep(0.032, 0.020, bx)
-        bm *= (z > 0.090)
+        half_thick = 0.0040 * (1.0 - 0.45 * (t_b ** 1.35))
+        bm = smoothstep(half_thick + 0.0024, half_thick - 0.0012, dist_b)
+        bm *= smoothstep(0.0115, 0.0170, ax) * smoothstep(0.0530, 0.0455, ax)
+        bm *= in_side & (z > 0.095) & skin_ext
         brow_mask = np.maximum(brow_mask, bm.astype(np.float32))
 
     # Add subtle lash-line darkening along eye socket rims
@@ -836,6 +851,31 @@ def build_uv_textures(
     ao *= 1.0 - 0.88 * nostril_mask
     ao = np.where(mouth_sock, ao * 0.32, ao)
     ao = np.clip(ao, 0.08, 1.0)
+
+    return lip_mask, brow_lash_mask, vasc, ao, nostril_mask
+
+
+def build_uv_textures(
+    verts: np.ndarray,
+    normals: np.ndarray,
+    tris: np.ndarray,
+    tri_uvs: np.ndarray,
+    skin_tri_indices: np.ndarray,
+    vg_map: dict[str, np.ndarray],
+) -> None:
+    TEX_DIR.mkdir(parents=True, exist_ok=True)
+    N = len(verts)
+    x, y, z = verts[:, 0], verts[:, 1], verts[:, 2]
+    ax = np.abs(x)
+
+    eye_l = verts[vg_map["left_eye"] & vg_map["scleras"]].mean(axis=0)
+    eye_r = verts[vg_map["right_eye"] & vg_map["scleras"]].mean(axis=0)
+    ears = vg_map["ears"]
+    skin_ext = vg_map["skin_exterior"]
+
+    lip_mask, brow_lash_mask, vasc, ao, nostril_mask = compute_skin_masks_vertex_data(
+        verts, normals, tris, vg_map
+    )
 
     # Smooth UV scalp hairline root-shadow (R) & Buzz Cut density mask (G)
     # Curved organic hairline: higher at center forehead, curving gracefully down temples behind ear (NO rectangular sideburn box!)
@@ -935,8 +975,14 @@ def build_uv_textures(
     hairline_img, _ = rasterize_uv_field(uv_skin, hairline_vals, TEX_SIZE)
 
     # Smooth softly to eliminate any low-poly vertex faceting in masks (keep A=1.0 strictly opaque!)
+    # Use tighter sigma=0.7 on lip channel (c=0) so vermilion stays razor-clean at mouth corners.
     for c in range(4):
-        skin_img[:, :, c] = gaussian_filter(skin_img[:, :, c], sigma=1.1 if c != 3 else 1.4)
+        if c == 0:
+            skin_img[:, :, c] = gaussian_filter(skin_img[:, :, c], sigma=0.7)
+        elif c == 3:
+            skin_img[:, :, c] = gaussian_filter(skin_img[:, :, c], sigma=1.4)
+        else:
+            skin_img[:, :, c] = gaussian_filter(skin_img[:, :, c], sigma=1.1)
         wrinkle_img[:, :, c] = gaussian_filter(wrinkle_img[:, :, c], sigma=0.7)
         if c < 3:
             beard_img[:, :, c] = gaussian_filter(beard_img[:, :, c], sigma=1.0)
@@ -1118,29 +1164,68 @@ def build_anchors(
     # Also store canonical scalp triangle vertices for buzz-cut / scalp cap shell
     scalp_tris_orig = skin_ext_tris[scalp_idx].astype(int).tolist()
 
-    # 2. Eyebrow ridge anchors (smooth monotonic deduplicated 14-point arc — zero outer kink!)
+    # 1b. Exact eyeball collision spheres (center + radius from sclera least-squares fit)
+    eye_centers = {}
+    for side in ("left", "right"):
+        eye_mask = vg_map[f"{side}_eye"] & vg_map["scleras"]
+        if eye_mask.sum() < 12:
+            eye_mask = vg_map[f"{side}_eye"]
+        ec, er = fit_sphere_least_squares(verts[eye_mask])
+        eye_centers[side] = {
+            "center": [round(float(ec[0]), 6), round(float(ec[1]), 6), round(float(ec[2]), 6)],
+            "radius": round(float(er), 6),
+        }
+
+    # 2. Eyebrow ridge anchors (smooth monotonic deduplicated 14-point arc over real eye/brow bone!)
     brow_anchors = {"left": [], "right": []}
     ext_tree = cKDTree(verts[skin_ext])
     ext_indices = np.where(skin_ext)[0]
     for name, side in (("left", 1.0), ("right", -1.0)):
-        n_pts = 14
+        eye_c_y = eye_centers[name]["center"][1]
+        n_samples = 14
         seen = set()
         raw_chain = []
-        for i in range(n_pts):
-            t = i / (n_pts - 1)  # 0 inner .. 1 outer
-            bx = side * (0.013 + t * 0.035)
-            by = 0.3266 + 0.0026 * math.sin(t * math.pi * 0.90) - 0.0012 * t
-            bz = 0.128
-            _, nn = ext_tree.query([bx, by, bz])
-            vi = int(ext_indices[nn])
-            if vi not in seen:
-                seen.add(vi)
-                raw_chain.append(vi)
+        prev_y = None
+        for i in range(n_samples):
+            t = i / (n_samples - 1)  # 0 inner .. 1 outer
+            ax_t = 0.0150 + t * 0.0355  # 15.0 mm (inner head) .. 50.5 mm (tail past outer canthus)
+            bx = side * ax_t
+            by = float(brow_curve_y(ax_t, eye_c_y))
+            bz = 0.124 - 0.016 * (t ** 1.8)
+            _, nns = ext_tree.query([bx, by, bz], k=8)
+            best_vi = None
+            best_cost = float("inf")
+            for nn in nns:
+                vi = int(ext_indices[nn])
+                if vi in seen:
+                    continue
+                p = verts[vi]
+                if p[0] * side <= 0.011:
+                    continue
+                d_target = float(np.linalg.norm(p - np.array([bx, by, bz], dtype=np.float32)))
+                smooth_pen = abs(float(p[1]) - prev_y) * 1.35 if prev_y is not None else 0.0
+                x_pen = abs(abs(float(p[0])) - ax_t) * 0.9
+                cost = d_target + smooth_pen + x_pen
+                if cost < best_cost:
+                    best_cost = cost
+                    best_vi = vi
+            if best_vi is not None:
+                seen.add(best_vi)
+                raw_chain.append(best_vi)
+                prev_y = float(verts[best_vi, 1])
         # Keep monotonic outward X ordering so arc never folds back on itself
         raw_chain.sort(key=lambda vi: abs(float(verts[vi, 0])))
         brow_anchors[name] = raw_chain
 
-    # 3. Eyelash rim loops (upper & lower eyelids directly on eye_sockets boundary!)
+    # 3. Eyelash rim loops — step to the 2-ring OUTER skin lid margin so every lash vertex
+    # sits cleanly outside the eyeball sphere (zero interior waterline penetration!)
+    skin_ext_adj: dict[int, set[int]] = {}
+    for t_tri in skin_ext_tris:
+        for k_i in range(3):
+            a_v, b_v = int(t_tri[k_i]), int(t_tri[(k_i + 1) % 3])
+            skin_ext_adj.setdefault(a_v, set()).add(b_v)
+            skin_ext_adj.setdefault(b_v, set()).add(a_v)
+
     eye_loops = extract_boundary_loops(skin_ext_tris, lambda i: verts[i, 1] >= 0.275 and verts[i, 2] > 0.085)
     lash_loops = {}
     for lp in eye_loops:
@@ -1150,9 +1235,24 @@ def build_anchors(
         cx = pts[:, 0].mean()
         side_name = "left" if cx > 0 else "right"
         yc = pts[:, 1].mean()
+        rim_set = set(lp)
+        ring1 = set()
+        for vi in rim_set:
+            ring1.update(skin_ext_adj.get(vi, set()))
+        ring1 -= rim_set
+        ring2 = set()
+        for vi in ring1:
+            ring2.update(skin_ext_adj.get(vi, set()))
+        ring2 -= (rim_set | ring1)
+        # Verify strictly outside eyeball sphere; fallback to closest outside neighbor if ever needed
+        ec = np.array(eye_centers[side_name]["center"], dtype=np.float32)
+        er = float(eye_centers[side_name]["radius"])
+        outer_rim = [int(i) for i in ring2 if float(np.linalg.norm(verts[i] - ec)) >= er]
+        if len(outer_rim) < 16:
+            outer_rim = [int(i) for i in ring2]
         # Split into upper and lower rims, ordered from inner corner (small |x|) to outer corner (large |x|)
-        upper = [int(i) for i in lp if verts[i, 1] >= yc - 0.0005]
-        lower = [int(i) for i in lp if verts[i, 1] < yc + 0.0005]
+        upper = [i for i in outer_rim if verts[i, 1] >= yc - 0.0005]
+        lower = [i for i in outer_rim if verts[i, 1] < yc + 0.0005]
         upper.sort(key=lambda i: abs(verts[i, 0]))
         lower.sort(key=lambda i: abs(verts[i, 0]))
         lash_loops[f"upper_{side_name}"] = upper
@@ -1215,6 +1315,7 @@ def build_anchors(
         "scalpTris": scalp_tris_orig,
         "brows": brow_anchors,
         "lashes": lash_loops,
+        "eyeCenters": eye_centers,
         "beard": beard_anchors,
         "beardTris": beard_tris,
         "landmarks": landmarks,
