@@ -30,6 +30,7 @@ const TEXTURE_MANIFEST = [
   { key: 'skinMasks', file: 'skin_masks.png', repeat: false },
   { key: 'wrinkleMasks', file: 'wrinkle_masks.png', repeat: false },
   { key: 'beardMasks', file: 'beard_masks.png', repeat: false },
+  { key: 'hairlineMask', file: 'hairline_mask.png', repeat: false },
   { key: 'poreNormal', file: 'pore_normal.png', repeat: true },
   { key: 'eyeIris', file: 'eye_iris.png', repeat: false },
   { key: 'hairAtlas', file: 'hair_strand_atlas.png', repeat: false },
@@ -177,6 +178,22 @@ function clamp01(x) {
   return x < 0 ? 0 : x > 1 ? 1 : x;
 }
 
+function isLowerFaceSpeechKey(name) {
+  return (
+    name.startsWith('jaw_') ||
+    name.startsWith('lip_') ||
+    name.startsWith('lips_') ||
+    name.startsWith('upper_lip_') ||
+    name.startsWith('lower_lip_') ||
+    name.startsWith('mouth_') ||
+    name.startsWith('tongue_') ||
+    name.startsWith('chin_') ||
+    name.startsWith('dimpler_') ||
+    name.startsWith('cheek_puff_') ||
+    name.startsWith('cheek_suck_')
+  );
+}
+
 function defaultStudioState() {
   const firstLightKey = Array.isArray(LIGHTING_PRESETS)
     ? LIGHTING_PRESETS[0]?.id
@@ -280,10 +297,7 @@ function normalizePresetAppearance(ap = {}, hair = {}) {
   else if (hair.browColor) out.browColor = hair.browColor;
   if (ap.stubble === undefined) {
     if (hair.beardStyle === 'stubble') {
-      out.stubble = clamp01(0.55 * (hair.beardDensity ?? 0.9));
-      out.stubbleColor = hair.beardColor || hair.color || out.stubbleColor;
-    } else if (hair.beardStyle === 'shortBoxed' || hair.beardStyle === 'fullBeard') {
-      out.stubble = clamp01(0.28 * (hair.beardDensity ?? 0.9));
+      out.stubble = Math.max(0.62, clamp01(0.62 * (hair.beardDensity ?? 1.0)));
       out.stubbleColor = hair.beardColor || hair.color || out.stubbleColor;
     } else {
       out.stubble = 0.0;
@@ -527,8 +541,42 @@ async function init() {
       state.appearance.browColor = partial.browColor;
       ui?.syncAppearance(state.appearance);
     }
+    if (partial.beardStyle === 'stubble') {
+      state.appearance.stubble = Math.max(state.appearance.stubble ?? 0, 0.62);
+      state.appearance.stubbleColor =
+        state.hair.beardColor || state.hair.color || state.appearance.stubbleColor;
+      ui?.syncAppearance(state.appearance);
+    } else if (partial.beardStyle === 'none') {
+      state.appearance.stubble = 0.0;
+      ui?.syncAppearance(state.appearance);
+    }
     hairSystem?.update?.(state.hair, gnmModel, keyLightDir);
     ui?.syncHair(state.hair);
+  }
+
+  function buildShaderAppearance() {
+    const hs = state.hair || {};
+    const bs = hs.beardStyle;
+    const isCardBeard = bs === 'shortBoxed' || bs === 'fullBeard' || bs === 'goatee' || bs === 'mustache';
+    return {
+      ...state.appearance,
+      // Targeted under-shadow only in the active beard zone (uBeardMaskWeights)
+      stubble: isCardBeard
+        ? Math.max(state.appearance.stubble ?? 0, bs === 'fullBeard' ? 0.72 : bs === 'shortBoxed' ? 0.62 : 0.48)
+        : (state.appearance.stubble ?? 0),
+      stubbleColor: isCardBeard
+        ? (hs.beardColor || hs.color || state.appearance.stubbleColor)
+        : state.appearance.stubbleColor,
+      beardStyle: bs,
+      beardColor: hs.beardColor || hs.color || state.appearance.stubbleColor,
+      hairColor: hs.color,
+      hairGray: hs.gray ?? 0,
+      buzzStrength:
+        hs.style === 'buzz'
+          ? Math.max(0.82, Math.min(1.0, (hs.density ?? 1.0) * 0.92))
+          : 0.0,
+      hairlineTint: hs.style === 'bald' || hs.style === 'buzz' ? 0.0 : 0.88,
+    };
   }
 
   function applySemanticSliders(map = {}, clearPreset = true) {
@@ -674,16 +722,38 @@ async function init() {
       if (state.animation.enabled && perfExpr[name]) {
         v += perfExpr[name];
       }
-      if (lipActive && lipExpr && typeof lipExpr[name] === 'number') {
-        v = name.startsWith('jaw_') ||
-            name.startsWith('lip_') ||
-            name.startsWith('mouth_') ||
-            name.startsWith('tongue_') ||
-            name.startsWith('chin_')
-          ? Math.max(v * 0.25, lipExpr[name])
-          : v + lipExpr[name];
+      if (lipActive) {
+        if (isLowerFaceSpeechKey(name)) {
+          v *= 0.08;
+        }
+        if (lipExpr && typeof lipExpr[name] === 'number') {
+          v = isLowerFaceSpeechKey(name)
+            ? Math.max(v, lipExpr[name])
+            : v + lipExpr[name];
+        }
       }
       mergedExpr[name] = clamp01(v);
+    }
+
+    // Enforce GNM lips_toward invariant so sealed lips never push through an open jaw
+    if (mergedExpr.lips_toward > 0) {
+      mergedExpr.lips_toward = Math.min(
+        mergedExpr.lips_toward,
+        (mergedExpr.jaw_drop || 0) * 1.1 + 0.14,
+      );
+    }
+
+    // Gently dampen smiling cheeks during bilabial p/b/m so cheeks don't pull lips apart
+    const bilabialAmt =
+      typeof lipPose?.bilabial === 'number'
+        ? lipPose.bilabial
+        : lipPose?.viseme === 'bilabial'
+          ? (lipExpr?.lips_toward ?? 0)
+          : 0;
+    if (lipActive && bilabialAmt > 0.25) {
+      const cheekDamp = 1 - 0.55 * clamp01(bilabialAmt);
+      if (mergedExpr.cheek_raiser_l !== undefined) mergedExpr.cheek_raiser_l *= cheekDamp;
+      if (mergedExpr.cheek_raiser_r !== undefined) mergedExpr.cheek_raiser_r *= cheekDamp;
     }
 
     gnmModel.setExpressions(mergedExpr);
@@ -700,22 +770,11 @@ async function init() {
     gnmModel.setEyeGaze?.({
       x: (exprGaze.x || 0) + (pGaze.x || 0),
       y: (exprGaze.y || 0) + (pGaze.y || 0),
-      yaw: (exprGaze.x || 0) + (pGaze.x || 0),
-      pitch: (exprGaze.y || 0) + (pGaze.y || 0),
     });
 
     syncKeyLightDir();
-    // Ensure 3D beards sit seamlessly over matching shaded skin under-shadow
-    const bs = state.hair?.beardStyle;
-    const isCardBeard = bs === 'shortBoxed' || bs === 'fullBeard' || bs === 'goatee' || bs === 'mustache';
-    const effectiveAppearance = isCardBeard
-      ? {
-          ...state.appearance,
-          stubble: Math.max(state.appearance.stubble ?? 0, bs === 'fullBeard' ? 0.85 : bs === 'shortBoxed' ? 0.72 : 0.45),
-          stubbleColor: state.hair.beardColor || state.hair.color || state.appearance.stubbleColor,
-        }
-      : state.appearance;
-    gnmModel.update(effectiveAppearance, keyLightDir);
+    const shaderAppearance = buildShaderAppearance();
+    gnmModel.update(shaderAppearance, keyLightDir);
     hairSystem?.update?.(state.hair, gnmModel, keyLightDir);
 
     if (lipActive) {
@@ -817,7 +876,7 @@ async function init() {
         if (!state.animation.enabled) {
           gnmModel.setHeadPose?.({ pitch: 0, yaw: 0, roll: 0 });
           gnmModel.setNeckTurn?.(0);
-          gnmModel.setEyeGaze?.({ yaw: 0, pitch: 0 });
+          gnmModel.setEyeGaze?.({ x: 0, y: 0 });
         }
         ui.syncAnimationOptions(state.animation);
       },
@@ -886,7 +945,11 @@ async function init() {
       onExportGLB: async () => {
         try {
           ui.toast('Exporting GLB…');
-          const result = await gnmModel.exportGLB?.(hairSystem?.group);
+          const result = await gnmModel.exportGLB?.(
+            hairSystem?.group,
+            buildShaderAppearance(),
+            state.hair,
+          );
           if (result instanceof Blob) {
             downloadBlob(result, `avatar-studio-${state.presetId || 'custom'}.glb`);
           } else if (result instanceof ArrayBuffer) {
@@ -995,8 +1058,56 @@ async function init() {
     },
     speakText: (text, opts) => lipSync.speakText?.(text, opts),
     setLipSyncProgress: (p) => {
-      lipSync.setPoseAtProgress?.(p);
+      const pose = lipSync.setPoseAtProgress?.(p);
       renderFrameNow(0);
+      return pose;
+    },
+    getLipSyncTimeline: (text, rate) => lipSync.buildVisemeTimeline?.(text, rate),
+    setGaze: (x, y) => {
+      exprGaze = { x: Number(x) || 0, y: Number(y) || 0 };
+      gnmModel.setEyeGaze?.({ x: exprGaze.x, y: exprGaze.y });
+      renderFrameNow(0);
+    },
+    getEyeForwardVectors: () => gnmModel.getEyeForwardVectors?.(),
+    getHairState: () => ({ ...state.hair }),
+    getAppearanceState: () => ({ ...state.appearance }),
+    exportGLBBytes: async () => {
+      renderFrameNow(0);
+      const shaderAppearance = buildShaderAppearance();
+      const result = await gnmModel.exportGLB?.(hairSystem?.group, shaderAppearance, state.hair);
+      let buf;
+      if (result instanceof Blob) {
+        buf = await result.arrayBuffer();
+      } else if (result instanceof ArrayBuffer) {
+        buf = result;
+      } else if (ArrayBuffer.isView(result)) {
+        buf = result.buffer.slice(result.byteOffset, result.byteOffset + result.byteLength);
+      } else {
+        throw new Error('exportGLB did not return a Blob or ArrayBuffer');
+      }
+      const bytes = new Uint8Array(buf);
+      let binary = '';
+      const chunk = 0x8000;
+      for (let i = 0; i < bytes.length; i += chunk) {
+        binary += String.fromCharCode(...bytes.subarray(i, i + chunk));
+      }
+      const view = new DataView(buf);
+      const magic = view.getUint32(0, true);
+      const version = view.getUint32(4, true);
+      const length = view.getUint32(8, true);
+      const jsonChunkLen = view.getUint32(12, true);
+      const jsonChunkType = view.getUint32(16, true);
+      const jsonBytes = new Uint8Array(buf, 20, jsonChunkLen);
+      const json = JSON.parse(new TextDecoder().decode(jsonBytes));
+      return {
+        byteLength: bytes.length,
+        magic,
+        version,
+        length,
+        jsonChunkType,
+        json,
+        base64: btoa(binary),
+      };
     },
     snapshotDataURL: () => snapshotDataURL(),
     getStats: () => {

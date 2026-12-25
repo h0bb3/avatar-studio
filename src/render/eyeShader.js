@@ -41,14 +41,14 @@ export function createEyeInnerMaterial(textures = {}, side = 'left') {
 
   const material = new THREE.MeshPhysicalMaterial({
     color: 0xffffff,
-    roughness: 0.28,
+    roughness: 0.32,
     metalness: 0.0,
-    clearcoat: 0.2,
-    clearcoatRoughness: 0.18,
-    envMapIntensity: 0.65,
+    clearcoat: 0.0,
+    clearcoatRoughness: 0.25,
+    envMapIntensity: 0.38,
   });
 
-  material.customProgramCacheKey = () => `avatar-studio-eye-inner-v2-${side}`;
+  material.customProgramCacheKey = () => `avatar-studio-eye-inner-v3-${side}`;
 
   material.onBeforeCompile = (shader) => {
     Object.assign(shader.uniforms, uniforms);
@@ -158,18 +158,18 @@ export function createEyeInnerMaterial(textures = {}, side = 'left') {
         irisCol = mix(irisCol, amberCol, collarette * 0.48);
 
         // Crisp dark limbal ring framing the iris (signature of youthful lifelike eyes!)
-        float limbalRing = smoothstep(0.76, 0.95, r);
-        vec3 limbalCol = uEyeColor * 0.14 + vec3(0.015, 0.020, 0.026);
-        float limbalAmt = clamp((limbalRing * 0.95 + (1.0 - limbalTex) * 0.36) * (0.25 + uLimbalRing * 1.15), 0.0, 1.0);
+        float limbalRing = smoothstep(0.78, 0.95, r);
+        vec3 limbalCol = uEyeColor * 0.11 + vec3(0.010, 0.013, 0.018);
+        float limbalAmt = clamp((limbalRing * 1.05 + (1.0 - limbalTex) * 0.42) * (0.30 + uLimbalRing * 1.20), 0.0, 1.0);
         irisCol = mix(irisCol, limbalCol, limbalAmt);
 
         // Subtle upper-iris refraction darkening from cornea overhang
         irisCol *= mix(1.0, 0.72, smoothstep(0.05, 0.75, eyeDir.y));
 
-        // Deep glossy-black pupil with delicate dark pupillary ruff rim
+        // Pure jet-black pupil with delicate dark pupillary ruff rim
         float ruff = smoothstep(pupilRad - 0.01, pupilRad + 0.03, r) * (1.0 - smoothstep(pupilRad + 0.03, pupilRad + 0.09, r));
-        irisCol *= 1.0 - ruff * 0.38;
-        irisCol = mix(irisCol, vec3(0.008, 0.009, 0.011), pupilMask);
+        irisCol *= 1.0 - ruff * 0.42;
+        irisCol = mix(irisCol, vec3(0.002, 0.002, 0.003), pupilMask);
 
         // --- Sclera (warm organic off-white ivory, never pure bleached white!) ---
         vec3 scleraCol = vec3(0.84, 0.80, 0.76);
@@ -201,6 +201,20 @@ export function createEyeInnerMaterial(textures = {}, side = 'left') {
         finalCol *= upperShadow * lowerShadow * sideShadow;
 
         diffuseColor.rgb = finalCol;
+        `
+      )
+      // Keep inner pupil completely matte so no inner reflection greys it out
+      .replace(
+        '#include <roughnessmap_fragment>',
+        /* glsl */ `
+        float roughnessFactor = roughness;
+        {
+          vec3 eDirR = normalize(vEyeLocalPos);
+          float rPup = length(eDirR.xy) / 0.405;
+          float pRad = mix(0.22, 0.52, clamp(uPupilSize, 0.0, 1.0));
+          float pMaskR = (1.0 - smoothstep(pRad - 0.035, pRad + 0.025, rPup)) * smoothstep(-0.05, 0.12, eDirR.z);
+          roughnessFactor = mix(roughnessFactor, 0.96, pMaskR);
+        }
         `
       )
       // Give the iris subtle caustic bounce opposite the key light (classic cinematic eye life!)
@@ -248,35 +262,50 @@ export function createEyeInnerMaterial(textures = {}, side = 'left') {
 
 /**
  * Crystal-clear refractive cornea outer dome:
- * ultra-sharp studio softbox catchlights, minimal haze so iris stays razor crisp.
+ * Pure black base color so ZERO diffuse veil ever clouds the pupil;
+ * Schlick Fresnel alpha + premultiplied-free custom blending keeps straight-on
+ * pupil razor jet-black while preserving crisp softbox catchlights and glossy rim.
  */
 export function createEyeOuterMaterial() {
   const material = new THREE.MeshPhysicalMaterial({
-    color: 0xffffff,
+    color: 0x000000,
     transparent: true,
-    opacity: 0.07,
+    opacity: 1.0,
+    premultipliedAlpha: false,
+    blending: THREE.CustomBlending,
+    blendSrc: THREE.OneFactor,
+    blendDst: THREE.OneMinusSrcAlphaFactor,
+    blendSrcAlpha: THREE.OneFactor,
+    blendDstAlpha: THREE.OneMinusSrcAlphaFactor,
     depthWrite: false,
-    roughness: 0.025,
+    roughness: 0.015,
     metalness: 0.0,
     clearcoat: 1.0,
     clearcoatRoughness: 0.015,
     ior: 1.376,
     reflectivity: 1.0,
-    envMapIntensity: 2.0,
+    envMapIntensity: 1.15,
   });
 
-  material.customProgramCacheKey = () => 'avatar-studio-eye-outer-v2';
+  material.customProgramCacheKey = () => 'avatar-studio-eye-outer-v3';
 
   material.onBeforeCompile = (shader) => {
     shader.fragmentShader = shader.fragmentShader.replace(
       '#include <opaque_fragment>',
       /* glsl */ `
-      // Schlick Fresnel transparency: razor clear straight-on, crisp glossy edge reflections
+      // Specular-only dielectric cornea (base color is #000000 => zero diffuse veil)
       vec3 Nv = normalize(normal);
       vec3 Vv = normalize(vViewPosition);
-      float fres = pow(1.0 - max(0.0, dot(Nv, Vv)), 4.0);
-      float alphaOut = clamp(0.03 + fres * 0.42 + length(outgoingLight) * 0.35, 0.03, 0.92);
-      gl_FragColor = vec4(outgoingLight, alphaOut);
+      float ndv = clamp(dot(Nv, Vv), 0.0, 1.0);
+      float fres = pow(1.0 - ndv, 5.0);
+      // Clean Schlick Fresnel alpha: ~0.015 straight-on over pupil/iris, rising to 0.52 at grazing rim
+      float alphaOut = mix(0.015, 0.52, fres);
+      vec3 specOnly = outgoingLight;
+      // Suppress faint broad room-ambient glaze over the center of the pupil while keeping crisp catchlights full strength
+      float specPeak = max(specOnly.r, max(specOnly.g, specOnly.b));
+      float catchlightGate = smoothstep(0.02, 0.24, specPeak + fres * 0.45);
+      specOnly *= mix(0.08, 1.0, catchlightGate);
+      gl_FragColor = vec4(specOnly, alphaOut);
       `
     );
   };

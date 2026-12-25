@@ -63,6 +63,67 @@ function buildRotationMatrix4(quat, px, py, pz, outMat) {
   return outMat;
 }
 
+function sampleSkinToneExport(tone, undertone) {
+  const stops = [
+    [0.0, new THREE.Color('#f2ddd3')],
+    [0.2, new THREE.Color('#e6c0aa')],
+    [0.4, new THREE.Color('#d09f80')],
+    [0.6, new THREE.Color('#af7a57')],
+    [0.8, new THREE.Color('#7a4d34')],
+    [1.0, new THREE.Color('#45291c')],
+  ];
+  const t = clamp(tone ?? 0.36, 0, 1);
+  let i = 0;
+  while (i < stops.length - 2 && t > stops[i + 1][0]) i++;
+  const [t0, c0] = stops[i];
+  const [t1, c1] = stops[i + 1];
+  const f = clamp((t - t0) / (t1 - t0), 0, 1);
+  const out = c0.clone().lerp(c1, f);
+  if (undertone === 'warm') {
+    out.r *= 1.055; out.g *= 1.01; out.b *= 0.89;
+  } else if (undertone === 'cool') {
+    out.r *= 1.01; out.g *= 0.965; out.b *= 1.07;
+  } else if (undertone === 'olive') {
+    out.r *= 0.96; out.g *= 1.035; out.b *= 0.885;
+  }
+  out.r = clamp(out.r, 0.01, 1.0);
+  out.g = clamp(out.g, 0.01, 1.0);
+  out.b = clamp(out.b, 0.01, 1.0);
+  return out;
+}
+
+function linearToSRGBByte(v) {
+  const c = clamp(v, 0, 1);
+  const s = c <= 0.0031308 ? c * 12.92 : 1.055 * Math.pow(c, 1 / 2.4) - 0.055;
+  return clamp(Math.round(s * 255), 0, 255);
+}
+
+function loadImageIfNeeded(tex, fallbackUrl) {
+  const img = tex?.image;
+  if (img && img.width > 0 && img.height > 0) return Promise.resolve(img);
+  if (!fallbackUrl || typeof Image === 'undefined') return Promise.resolve(null);
+  return new Promise((resolve) => {
+    const el = new Image();
+    el.crossOrigin = 'anonymous';
+    el.onload = () => resolve(el);
+    el.onerror = () => resolve(null);
+    el.src = fallbackUrl;
+  });
+}
+
+function readImagePixels(img, w, h) {
+  if (!img || typeof document === 'undefined') return null;
+  const c = document.createElement('canvas');
+  c.width = w;
+  c.height = h;
+  const ctx = c.getContext('2d', { willReadFrequently: true });
+  ctx.drawImage(img, 0, 0, w, h);
+  return ctx.getImageData(0, 0, w, h).data;
+}
+
+const MAX_EYE_YAW = 0.48;
+const MAX_EYE_PITCH = 0.34;
+
 /**
  * Loads Google GNM OpenXR Head v4 binary assets and creates a real-time
  * parametric bust rig with identity PCA, sparse OpenXR blendshapes,
@@ -168,10 +229,11 @@ export async function loadGnmModel(textures, onProgress) {
   const exprDict = {};
   for (const name of expressionNames) exprDict[name] = 0;
 
-  // Pose state
+  // Pose state (unified eye gaze convention: x > 0 = avatar LEFT / +X, y > 0 = UP / +Y)
   const neckPose = { pitch: 0, yaw: 0, roll: 0 };
   const headPose = { pitch: 0, yaw: 0, roll: 0 };
-  const eyeGaze = { yaw: 0, pitch: 0 };
+  const eyeGaze = { x: 0, y: 0 };
+  let lastAppearanceState = {};
 
   // Scratch evaluation buffers
   const canonicalRest = new Float32Array(numOrig * 3);
@@ -261,6 +323,20 @@ export async function loadGnmModel(textures, onProgress) {
     geom.setAttribute('normal', new THREE.BufferAttribute(normals, 3));
     geom.setAttribute('uv', new THREE.BufferAttribute(uvs, 2));
     geom.setIndex(new THREE.BufferAttribute(indices, 1));
+
+    // Attach canonical rest position attribute so skin/mouth shaders anchor
+    // freckles, blush, makeup, wrinkles, nostril depth, and molars with zero sliding.
+    if (name === 'skin' || name === 'upper_teeth' || name === 'lower_teeth' || name === 'tongue') {
+      const restPos = new Float32Array(info.numVerts * 3);
+      for (let i = 0; i < info.numVerts; i++) {
+        const o3 = renderToOrig[i] * 3;
+        const i3 = i * 3;
+        restPos[i3] = basePos[o3];
+        restPos[i3 + 1] = basePos[o3 + 1];
+        restPos[i3 + 2] = basePos[o3 + 2];
+      }
+      geom.setAttribute('aRestPos', new THREE.BufferAttribute(restPos, 3));
+    }
 
     if (info.attrs) {
       for (const [attrName, attrInfo] of Object.entries(info.attrs)) {
@@ -484,7 +560,11 @@ export async function loadGnmModel(textures, onProgress) {
   }
 
   function updateEyeTransforms() {
-    eyeEuler.set(eyeGaze.pitch, eyeGaze.yaw, 0, 'YXZ');
+    // Right-handed rotation: +Y yaw tilts +Z toward +X (avatar left);
+    // -X pitch tilts +Z toward +Y (up).
+    const yawRad = eyeGaze.x * MAX_EYE_YAW;
+    const pitchRad = -eyeGaze.y * MAX_EYE_PITCH;
+    eyeEuler.set(pitchRad, yawRad, 0, 'YXZ');
     eyeGazeQuat.setFromEuler(eyeEuler);
     eyeWorldQuat.copy(headWorldQuat).multiply(eyeGazeQuat);
 
@@ -765,19 +845,28 @@ export async function loadGnmModel(textures, onProgress) {
     }
   }
 
-  function setEyeGaze(yawOrObj, pitch) {
-    let y = 0;
-    let p = 0;
-    if (yawOrObj && typeof yawOrObj === 'object') {
-      y = Number(yawOrObj.yaw) || 0;
-      p = Number(yawOrObj.pitch) || 0;
+  function setEyeGaze(argA, argB) {
+    // Unified convention:
+    //   gaze.x > 0 => look avatar's LEFT (+X world / viewer's right)
+    //   gaze.y > 0 => look UP (+Y world)
+    // Accepts normalized { x, y } or (x, y) in [-1, 1], or legacy { yaw, pitch } radians.
+    let gx = 0;
+    let gy = 0;
+    if (argA && typeof argA === 'object') {
+      if (Object.prototype.hasOwnProperty.call(argA, 'x') || Object.prototype.hasOwnProperty.call(argA, 'y')) {
+        gx = clamp(Number(argA.x) || 0, -1, 1);
+        gy = clamp(Number(argA.y) || 0, -1, 1);
+      } else {
+        gx = clamp((Number(argA.yaw) || 0) / MAX_EYE_YAW, -1, 1);
+        gy = clamp(-(Number(argA.pitch) || 0) / MAX_EYE_PITCH, -1, 1);
+      }
     } else {
-      y = Number(yawOrObj) || 0;
-      p = Number(pitch) || 0;
+      gx = clamp(Number(argA) || 0, -1, 1);
+      gy = clamp(Number(argB) || 0, -1, 1);
     }
-    if (Math.abs(y - eyeGaze.yaw) > 1e-6 || Math.abs(p - eyeGaze.pitch) > 1e-6) {
-      eyeGaze.yaw = y;
-      eyeGaze.pitch = p;
+    if (Math.abs(gx - eyeGaze.x) > 1e-6 || Math.abs(gy - eyeGaze.y) > 1e-6) {
+      eyeGaze.x = gx;
+      eyeGaze.y = gy;
       // Fast eye-only rigid transform update; doesn't need full vertex LBS!
       if (!identityDirty && !exprDirty && !poseDirty) {
         updateEyeTransforms();
@@ -787,9 +876,22 @@ export async function loadGnmModel(textures, onProgress) {
     }
   }
 
+  function getEyeForwardVectors() {
+    if (identityDirty || exprDirty || poseDirty) evaluateMesh();
+    const lf = new THREE.Vector3(0, 0, 1);
+    const rf = new THREE.Vector3(0, 0, 1);
+    if (parts.eye_left_inner) lf.applyQuaternion(parts.eye_left_inner.quaternion).normalize();
+    if (parts.eye_right_inner) rf.applyQuaternion(parts.eye_right_inner.quaternion).normalize();
+    return {
+      left: [lf.x, lf.y, lf.z],
+      right: [rf.x, rf.y, rf.z],
+    };
+  }
+
   function update(appearanceState, keyLightDir) {
     const status = evaluateMesh();
     const state = appearanceState || {};
+    lastAppearanceState = { ...state };
     const blinkL = clamp(exprDict.eyes_closed_l || 0, 0, 1);
     const blinkR = clamp(exprDict.eyes_closed_r || 0, 0, 1);
 
@@ -838,76 +940,541 @@ export async function loadGnmModel(textures, onProgress) {
     return headMat.clone();
   }
 
-  async function exportGLB(extraGroup) {
+  async function exportGLB(extraGroup, appearanceOverride, hairOverride) {
     evaluateMesh();
 
-    // Build a clean glTF-friendly clone converting ShaderMaterials to MeshStandardMaterial
-    // so Blender, Three.js, and online glTF viewers display representative PBR shading.
+    const appState = appearanceOverride ? { ...lastAppearanceState, ...appearanceOverride } : lastAppearanceState;
+    const hState = hairOverride || {};
+
     const exportRoot = new THREE.Group();
     exportRoot.name = 'AvatarStudioExport';
     const tempMaterials = [];
+    const tempGeometries = [];
+    const tempTextures = [];
+
+    // Load source texture pixels for real sRGB CanvasTexture baking
+    const [skinMaskImg, beardMaskImg, hairlineMaskImg, eyeIrisImg, hairAtlasImg] = await Promise.all([
+      loadImageIfNeeded(textures?.skinMasks || textures?.skin_masks, './assets/textures/skin_masks.png'),
+      loadImageIfNeeded(textures?.beardMasks || textures?.beard_masks, './assets/textures/beard_masks.png'),
+      loadImageIfNeeded(textures?.hairlineMask || textures?.hairline_mask, './assets/textures/hairline_mask.png'),
+      loadImageIfNeeded(textures?.eyeIris || textures?.eye_iris, './assets/textures/eye_iris.png'),
+      loadImageIfNeeded(textures?.hairAtlas || textures?.hair_strand_atlas, './assets/textures/hair_strand_atlas.png'),
+    ]);
+
+    // Determine active colors/styles (prefer explicit hairOverride, else read live materials in extraGroup)
+    let activeHairStyle = hState.style || '';
+    let activeBeardStyle = hState.beardStyle || '';
+    let activeHairColor = hState.color ? new THREE.Color(hState.color) : null;
+    let activeHairGray = clamp(hState.gray ?? 0, 0, 1);
+    let activeBrowColor = hState.browColor ? new THREE.Color(hState.browColor) : null;
+    let activeBeardColor = hState.beardColor ? new THREE.Color(hState.beardColor) : null;
+    if (extraGroup) {
+      extraGroup.traverse((o) => {
+        if (!o.isMesh || !o.visible || o.userData?.exportSkip) return;
+        const u = o.material?.uniforms;
+        if (o.name === 'hairCardsCore') {
+          if (!activeHairColor && u?.uColor?.value) activeHairColor = u.uColor.value.clone();
+          if (hState.gray === undefined && u?.uGray?.value !== undefined) activeHairGray = clamp(u.uGray.value, 0, 1);
+        } else if (o.name === 'eyebrows' && !activeBrowColor && u?.uColor?.value) {
+          activeBrowColor = u.uColor.value.clone();
+        } else if (o.name === 'beardCardsCore' && !activeBeardColor && u?.uColor?.value) {
+          activeBeardColor = u.uColor.value.clone();
+          if (!activeBeardStyle) activeBeardStyle = 'fullBeard';
+        }
+      });
+    }
+    if (!activeHairColor) activeHairColor = new THREE.Color(appState.hairColor || '#281d18');
+    if (!activeBrowColor) activeBrowColor = new THREE.Color(appState.browColor || appState.hairColor || '#34251d');
+    if (!activeBeardColor) activeBeardColor = new THREE.Color(appState.stubbleColor || activeHairColor);
+
+    const isBuzz = activeHairStyle === 'buzz' || (skinMatCtrl.material?.userData?.buzzStrength ?? 0) > 0.5 || (appState.buzzStrength ?? 0) > 0.5;
+    const hasStubble = (appState.stubble ?? 0) > 0.02 || activeBeardStyle === 'stubble' || Boolean(activeBeardStyle && activeBeardStyle !== 'none');
+
+    // 1. Bake real 1024x1024 sRGB skin CanvasTexture
+    const bakeSkinTexture = () => {
+      const W = 1024;
+      const H = 1024;
+      const canvas = document.createElement('canvas');
+      canvas.width = W;
+      canvas.height = H;
+      const ctx = canvas.getContext('2d');
+      const outImg = ctx.createImageData(W, H);
+      const out = outImg.data;
+
+      const sPx = readImagePixels(skinMaskImg, W, H);
+      const bPx = readImagePixels(beardMaskImg, W, H);
+      const hPx = readImagePixels(hairlineMaskImg, W, H);
+
+      const skinTone = clamp(appState.skinTone ?? skinMatCtrl.material?.userData?.skinTone ?? 0.36, 0, 1);
+      const undertone = appState.skinUndertone ?? appState.undertone ?? 'neutral';
+      const baseCol = sampleSkinToneExport(skinTone, undertone);
+      const sss = clamp(appState.sss ?? appState.sssStrength ?? 0.62, 0, 1);
+      const lipCol = new THREE.Color(appState.lipColor || '#b56468');
+      const lipOp = clamp(appState.lipOpacity ?? appState.lipStrength ?? 0.42, 0, 1);
+      const browTintAmt = clamp(appState.browTint ?? 0.55, 0, 1);
+      const stubbleAmt = hasStubble ? clamp(appState.stubble ?? 0.48, 0.25, 1.0) : 0.0;
+      const hairShadeCol = activeHairColor.clone().lerp(new THREE.Color('#84888e'), activeHairGray * 0.72);
+      const vascTintR = 0.86 + (0.55 - 0.86) * skinTone;
+      const vascTintG = 0.28 + (0.18 - 0.28) * skinTone;
+      const vascTintB = 0.24 + (0.14 - 0.24) * skinTone;
+
+      const count = W * H;
+      for (let i = 0; i < count; i++) {
+        const p = i * 4;
+        const sR = sPx ? sPx[p] / 255 : 0;      // lip mask
+        const sG = sPx ? sPx[p + 1] / 255 : 0;  // brow/lash mask
+        const sB = sPx ? sPx[p + 2] / 255 : 0.28; // vascularity
+        const sA = sPx ? sPx[p + 3] / 255 : 1;  // baked AO
+        const beardR = bPx ? bPx[p] / 255 : 0;
+        const hlR = hPx ? hPx[p] / 255 : 0;     // scalp root shadow
+        const hlG = hPx ? hPx[p + 1] / 255 : 0; // buzz cut mask
+
+        let r = baseCol.r;
+        let g = baseCol.g;
+        let b = baseCol.b;
+
+        // Vascularity warmth (cheeks/nose/ears)
+        const vascAmt = clamp((sB - 0.24) * (0.28 + 0.30 * sss), 0, 0.36) * (1 - sR * 0.7);
+        if (vascAmt > 0.001) {
+          const mr = r * 1.19 + vascTintR * 0.045;
+          const mg = g * 0.83 + vascTintG * 0.045;
+          const mb = b * 0.78 + vascTintB * 0.045;
+          r += (mr - r) * vascAmt;
+          g += (mg - g) * vascAmt;
+          b += (mb - b) * vascAmt;
+        }
+
+        // Brow/lash root pigment
+        const bAmt = sG * browTintAmt * 0.72;
+        if (bAmt > 0.001) {
+          r += (activeBrowColor.r * 0.82 - r) * bAmt;
+          g += (activeBrowColor.g * 0.82 - g) * bAmt;
+          b += (activeBrowColor.b * 0.82 - b) * bAmt;
+        }
+
+        // Beard / stubble under-shadow
+        const stM = beardR * (1 - sR) * stubbleAmt;
+        if (stM > 0.005) {
+          const px = i % W;
+          const py = (i / W) | 0;
+          const grain = (((px * 374761393 + py * 668265263) ^ (px * 1274126177)) >>> 0) / 4294967296;
+          const shadowW = clamp(stM * (0.36 + (grain > 0.62 ? 0.22 : 0)), 0, 0.68);
+          r += (activeBeardColor.r * 0.75 - r) * shadowW;
+          g += (activeBeardColor.g * 0.75 - g) * shadowW;
+          b += (activeBeardColor.b * 0.75 - b) * shadowW;
+        }
+
+        // Hairline root shadow & Buzz Cut follicle grain
+        if (isBuzz && hlG > 0.01) {
+          const px = i % W;
+          const py = (i / W) | 0;
+          const h = (((px * 1597334677 + py * 3812015801) ^ (py * 2246822519)) >>> 0) / 4294967296;
+          const buzzW = clamp(hlG * (0.72 + h * 0.22), 0, 0.92);
+          const mul = 0.78 + h * 0.28;
+          r += (hairShadeCol.r * mul - r) * buzzW;
+          g += (hairShadeCol.g * mul - g) * buzzW;
+          b += (hairShadeCol.b * mul - b) * buzzW;
+        } else if (activeHairStyle !== 'bald' && hlR > 0.01) {
+          const rootW = clamp(hlR * 0.56, 0, 0.62);
+          r += (hairShadeCol.r * 0.45 - r) * rootW;
+          g += (hairShadeCol.g * 0.45 - g) * rootW;
+          b += (hairShadeCol.b * 0.45 - b) * rootW;
+        }
+
+        // Lip vermilion blended with lipColor / lipOpacity
+        if (sR > 0.005) {
+          const natR = baseCol.r * 1.06 + 0.08 * (1 - skinTone * 0.65);
+          const natG = baseCol.g * 0.66 + 0.012 * (1 - skinTone * 0.65);
+          const natB = baseCol.b * 0.64 + 0.018 * (1 - skinTone * 0.65);
+          const tr = natR + (lipCol.r - natR) * lipOp;
+          const tg = natG + (lipCol.g - natG) * lipOp;
+          const tb = natB + (lipCol.b - natB) * lipOp;
+          r += (tr - r) * sR;
+          g += (tg - g) * sR;
+          b += (tb - b) * sR;
+        }
+
+        // Baked AO (covers nostrils, eye sockets, mouth crevices)
+        const ao = 0.28 + 0.72 * sA;
+        const aoMix = 1 + (ao - 1) * 0.78;
+        out[p] = linearToSRGBByte(r * aoMix);
+        out[p + 1] = linearToSRGBByte(g * aoMix);
+        out[p + 2] = linearToSRGBByte(b * aoMix);
+        out[p + 3] = 255;
+      }
+
+      ctx.putImageData(outImg, 0, 0);
+      const tex = new THREE.CanvasTexture(canvas);
+      tex.colorSpace = THREE.SRGBColorSpace;
+      tex.flipY = true;
+      tex.needsUpdate = true;
+      tempTextures.push(tex);
+      return tex;
+    };
+
+    // 2. Bake real 512x512 sRGB eyeball CanvasTexture (iris + jet-black pupil + ivory sclera)
+    const bakeEyeTexture = () => {
+      const S = 512;
+      const canvas = document.createElement('canvas');
+      canvas.width = S;
+      canvas.height = S;
+      const ctx = canvas.getContext('2d');
+      const outImg = ctx.createImageData(S, S);
+      const out = outImg.data;
+      const iPx = readImagePixels(eyeIrisImg, S, S);
+
+      const eyeCol = new THREE.Color(appState.eyeColor || '#4f7386');
+      const pupilSize = clamp(appState.pupilSize ?? 0.44, 0.05, 0.95);
+      const limbalRing = clamp(appState.limbalRing ?? 0.55, 0, 1);
+      const pupilRad = 0.22 + (0.52 - 0.22) * pupilSize;
+      const IRIS_SIN = 0.405;
+
+      for (let py = 0; py < S; py++) {
+        // flipY = true => py=0 is v=1 (+Y top), py=S-1 is v=0 (-Y bottom)
+        const dy = (1 - py / (S - 1) - 0.5) * 2.0;
+        for (let px = 0; px < S; px++) {
+          const dx = (px / (S - 1) - 0.5) * 2.0;
+          const idx = (py * S + px) * 4;
+          const rr = Math.hypot(dx, dy);
+          const dz = Math.sqrt(Math.max(0.0, 1.0 - Math.min(1.0, rr * rr)));
+
+          // Ivory sclera with subtle vascular outer edge
+          let sr = 0.84, sg = 0.80, sb = 0.76;
+          const corner = smoothstep(0.45, 0.95, rr);
+          sr += (0.72 - sr) * corner * 0.45;
+          sg += (0.54 - sg) * corner * 0.45;
+          sb += (0.52 - sb) * corner * 0.45;
+
+          const ir = rr / IRIS_SIN;
+          const irisMask = smoothstep(-0.05, 0.12, dz) * (1 - smoothstep(0.95, 1.06, ir));
+          let r = sr, g = sg, b = sb;
+
+          if (irisMask > 0.001) {
+            const iu = clamp(Math.floor((0.5 + (dx / IRIS_SIN) * 0.5) * (S - 1)), 0, S - 1);
+            const iv = clamp(Math.floor((0.5 - (dy / IRIS_SIN) * 0.5) * (S - 1)), 0, S - 1);
+            const ip = (iv * S + iu) * 4;
+            const stroma = iPx ? iPx[ip] / 255 : 0.6;
+            const collarette = iPx ? iPx[ip + 1] / 255 : 0.1;
+            const limbalTex = iPx ? iPx[ip + 3] / 255 : 0.7;
+
+            const sf = clamp(stroma * 1.15, 0, 1);
+            let irR = eyeCol.r * (0.38 + (1.42 - 0.38) * sf) + 0.03 * sf;
+            let irG = eyeCol.g * (0.38 + (1.42 - 0.38) * sf) + 0.035 * sf;
+            let irB = eyeCol.b * (0.38 + (1.42 - 0.38) * sf) + 0.04 * sf;
+
+            // Warm amber collarette
+            const colW = collarette * 0.48;
+            irR += (0.42 - irR) * colW;
+            irG += (0.24 - irG) * colW;
+            irB += (0.08 - irB) * colW;
+
+            // Crisp dark limbal ring
+            const limbAmt = clamp((smoothstep(0.76, 0.95, ir) * 0.95 + (1 - limbalTex) * 0.36) * (0.25 + limbalRing * 1.15), 0, 1);
+            irR += (eyeCol.r * 0.14 + 0.015 - irR) * limbAmt;
+            irG += (eyeCol.g * 0.14 + 0.020 - irG) * limbAmt;
+            irB += (eyeCol.b * 0.14 + 0.026 - irB) * limbAmt;
+
+            // Pure jet-black pupil
+            const pupilMask = 1 - smoothstep(pupilRad - 0.035, pupilRad + 0.025, ir);
+            irR += (0.004 - irR) * pupilMask;
+            irG += (0.004 - irG) * pupilMask;
+            irB += (0.005 - irB) * pupilMask;
+
+            r += (irR - r) * irisMask;
+            g += (irG - g) * irisMask;
+            b += (irB - b) * irisMask;
+          }
+
+          out[idx] = linearToSRGBByte(r);
+          out[idx + 1] = linearToSRGBByte(g);
+          out[idx + 2] = linearToSRGBByte(b);
+          out[idx + 3] = 255;
+        }
+      }
+
+      ctx.putImageData(outImg, 0, 0);
+      const tex = new THREE.CanvasTexture(canvas);
+      tex.colorSpace = THREE.SRGBColorSpace;
+      tex.flipY = true;
+      tex.needsUpdate = true;
+      tempTextures.push(tex);
+      return tex;
+    };
+
+    // 3. Bake tinted sRGB+Alpha hair strand atlas CanvasTexture
+    const hairAtlasCache = new Map();
+    const bakeHairAtlasTexture = (tintCol, grayAmt) => {
+      const key = `${tintCol.getHexString()}_${grayAmt.toFixed(2)}`;
+      if (hairAtlasCache.has(key)) return hairAtlasCache.get(key);
+      if (!hairAtlasImg) return null;
+      const W = Math.min(1024, hairAtlasImg.width || 512);
+      const H = Math.min(1024, hairAtlasImg.height || 512);
+      const src = readImagePixels(hairAtlasImg, W, H);
+      const canvas = document.createElement('canvas');
+      canvas.width = W;
+      canvas.height = H;
+      const ctx = canvas.getContext('2d');
+      const outImg = ctx.createImageData(W, H);
+      const out = outImg.data;
+      const silverR = 0.50, silverG = 0.52, silverB = 0.55;
+      const n = W * H;
+      for (let i = 0; i < n; i++) {
+        const p = i * 4;
+        const sr = src[p] / 255;
+        const sa = src[p + 3];
+        const lum = 0.72 + (1.18 - 0.72) * sr;
+        let r = tintCol.r * lum;
+        let g = tintCol.g * lum;
+        let b = tintCol.b * lum;
+        if (grayAmt > 0.02) {
+          const noise = ((sr * 5.73 + (i % W) * 0.013) % 1 + 1) % 1;
+          const gm = smoothstep(1 - grayAmt * 1.15, 1 - grayAmt * 0.35 + 0.08, noise);
+          const ga = clamp(gm * grayAmt * 1.15 + grayAmt * grayAmt * 0.55, 0, 0.92);
+          r += (silverR * lum - r) * ga;
+          g += (silverG * lum - g) * ga;
+          b += (silverB * lum - b) * ga;
+        }
+        out[p] = linearToSRGBByte(r);
+        out[p + 1] = linearToSRGBByte(g);
+        out[p + 2] = linearToSRGBByte(b);
+        out[p + 3] = sa;
+      }
+      ctx.putImageData(outImg, 0, 0);
+      const tex = new THREE.CanvasTexture(canvas);
+      tex.colorSpace = THREE.SRGBColorSpace;
+      tex.flipY = true;
+      tex.needsUpdate = true;
+      tempTextures.push(tex);
+      hairAtlasCache.set(key, tex);
+      return tex;
+    };
+
+    const bakedSkinTex = bakeSkinTexture();
+    const bakedEyeTex = bakeEyeTexture();
+
+    // Precompute posed-rest (identity + pose, NO expression) for non-eye parts so attaching
+    // morphTargetInfluences never double-applies the active expression!
+    const buildDeformedRestBuffer = () => {
+      const out = new Float32Array(numOrig * 3);
+      const nm = neckMat.elements;
+      const hm = headMat.elements;
+      for (let i = 0; i < numOrig; i++) {
+        const i3 = i * 3;
+        const i4 = i * 4;
+        const x = canonicalRest[i3];
+        const y = canonicalRest[i3 + 1];
+        const z = canonicalRest[i3 + 2];
+        const wn = skinWeights[i4];
+        const wh = skinWeights[i4 + 1];
+        const sumNH = wn + wh;
+        if (sumNH < 1e-6 || wn <= 1e-5) {
+          out[i3] = hm[0] * x + hm[4] * y + hm[8] * z + hm[12];
+          out[i3 + 1] = hm[1] * x + hm[5] * y + hm[9] * z + hm[13];
+          out[i3 + 2] = hm[2] * x + hm[6] * y + hm[10] * z + hm[14];
+        } else if (wh <= 1e-5) {
+          out[i3] = nm[0] * x + nm[4] * y + nm[8] * z + nm[12];
+          out[i3 + 1] = nm[1] * x + nm[5] * y + nm[9] * z + nm[13];
+          out[i3 + 2] = nm[2] * x + nm[6] * y + nm[10] * z + nm[14];
+        } else {
+          const inv = 1 / sumNH;
+          const nW = wn * inv;
+          const hW = wh * inv;
+          out[i3] = (nm[0] * x + nm[4] * y + nm[8] * z + nm[12]) * nW + (hm[0] * x + hm[4] * y + hm[8] * z + hm[12]) * hW;
+          out[i3 + 1] = (nm[1] * x + nm[5] * y + nm[9] * z + nm[13]) * nW + (hm[1] * x + hm[5] * y + hm[9] * z + hm[13]) * hW;
+          out[i3 + 2] = (nm[2] * x + nm[6] * y + nm[10] * z + nm[14]) * nW + (hm[2] * x + hm[6] * y + hm[10] * z + hm[14]) * hW;
+        }
+      }
+      return out;
+    };
+    const deformedRest = buildDeformedRestBuffer();
+    const hm = headMat.elements;
+
+    // Clone geometry with ALL 68 relative OpenXR morph targets for skin, teeth, and tongue
+    const buildExportGeometryWithMorphs = (partName, srcGeom) => {
+      const pm = partMeta[partName];
+      const cloneGeom = srcGeom.clone();
+      cloneGeom.deleteAttribute('aRestPos');
+      tempGeometries.push(cloneGeom);
+      if (!pm) return { geom: cloneGeom, dict: null, influences: null };
+
+      const { renderToOrig, numVerts } = pm;
+      // Set base position to posed rest (zero expression) so morphTargetInfluences apply cleanly
+      const basePosArr = new Float32Array(numVerts * 3);
+      for (let i = 0; i < numVerts; i++) {
+        const o3 = renderToOrig[i] * 3;
+        const i3 = i * 3;
+        basePosArr[i3] = deformedRest[o3];
+        basePosArr[i3 + 1] = deformedRest[o3 + 1];
+        basePosArr[i3 + 2] = deformedRest[o3 + 2];
+      }
+      cloneGeom.setAttribute('position', new THREE.BufferAttribute(basePosArr, 3));
+
+      // Build CSR orig -> renderVerts reverse lookup for fast sparse morph construction
+      const counts = new Uint16Array(numOrig);
+      for (let i = 0; i < numVerts; i++) counts[renderToOrig[i]]++;
+      const offsets = new Uint32Array(numOrig + 1);
+      for (let o = 0; o < numOrig; o++) offsets[o + 1] = offsets[o] + counts[o];
+      const cursor = new Uint32Array(offsets);
+      const rList = new Uint32Array(numVerts);
+      for (let i = 0; i < numVerts; i++) {
+        const o = renderToOrig[i];
+        rList[cursor[o]++] = i;
+      }
+
+      const morphPosAttrs = [];
+      const dict = {};
+      const influences = [];
+      for (let e = 0; e < numExpr; e++) {
+        const info = expressions[e];
+        const deltaArr = new Float32Array(numVerts * 3);
+        const s = info.scale / 32767;
+        const end = info.offset + info.count;
+        for (let k = info.offset; k < end; k++) {
+          const orig = exprIndices[k];
+          const a = offsets[orig];
+          const b = offsets[orig + 1];
+          if (a === b) continue;
+          const d3 = k * 3;
+          const lx = exprDeltas[d3] * s;
+          const ly = exprDeltas[d3 + 1] * s;
+          const lz = exprDeltas[d3 + 2] * s;
+          // Rotate delta vector by head orientation (pure 3x3 upper-left)
+          const wx = hm[0] * lx + hm[4] * ly + hm[8] * lz;
+          const wy = hm[1] * lx + hm[5] * ly + hm[9] * lz;
+          const wz = hm[2] * lx + hm[6] * ly + hm[10] * lz;
+          if (!Number.isFinite(wx) || !Number.isFinite(wy) || !Number.isFinite(wz)) continue;
+          for (let j = a; j < b; j++) {
+            const rv3 = rList[j] * 3;
+            deltaArr[rv3] = wx;
+            deltaArr[rv3 + 1] = wy;
+            deltaArr[rv3 + 2] = wz;
+          }
+        }
+        const attr = new THREE.BufferAttribute(deltaArr, 3);
+        attr.name = info.name;
+        morphPosAttrs.push(attr);
+        dict[info.name] = e;
+        influences.push(Number.isFinite(exprWeights[e]) ? exprWeights[e] : 0);
+      }
+      cloneGeom.morphAttributes.position = morphPosAttrs;
+      cloneGeom.morphTargetsRelative = true;
+      return { geom: cloneGeom, dict, influences };
+    };
+
+    const buildEyeExportGeometry = (srcGeom) => {
+      const cloneGeom = srcGeom.clone();
+      const posArr = cloneGeom.attributes.position.array;
+      const numVerts = cloneGeom.attributes.position.count;
+      const uvs = new Float32Array(numVerts * 2);
+      const R = 0.0145;
+      for (let i = 0; i < numVerts; i++) {
+        const i3 = i * 3;
+        const x = posArr[i3];
+        const y = posArr[i3 + 1];
+        const z = posArr[i3 + 2];
+        if (z >= 0) {
+          uvs[i * 2] = clamp(0.5 + x / (2 * R), 0.01, 0.99);
+          uvs[i * 2 + 1] = clamp(0.5 + y / (2 * R), 0.01, 0.99);
+        } else {
+          uvs[i * 2] = 0.02;
+          uvs[i * 2 + 1] = 0.02;
+        }
+      }
+      cloneGeom.setAttribute('uv', new THREE.BufferAttribute(uvs, 2));
+      tempGeometries.push(cloneGeom);
+      return cloneGeom;
+    };
+
+    const buildTeethExportGeometry = (partName, srcGeom) => {
+      const res = buildExportGeometryWithMorphs(partName, srcGeom);
+      const g = res.geom;
+      const tmAttr = g.attributes.toothMask;
+      const numVerts = g.attributes.position.count;
+      const colors = new Float32Array(numVerts * 3);
+      const enamel = new THREE.Color('#e4dcd0');
+      const gum = new THREE.Color('#b0565c');
+      for (let i = 0; i < numVerts; i++) {
+        const tm = tmAttr ? smoothstep(0.25, 0.75, tmAttr.getX(i)) : 1.0;
+        colors[i * 3] = gum.r + (enamel.r - gum.r) * tm;
+        colors[i * 3 + 1] = gum.g + (enamel.g - gum.g) * tm;
+        colors[i * 3 + 2] = gum.b + (enamel.b - gum.b) * tm;
+      }
+      g.setAttribute('color', new THREE.BufferAttribute(colors, 3));
+      return res;
+    };
 
     const toStandardMaterial = (mesh) => {
       const n = mesh.name || '';
       const srcMat = mesh.material;
       let mat;
       if (n === 'skin') {
-        const col = srcMat?.uniforms?.uSkinColor?.value ?? new THREE.Color('#d8b298');
         mat = new THREE.MeshStandardMaterial({
           name: 'Skin',
-          color: col.clone ? col.clone() : new THREE.Color(col),
-          roughness: 0.48,
+          map: bakedSkinTex,
+          roughness: 0.56,
           metalness: 0.0,
         });
       } else if (n === 'bustCap') {
-        const col = srcMat?.uniforms?.uColor?.value ?? new THREE.Color('#1b1f27');
+        const col = appState.collarColor ?? appState.pedestalColor ?? appState.bustColor ?? srcMat?.color ?? '#1b1f27';
         mat = new THREE.MeshStandardMaterial({
           name: 'BustPedestal',
-          color: col.clone ? col.clone() : new THREE.Color(col),
-          roughness: 0.72,
-          metalness: 0.05,
+          color: col.isColor ? col.clone() : new THREE.Color(col),
+          roughness: 0.80,
+          metalness: 0.02,
         });
       } else if (n.endsWith('_outer')) {
         mat = new THREE.MeshStandardMaterial({
           name: n,
           color: new THREE.Color('#ffffff'),
-          roughness: 0.05,
+          roughness: 0.04,
           metalness: 0.0,
           transparent: true,
-          opacity: 0.12,
+          opacity: 0.10,
         });
       } else if (n.endsWith('_inner')) {
-        const col = srcMat?.uniforms?.uIrisColor?.value ?? new THREE.Color('#5a6f7a');
         mat = new THREE.MeshStandardMaterial({
           name: n,
-          color: col.clone ? col.clone() : new THREE.Color(col),
-          roughness: 0.15,
+          map: bakedEyeTex,
+          roughness: 0.14,
           metalness: 0.0,
         });
       } else if (n.includes('teeth')) {
         mat = new THREE.MeshStandardMaterial({
           name: n,
-          color: new THREE.Color('#dfd7c7'),
-          roughness: 0.25,
+          vertexColors: true,
+          roughness: 0.28,
           metalness: 0.0,
         });
       } else if (n === 'tongue') {
         mat = new THREE.MeshStandardMaterial({
           name: 'Tongue',
-          color: new THREE.Color('#a45a5d'),
-          roughness: 0.35,
+          color: new THREE.Color('#ae555a'),
+          roughness: 0.36,
           metalness: 0.0,
         });
-      } else if (n.includes('hair') || n.includes('brow') || n.includes('lash') || n.includes('beard') || n.includes('scalp')) {
-        const col = srcMat?.uniforms?.uColor?.value ?? new THREE.Color('#2d221c');
+      } else if (n === 'eyebrows' || n === 'eyelashes') {
+        const col = srcMat?.uniforms?.uColor?.value ?? (n === 'eyelashes' ? new THREE.Color('#141110') : activeBrowColor);
         mat = new THREE.MeshStandardMaterial({
           name: n,
           color: col.clone ? col.clone() : new THREE.Color(col),
           roughness: 0.55,
-          metalness: 0.05,
+          metalness: 0.0,
           side: THREE.DoubleSide,
-          map: srcMat?.uniforms?.uAtlas?.value ?? null,
-          alphaTest: n.includes('scalp') ? 0 : 0.3,
+        });
+      } else if (n.includes('hair') || n.includes('beard')) {
+        const isBeard = n.includes('beard');
+        const col = srcMat?.uniforms?.uColor?.value ?? (isBeard ? activeBeardColor : activeHairColor);
+        const gray = srcMat?.uniforms?.uGray?.value ?? activeHairGray;
+        const bakedHairTex = bakeHairAtlasTexture(col.isColor ? col : new THREE.Color(col), clamp(gray, 0, 1));
+        mat = new THREE.MeshStandardMaterial({
+          name: n,
+          map: bakedHairTex,
+          color: bakedHairTex ? new THREE.Color('#ffffff') : (col.isColor ? col.clone() : new THREE.Color(col)),
+          roughness: 0.55,
+          metalness: 0.0,
+          side: THREE.DoubleSide,
+          alphaTest: bakedHairTex ? 0.35 : 0.0,
+          transparent: false,
         });
       } else {
         mat = new THREE.MeshStandardMaterial({
@@ -922,12 +1489,29 @@ export async function loadGnmModel(textures, onProgress) {
 
     const cloneHierarchy = (src, target) => {
       src.traverse((obj) => {
-        if (!obj.isMesh || !obj.visible) return;
-        const clone = new THREE.Mesh(obj.geometry, toStandardMaterial(obj));
+        if (!obj.isMesh || !obj.visible || obj.userData?.exportSkip) return;
+        const n = obj.name || '';
+        let geom = obj.geometry;
+        let dict = null;
+        let influences = null;
+        if (n === 'skin' || n === 'tongue') {
+          const res = buildExportGeometryWithMorphs(n, obj.geometry);
+          geom = res.geom; dict = res.dict; influences = res.influences;
+        } else if (n === 'upper_teeth' || n === 'lower_teeth') {
+          const res = buildTeethExportGeometry(n, obj.geometry);
+          geom = res.geom; dict = res.dict; influences = res.influences;
+        } else if (n.endsWith('_inner')) {
+          geom = buildEyeExportGeometry(obj.geometry);
+        }
+        const clone = new THREE.Mesh(geom, toStandardMaterial(obj));
         clone.name = obj.name;
         clone.position.copy(obj.position);
         clone.quaternion.copy(obj.quaternion);
         clone.scale.copy(obj.scale);
+        if (dict && influences) {
+          clone.morphTargetDictionary = dict;
+          clone.morphTargetInfluences = influences;
+        }
         target.add(clone);
       });
     };
@@ -948,6 +1532,8 @@ export async function loadGnmModel(textures, onProgress) {
       return new Blob([result], { type: 'model/gltf-binary' });
     } finally {
       for (const m of tempMaterials) m.dispose();
+      for (const g of tempGeometries) g.dispose();
+      for (const t of tempTextures) t.dispose();
     }
   }
 
@@ -986,6 +1572,7 @@ export async function loadGnmModel(textures, onProgress) {
     setHeadPose,
     setNeckTurn,
     setEyeGaze,
+    getEyeForwardVectors,
     update,
     getDeformedOrigVertices,
     getDeformedOrigNormals,

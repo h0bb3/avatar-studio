@@ -815,6 +815,7 @@ export function createStudioUI({
         {
           type: 'button',
           class: 'chip',
+          'aria-pressed': 'false',
           onClick: () => callbacks.onHairChange({ beardStyle: s.id }),
         },
         s.label,
@@ -1490,7 +1491,9 @@ export function createStudioUI({
   function syncHair(h = {}) {
     if (h.style !== undefined && hairControls.styleChips) {
       for (const [id, chip] of hairControls.styleChips.entries()) {
-        chip.classList.toggle('is-active', id === h.style);
+        const active = id === h.style;
+        chip.classList.toggle('is-active', active);
+        chip.setAttribute('aria-pressed', String(active));
       }
     }
     if (h.color !== undefined) {
@@ -1503,13 +1506,18 @@ export function createStudioUI({
     }
     if (h.browStyle !== undefined && hairControls.browChips) {
       for (const [id, chip] of hairControls.browChips.entries()) {
-        chip.classList.toggle('is-active', id === h.browStyle);
+        const active = id === h.browStyle;
+        chip.classList.toggle('is-active', active);
+        chip.setAttribute('aria-pressed', String(active));
       }
     }
     if (h.browColor !== undefined) hairControls.browColor?.setValue(h.browColor);
     if (h.beardStyle !== undefined && hairControls.beardChips) {
+      const targetBeard = h.beardStyle || 'none';
       for (const [id, chip] of hairControls.beardChips.entries()) {
-        chip.classList.toggle('is-active', id === h.beardStyle);
+        const active = id === targetBeard;
+        chip.classList.toggle('is-active', active);
+        chip.setAttribute('aria-pressed', String(active));
       }
     }
     if (h.beardColor !== undefined) hairControls.beardColor?.setValue(h.beardColor);

@@ -28,11 +28,12 @@ function raisedCosine(u) {
 const VISEME_SHAPES = Object.freeze({
   rest: {},
   bilabial: {
-    lips_toward: 0.92,
-    lip_pressor_l: 0.56,
-    lip_pressor_r: 0.56,
-    lip_tightener_l: 0.24,
-    lip_tightener_r: 0.24,
+    jaw_drop: 0.08,
+    lips_toward: 0.16,
+    lip_pressor_l: 0.44,
+    lip_pressor_r: 0.44,
+    lip_tightener_l: 0.22,
+    lip_tightener_r: 0.22,
     chin_raiser_b: 0.14,
   },
   labiodental: {
@@ -171,6 +172,137 @@ const CHAR_VISEME_MAP = Object.freeze({
 });
 
 /**
+ * Enforce Google GNM OpenXR Head v4 invariant for `lips_toward`:
+ * `lips_toward` is a jaw-compensation blendshape, so driving it high at closed
+ * jaw pushes the lower lip over the upper lip.
+ *
+ * @param {Record<string, number>} expressions
+ */
+function enforceLipsTowardInvariant(expressions) {
+  const finalJawDrop = clamp(expressions.jaw_drop || 0, 0, 1);
+  if (expressions.lips_toward !== undefined) {
+    expressions.lips_toward = clamp(
+      expressions.lips_toward,
+      0,
+      Math.min(0.95, finalJawDrop * 1.1 + 0.14),
+    );
+  }
+  return expressions;
+}
+
+const ONES_WORDS = [
+  'zero', 'one', 'two', 'three', 'four', 'five', 'six', 'seven', 'eight', 'nine',
+  'ten', 'eleven', 'twelve', 'thirteen', 'fourteen', 'fifteen', 'sixteen',
+  'seventeen', 'eighteen', 'nineteen',
+];
+const TENS_WORDS = ['', '', 'twenty', 'thirty', 'forty', 'fifty', 'sixty', 'seventy', 'eighty', 'ninety'];
+
+function intUnder1000ToWords(n) {
+  const parts = [];
+  const hundreds = Math.floor(n / 100);
+  const rem = n % 100;
+  if (hundreds > 0) {
+    parts.push(`${ONES_WORDS[hundreds]} hundred`);
+  }
+  if (rem >= 20) {
+    parts.push(TENS_WORDS[Math.floor(rem / 10)]);
+    if (rem % 10 > 0) parts.push(ONES_WORDS[rem % 10]);
+  } else if (rem > 0) {
+    parts.push(ONES_WORDS[rem]);
+  }
+  return parts.join(' ');
+}
+
+function integerToWords(digits, allowYearHeuristic = true) {
+  // Preserve leading zeros (e.g., "007" -> "zero zero seven")
+  if (digits.length > 1 && digits.startsWith('0')) {
+    return digits.split('').map((d) => ONES_WORDS[Number(d)]).join(' ');
+  }
+
+  // Spoken year heuristic for 1100-2099 (e.g., "2026" -> "twenty twenty six")
+  if (allowYearHeuristic && digits.length === 4) {
+    const num = Number(digits);
+    if (num === 2000) return 'two thousand';
+    if (num > 2000 && num < 2010) return `two thousand ${ONES_WORDS[num - 2000]}`;
+    if (num >= 1100 && num <= 2099) {
+      const hi = Math.floor(num / 100);
+      const lo = num % 100;
+      if (lo === 0) return `${intUnder1000ToWords(hi)} hundred`;
+      if (lo < 10) return `${intUnder1000ToWords(hi)} oh ${ONES_WORDS[lo]}`;
+      return `${intUnder1000ToWords(hi)} ${intUnder1000ToWords(lo)}`;
+    }
+  }
+
+  const num = Number(digits);
+  if (!Number.isFinite(num) || digits.length > 9) {
+    return digits.split('').map((d) => ONES_WORDS[Number(d)]).join(' ');
+  }
+  if (num === 0) return 'zero';
+
+  const parts = [];
+  const millions = Math.floor(num / 1000000);
+  const thousands = Math.floor((num % 1000000) / 1000);
+  const rest = num % 1000;
+  if (millions > 0) parts.push(`${intUnder1000ToWords(millions)} million`);
+  if (thousands > 0) parts.push(`${intUnder1000ToWords(thousands)} thousand`);
+  if (rest > 0) parts.push(intUnder1000ToWords(rest));
+  return parts.join(' ');
+}
+
+/**
+ * Expand numeric tokens into spoken English words so digit-heavy strings
+ * (e.g. "2026", "42", "100", "3.14") produce realistic viseme timelines.
+ *
+ * @param {string} text
+ * @returns {string}
+ */
+export function expandNumbersToWords(text) {
+  const raw = String(text ?? '');
+  return raw.replace(/\d{1,3}(?:,\d{3})+(?:\.\d+)?|\d+(?:\.\d+)?/g, (match) => {
+    const hasComma = match.includes(',');
+    const clean = match.replace(/,/g, '');
+    const dotIdx = clean.indexOf('.');
+    if (dotIdx !== -1) {
+      const intPart = clean.slice(0, dotIdx);
+      const fracPart = clean.slice(dotIdx + 1);
+      const fracWords = fracPart.split('').map((d) => ONES_WORDS[Number(d)]).join(' ');
+      return `${integerToWords(intPart, false)} point ${fracWords}`;
+    }
+    return integerToWords(clean, !hasComma);
+  });
+}
+
+/**
+ * Expand numbers while keeping a mapping from original `raw` character indices
+ * to expanded string offsets so Web Speech `onboundary` events resync accurately.
+ *
+ * @param {string} raw
+ */
+function expandNumbersWithMap(raw) {
+  const regex = /\d{1,3}(?:,\d{3})+(?:\.\d+)?|\d+(?:\.\d+)?/g;
+  let expanded = '';
+  /** @type {Array<{ rawIndex: number, expIndex: number }>} */
+  const anchors = [];
+  let lastEnd = 0;
+  let m;
+  while ((m = regex.exec(raw)) !== null) {
+    if (m.index > lastEnd) {
+      anchors.push({ rawIndex: lastEnd, expIndex: expanded.length });
+      expanded += raw.slice(lastEnd, m.index);
+    }
+    anchors.push({ rawIndex: m.index, expIndex: expanded.length });
+    expanded += expandNumbersToWords(m[0]);
+    lastEnd = m.index + m[0].length;
+  }
+  if (lastEnd < raw.length) {
+    anchors.push({ rawIndex: lastEnd, expIndex: expanded.length });
+    expanded += raw.slice(lastEnd);
+  }
+  anchors.push({ rawIndex: raw.length, expIndex: expanded.length });
+  return { expanded, anchors };
+}
+
+/**
  * Convert text (English / Swedish friendly) into a timed viseme sequence with
  * natural syllable cadence and stress emphasis markers.
  *
@@ -181,11 +313,12 @@ export function buildVisemeTimeline(text, rate = 1.0) {
   const safeRate = clamp(Number.isFinite(rate) ? rate : 1.0, 0.4, 2.5);
   const raw = String(text ?? '').trim();
   if (!raw) {
-    return { text: '', rate: safeRate, duration: 0, segments: [] };
+    return { text: '', expandedText: '', rate: safeRate, duration: 0, segments: [], charOffsets: [] };
   }
 
-  const lower = raw.toLowerCase();
-  /** @type {Array<{ viseme: string, start: number, end: number, duration: number, weight: number, emphasis: number, token: string, isBilabial: boolean }>} */
+  const { expanded, anchors } = expandNumbersWithMap(raw);
+  const lower = expanded.toLowerCase();
+  /** @type {Array<{ viseme: string, start: number, end: number, duration: number, weight: number, emphasis: number, token: string, isBilabial: boolean, expIndex: number }>} */
   const segments = [];
   let cursor = 0.04;
   let lastViseme = '';
@@ -208,6 +341,7 @@ export function buildVisemeTimeline(text, rate = 1.0) {
           emphasis: 0,
           token: ' ',
           isBilabial: false,
+          expIndex: i,
         });
         lastViseme = 'rest';
       }
@@ -229,6 +363,7 @@ export function buildVisemeTimeline(text, rate = 1.0) {
         emphasis: 0,
         token: ch,
         isBilabial: false,
+        expIndex: i,
       });
       cursor += pauseDur;
       lastViseme = 'rest';
@@ -280,6 +415,7 @@ export function buildVisemeTimeline(text, rate = 1.0) {
       emphasis,
       token: matched.token,
       isBilabial: matched.viseme === 'bilabial',
+      expIndex: i,
     });
 
     cursor += dur;
@@ -298,15 +434,56 @@ export function buildVisemeTimeline(text, rate = 1.0) {
     emphasis: 0,
     token: '',
     isBilabial: false,
+    expIndex: lower.length,
   });
   cursor += tailDur;
 
+  // Build compact raw-char -> timeline-time lookup for Web Speech onboundary resync
+  const charOffsets = anchors.map((anchor) => {
+    let time = 0;
+    for (let s = 0; s < segments.length; s++) {
+      if (segments[s].expIndex >= anchor.expIndex) {
+        time = segments[s].start;
+        break;
+      }
+      time = segments[s].end;
+    }
+    return { rawIndex: anchor.rawIndex, expIndex: anchor.expIndex, time };
+  });
+
   return {
     text: raw,
+    expandedText: expanded,
     rate: safeRate,
     duration: cursor,
     segments,
+    charOffsets,
   };
+}
+
+function lookupTimelineTimeForChar(timeline, rawCharIndex) {
+  if (!timeline || !timeline.segments?.length) return null;
+  const rawLen = Math.max(1, timeline.text?.length || 1);
+  const clampedRaw = clamp(rawCharIndex, 0, rawLen);
+  const anchors = timeline.charOffsets;
+  let expIndex = (clampedRaw / rawLen) * (timeline.expandedText?.length || rawLen);
+  if (anchors && anchors.length >= 2) {
+    for (let i = 0; i < anchors.length - 1; i++) {
+      const a = anchors[i];
+      const b = anchors[i + 1];
+      if (clampedRaw >= a.rawIndex && clampedRaw <= b.rawIndex) {
+        const span = Math.max(1, b.rawIndex - a.rawIndex);
+        const u = (clampedRaw - a.rawIndex) / span;
+        expIndex = a.expIndex + (b.expIndex - a.expIndex) * u;
+        break;
+      }
+    }
+  }
+  for (let s = 0; s < timeline.segments.length; s++) {
+    const seg = timeline.segments[s];
+    if (seg.expIndex >= expIndex) return seg.start;
+  }
+  return timeline.duration;
 }
 
 /**
@@ -317,7 +494,7 @@ function sampleTimelineAtTime(timeline, t) {
   /** @type {Record<string, number>} */
   const expressions = {};
   if (!timeline || !timeline.segments.length || timeline.duration <= 0) {
-    return { expressions, viseme: 'rest', energy: 0, emphasis: 0 };
+    return { expressions, viseme: 'rest', bilabial: 0, energy: 0, emphasis: 0 };
   }
 
   const time = clamp(t, 0, timeline.duration);
@@ -384,22 +561,37 @@ function sampleTimelineAtTime(timeline, t) {
     }
   }
 
-  // Bilabial closure priority: suppress jaw_drop & lip parting right through p/b/m burst
+  // Bilabial closure priority: keep jaw low (0.08-0.12 scaled) and derive
+  // jaw-compensated `lips_toward` so the lower lip never inverts over the upper lip.
   if (bilabialClosure > 0.18) {
     const suppress = clamp((bilabialClosure - 0.18) / 0.55, 0, 1);
     const keepJaw = 1 - suppress;
-    if (expressions.jaw_drop) expressions.jaw_drop *= keepJaw;
+
+    const rawJaw = expressions.jaw_drop || 0;
+    const targetSealJaw = 0.09 * bilabialClosure;
+    const dampedJaw = rawJaw * keepJaw;
+    const maxJaw = 0.12 + 0.55 * keepJaw;
+    expressions.jaw_drop = clamp(Math.max(dampedJaw, targetSealJaw), 0, maxJaw);
+
     if (expressions.lower_lip_depressor_l) expressions.lower_lip_depressor_l *= keepJaw;
     if (expressions.lower_lip_depressor_r) expressions.lower_lip_depressor_r *= keepJaw;
     if (expressions.upper_lip_raiser_l) expressions.upper_lip_raiser_l *= keepJaw;
     if (expressions.upper_lip_raiser_r) expressions.upper_lip_raiser_r *= keepJaw;
+    if (expressions.lip_funneler_lt) expressions.lip_funneler_lt *= keepJaw;
+    if (expressions.lip_funneler_rt) expressions.lip_funneler_rt *= keepJaw;
+    if (expressions.lip_funneler_lb) expressions.lip_funneler_lb *= keepJaw;
+    if (expressions.lip_funneler_rb) expressions.lip_funneler_rb *= keepJaw;
+    if (expressions.lip_stretcher_l) expressions.lip_stretcher_l *= keepJaw;
+    if (expressions.lip_stretcher_r) expressions.lip_stretcher_r *= keepJaw;
     if (expressions.tongue_down) expressions.tongue_down *= keepJaw;
 
-    expressions.lips_toward = Math.max(expressions.lips_toward || 0, 0.92 * bilabialClosure);
-    expressions.lip_pressor_l = Math.max(expressions.lip_pressor_l || 0, 0.56 * bilabialClosure);
-    expressions.lip_pressor_r = Math.max(expressions.lip_pressor_r || 0, 0.56 * bilabialClosure);
-    expressions.lip_tightener_l = Math.max(expressions.lip_tightener_l || 0, 0.24 * bilabialClosure);
-    expressions.lip_tightener_r = Math.max(expressions.lip_tightener_r || 0, 0.24 * bilabialClosure);
+    const finalJawDrop = clamp(expressions.jaw_drop || 0, 0, 1);
+    const sealedLipsToward = clamp(finalJawDrop * 1.05 + 0.08, 0.0, 0.36);
+    expressions.lips_toward = (expressions.lips_toward || 0) * keepJaw + sealedLipsToward * suppress;
+    expressions.lip_pressor_l = Math.max(expressions.lip_pressor_l || 0, 0.44 * bilabialClosure);
+    expressions.lip_pressor_r = Math.max(expressions.lip_pressor_r || 0, 0.44 * bilabialClosure);
+    expressions.lip_tightener_l = Math.max(expressions.lip_tightener_l || 0, 0.22 * bilabialClosure);
+    expressions.lip_tightener_r = Math.max(expressions.lip_tightener_r || 0, 0.22 * bilabialClosure);
     expressions.chin_raiser_b = Math.max(expressions.chin_raiser_b || 0, 0.14 * bilabialClosure);
     dominantViseme = 'bilabial';
   }
@@ -410,9 +602,12 @@ function sampleTimelineAtTime(timeline, t) {
     else expressions[k] = val;
   }
 
+  enforceLipsTowardInvariant(expressions);
+
   return {
     expressions,
     viseme: dominantViseme,
+    bilabial: clamp(bilabialClosure, 0, 1),
     energy: clamp(energy, 0, 1),
     emphasis: clamp(emphasis, 0, 1),
   };
@@ -427,6 +622,7 @@ export function createLipSyncEngine() {
   let mode = 'idle';
   let active = false;
   let viseme = 'rest';
+  let bilabial = 0;
   let energy = 0;
   let emphasis = 0;
   let progress = 0;
@@ -438,7 +634,9 @@ export function createLipSyncEngine() {
   let timelineTime = 0;
   let textOnEnd = null;
   let ttsActive = false;
+  let ttsStarted = false;
   let ttsFinished = false;
+  let ttsElapsed = 0;
   let activeUtterance = null;
 
   // Web Audio analysis state (shared by mic & audio file)
@@ -480,6 +678,7 @@ export function createLipSyncEngine() {
   function resetPose() {
     expressions = {};
     viseme = 'rest';
+    bilabial = 0;
     energy = 0;
     emphasis = 0;
     progress = 0;
@@ -549,8 +748,14 @@ export function createLipSyncEngine() {
     envelopeAccum = 0;
   }
 
-  function cleanupSpeech() {
-    if (typeof window !== 'undefined' && window.speechSynthesis && activeUtterance) {
+  function cleanupSpeech(forceCancel = true) {
+    if (
+      forceCancel &&
+      typeof window !== 'undefined' &&
+      window.speechSynthesis &&
+      activeUtterance &&
+      !ttsFinished
+    ) {
       try {
         window.speechSynthesis.cancel();
       } catch {
@@ -559,13 +764,15 @@ export function createLipSyncEngine() {
     }
     activeUtterance = null;
     ttsActive = false;
+    ttsStarted = false;
     ttsFinished = false;
+    ttsElapsed = 0;
     textOnEnd = null;
   }
 
-  function stopInternal(resetTimeline = false) {
+  function stopInternal(resetTimeline = false, cancelSpeech = true) {
     const wasActive = active || mode !== 'idle';
-    cleanupSpeech();
+    cleanupSpeech(cancelSpeech);
     cleanupAudioNodes();
     active = false;
     mode = 'idle';
@@ -656,35 +863,32 @@ export function createLipSyncEngine() {
     const next = {};
     const closure = bilabialPulse;
     const openScale = 1 - clamp((closure - 0.15) / 0.55, 0, 1);
+    const bilabialSuppress = closure > 0.18 ? clamp((closure - 0.18) / 0.55, 0, 1) : 0;
+    const bilabialKeep = 1 - bilabialSuppress;
+    bilabial = clamp(closure, 0, 1);
 
-    if (closure > 0.22) {
-      next.lips_toward = clamp(closure * 0.92, 0, 1);
-      next.lip_pressor_l = clamp(closure * 0.56, 0, 1);
-      next.lip_pressor_r = clamp(closure * 0.56, 0, 1);
-      next.lip_tightener_l = clamp(closure * 0.24, 0, 1);
-      next.lip_tightener_r = clamp(closure * 0.24, 0, 1);
-      next.chin_raiser_b = clamp(closure * 0.14, 0, 1);
-      viseme = 'bilabial';
-    } else if (totalEnergy < 0.04) {
-      viseme = 'rest';
-    } else if (smoothedHigh > smoothedLow * 0.9 && smoothedHigh > 0.20) {
-      viseme = 'sibilant';
-    } else if (smoothedLow > smoothedMid * 1.15 && smoothedLow > 0.25) {
-      viseme = smoothedMid < 0.28 ? 'rounded' : 'open';
-    } else {
-      viseme = 'wide';
-    }
-
-    const jaw = clamp(smoothedLow * 0.68 + smoothedMid * 0.16, 0, 0.72) * openScale;
-    const roundness = clamp(smoothedLow * 0.72 - smoothedMid * 0.35 - smoothedHigh * 0.2, 0, 0.72) * openScale;
-    const spread = clamp(smoothedMid * 0.62 + smoothedHigh * 0.42 - roundness * 0.4, 0, 0.68) * openScale;
-    const fricative = clamp(smoothedHigh * 0.55, 0, 0.55) * openScale;
+    const baseJaw = clamp(smoothedLow * 0.68 + smoothedMid * 0.16, 0, 0.72) * openScale;
+    const jaw =
+      closure > 0.22
+        ? clamp(Math.max(baseJaw, 0.09 * closure), 0, 0.12 + 0.55 * bilabialKeep)
+        : baseJaw;
+    const roundness =
+      clamp(smoothedLow * 0.72 - smoothedMid * 0.35 - smoothedHigh * 0.2, 0, 0.72) *
+      openScale *
+      bilabialKeep;
+    const spread =
+      clamp(smoothedMid * 0.62 + smoothedHigh * 0.42 - roundness * 0.4, 0, 0.68) *
+      openScale *
+      bilabialKeep;
+    const fricative = clamp(smoothedHigh * 0.55, 0, 0.55) * openScale * bilabialKeep;
 
     if (jaw > 0.01) {
       next.jaw_drop = jaw;
-      next.lower_lip_depressor_l = jaw * 0.32;
-      next.lower_lip_depressor_r = jaw * 0.32;
-      next.tongue_down = jaw * 0.30;
+      if (jaw * bilabialKeep > 0.01) {
+        next.lower_lip_depressor_l = jaw * 0.32 * bilabialKeep;
+        next.lower_lip_depressor_r = jaw * 0.32 * bilabialKeep;
+        next.tongue_down = jaw * 0.30 * bilabialKeep;
+      }
     }
     if (roundness > 0.02) {
       next.lip_funneler_lt = roundness * 0.72;
@@ -707,15 +911,37 @@ export function createLipSyncEngine() {
       next.lip_tightener_r = Math.max(next.lip_tightener_r || 0, fricative * 0.30);
     }
 
+    if (closure > 0.22) {
+      const finalJawDrop = clamp(next.jaw_drop || 0, 0, 1);
+      const sealedLipsToward = clamp(finalJawDrop * 1.05 + 0.08, 0.0, 0.36);
+      next.lips_toward = sealedLipsToward * clamp(closure / 0.65, 0, 1);
+      next.lip_pressor_l = clamp(closure * 0.44, 0, 0.46);
+      next.lip_pressor_r = clamp(closure * 0.44, 0, 0.46);
+      next.lip_tightener_l = Math.max(next.lip_tightener_l || 0, clamp(closure * 0.22, 0, 1));
+      next.lip_tightener_r = Math.max(next.lip_tightener_r || 0, clamp(closure * 0.22, 0, 1));
+      next.chin_raiser_b = clamp(closure * 0.14, 0, 1);
+      viseme = 'bilabial';
+    } else if (totalEnergy < 0.04) {
+      viseme = 'rest';
+    } else if (smoothedHigh > smoothedLow * 0.9 && smoothedHigh > 0.20) {
+      viseme = 'sibilant';
+    } else if (smoothedLow > smoothedMid * 1.15 && smoothedLow > 0.25) {
+      viseme = smoothedMid < 0.28 ? 'rounded' : 'open';
+    } else {
+      viseme = 'wide';
+    }
+
+    enforceLipsTowardInvariant(next);
     expressions = next;
   }
 
   return {
     buildVisemeTimeline,
+    expandNumbersToWords,
 
     speakText(text, opts = {}) {
       const { useWebSpeech = true, rate = 1.0, lang, pitch, onEnd } = opts;
-      stopInternal(false);
+      stopInternal(false, true);
 
       timeline = buildVisemeTimeline(text, rate);
       if (!timeline.duration) {
@@ -726,6 +952,7 @@ export function createLipSyncEngine() {
       mode = 'text';
       active = true;
       timelineTime = 0;
+      ttsElapsed = 0;
       progress = 0;
       textOnEnd = typeof onEnd === 'function' ? onEnd : null;
 
@@ -746,21 +973,40 @@ export function createLipSyncEngine() {
 
           activeUtterance = utter;
           ttsActive = true;
+          ttsStarted = false;
           ttsFinished = false;
 
+          utter.onstart = () => {
+            if (activeUtterance === utter) ttsStarted = true;
+          };
+          utter.onboundary = (ev) => {
+            if (activeUtterance !== utter) return;
+            ttsStarted = true;
+            if (typeof ev?.charIndex === 'number' && timeline) {
+              const mapped = lookupTimelineTimeForChar(timeline, ev.charIndex);
+              if (Number.isFinite(mapped)) {
+                const delta = mapped - timelineTime;
+                if (Math.abs(delta) > 0.04) {
+                  timelineTime = clamp(timelineTime + delta * 0.65, 0, timeline.duration);
+                }
+              }
+            }
+          };
           utter.onend = () => {
             if (activeUtterance === utter) ttsFinished = true;
           };
           utter.onerror = () => {
             if (activeUtterance === utter) {
               ttsActive = false;
-              ttsFinished = false;
+              ttsFinished = true;
             }
           };
 
           window.speechSynthesis.speak(utter);
         } catch {
           ttsActive = false;
+          ttsStarted = false;
+          ttsFinished = false;
           activeUtterance = null;
         }
       }
@@ -855,6 +1101,7 @@ export function createLipSyncEngine() {
       const sample = sampleTimelineAtTime(timeline, timelineTime);
       expressions = sample.expressions;
       viseme = sample.viseme;
+      bilabial = sample.bilabial;
       energy = sample.energy;
       emphasis = sample.emphasis;
       active = clampedP > 0 && clampedP < 1;
@@ -868,19 +1115,52 @@ export function createLipSyncEngine() {
 
       if (mode === 'text' && timeline) {
         timelineTime += safeDt;
+        ttsElapsed += safeDt;
+        const pastTimeline = timelineTime >= timeline.duration;
         progress = clamp(timelineTime / Math.max(0.001, timeline.duration), 0, 1);
-        const sample = sampleTimelineAtTime(timeline, timelineTime);
-        expressions = sample.expressions;
-        viseme = sample.viseme;
-        energy = sample.energy;
-        emphasis = sample.emphasis;
 
-        // Finish once visual timeline ends (or slightly after TTS finishes if shorter)
+        if (!pastTimeline) {
+          const sample = sampleTimelineAtTime(timeline, timelineTime);
+          expressions = sample.expressions;
+          viseme = sample.viseme;
+          bilabial = sample.bilabial;
+          energy = sample.energy;
+          emphasis = sample.emphasis;
+        } else if (ttsActive && !ttsFinished) {
+          // Hold subtle speech cadence if Web Speech runs past the estimated
+          // timeline end — never cancel live speech mid-sentence!
+          const overT = timelineTime - timeline.duration;
+          const pulse = 0.5 + 0.5 * Math.sin(overT * 7.2);
+          const wave = 0.5 + 0.5 * Math.sin(overT * 4.1 + 1.1);
+          const holdJaw = 0.08 + 0.10 * pulse * wave;
+          const holdExpr = {
+            jaw_drop: holdJaw,
+            lip_stretcher_l: 0.06 + 0.08 * (1 - pulse),
+            lip_stretcher_r: 0.06 + 0.08 * (1 - pulse),
+            lower_lip_depressor_l: holdJaw * 0.28,
+            lower_lip_depressor_r: holdJaw * 0.28,
+          };
+          enforceLipsTowardInvariant(holdExpr);
+          expressions = holdExpr;
+          viseme = pulse > 0.5 ? 'open' : 'wide';
+          bilabial = 0;
+          energy = 0.16 + 0.14 * pulse;
+          emphasis = 0.10 * wave;
+        }
+
+        // Only finish once TTS actually ended/errored (or wasn't used), or if
+        // Web Speech silently never started after a generous fallback timeout.
+        const synth = typeof window !== 'undefined' ? window.speechSynthesis : null;
+        const synthIdle =
+          Boolean(synth) && !synth.speaking && !synth.pending && ttsElapsed > timeline.duration + 0.5;
+        const neverStartedTimeout =
+          ttsActive && !ttsStarted && ttsElapsed > Math.max(5.0, timeline.duration + 3.5);
         const shouldEnd =
-          timelineTime >= timeline.duration && (!ttsActive || ttsFinished || timelineTime >= timeline.duration + 0.45);
+          pastTimeline && (!ttsActive || ttsFinished || synthIdle || neverStartedTimeout);
+
         if (shouldEnd) {
           const done = textOnEnd;
-          stopInternal(false);
+          stopInternal(false, false);
           if (done) done();
         }
       } else if (mode === 'audio' || mode === 'mic') {
@@ -900,10 +1180,13 @@ export function createLipSyncEngine() {
     },
 
     getPose() {
+      const out = { ...expressions };
+      enforceLipsTowardInvariant(out);
       return {
-        expressions: { ...expressions },
+        expressions: out,
         active,
         viseme,
+        bilabial: clamp(bilabial, 0, 1),
         energy,
         emphasis,
         progress,

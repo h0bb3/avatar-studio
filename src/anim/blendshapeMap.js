@@ -314,10 +314,10 @@ export const EXPRESSION_PRESETS = [
       mouth_left: 0.16,
       eyes_look_up_l: 0.24,
       eyes_look_up_r: 0.24,
-      eyes_look_right_l: 0.20,
-      eyes_look_right_r: 0.20,
+      eyes_look_left_l: 0.20,
+      eyes_look_left_r: 0.20,
     },
-    headPose: { yaw: -0.07, pitch: 0.035, roll: -0.06 },
+    headPose: { yaw: 0.07, pitch: -0.035, roll: -0.06 },
     gaze: { x: 0.28, y: 0.24 },
   },
   {

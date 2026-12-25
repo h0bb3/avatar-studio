@@ -644,6 +644,91 @@ def compute_vertex_ao(verts: np.ndarray, normals: np.ndarray, skin_ext_mask: np.
     return ao_full
 
 
+def generate_hair_atlas(tex_dir: Path, rng: np.random.Generator | None = None) -> None:
+    """Generate crisp feathered 1024x1024 hair_strand_atlas.png & hair_strand_normal.png.
+
+    Strips 0, 1: dense scalp locks (~68-76% coverage with clear strand separation).
+    Strips 2, 3: airy wispy / beard-tuft fibers (~42-55% coverage with distinct fine hairs).
+    45% of fibers start right at hy=0.0 (zero flat horizontal root gap); 55% stagger across [0.01, 0.11].
+    """
+    if rng is None:
+        rng = np.random.default_rng(42)
+    tex_dir.mkdir(parents=True, exist_ok=True)
+    hs = 1024
+    hy, hx = np.mgrid[0:hs, 0:hs].astype(np.float32) / hs  # hy=0 root, hy=1 tip
+    alpha = np.zeros((hs, hs), dtype=np.float32)
+    height_h = np.zeros((hs, hs), dtype=np.float32)
+    lum = np.zeros((hs, hs), dtype=np.float32)
+
+    strip_specs = [
+        # (n_strands, w_min, w_max, wave_scale)
+        (78, 0.0026, 0.0056, 0.50),
+        (70, 0.0026, 0.0054, 0.85),
+        (54, 0.0018, 0.0040, 0.65),
+        (44, 0.0018, 0.0038, 1.00),
+    ]
+
+    for strip, (n_strands, w_min, w_max, wave_scale) in enumerate(strip_specs):
+        u0 = strip * 0.25
+        u_loc = (hx - u0) / 0.25
+        in_strip = (u_loc >= 0.0) & (u_loc < 1.0)
+        # Soft lateral card envelope so side edges never cut harshly against UV boundary
+        lat_env = smoothstep(0.0, 0.12, u_loc) * smoothstep(1.0, 0.88, u_loc)
+        for si in range(n_strands):
+            su = 0.08 + 0.84 * (si / max(n_strands - 1, 1)) + rng.normal(0, 0.012)
+            freq = rng.uniform(1.0, 3.0)
+            phase = rng.uniform(0, 6.28)
+            amp = rng.uniform(0.010, 0.032) * wave_scale
+            center_u = su + amp * np.sin(hy * freq * math.pi + phase) * (0.18 + 0.82 * hy)
+
+            # 70% start right at root (hy=0) for immediate hairline/part coverage; 30% stagger across [0.005, 0.075]
+            if rng.random() < 0.70:
+                root_start = 0.0
+                root_fade = smoothstep(0.0, 0.008, hy)
+            else:
+                root_start = float(rng.uniform(0.005, 0.075))
+                root_fade = smoothstep(root_start, root_start + 0.032, hy)
+
+            root_taper = 0.78 + 0.22 * smoothstep(root_start, root_start + 0.06, hy)
+            tip_taper = 1.0 - 0.62 * (hy ** 1.25)
+            width = rng.uniform(w_min, w_max) * root_taper * tip_taper
+
+            tip_len = float(rng.uniform(0.55, 1.0))
+            tip_fade = smoothstep(tip_len, tip_len - 0.28, hy)
+
+            d = np.abs(u_loc - center_u)
+            s_prof = np.exp(-((d / np.maximum(width, 1e-4)) ** 2.0)) * tip_fade * root_fade * lat_env
+            s_bright = float(rng.uniform(0.52, 1.15))
+            mask = in_strip & (s_prof > alpha)
+            alpha = np.where(in_strip, np.maximum(alpha, s_prof), alpha)
+            height_h = np.where(in_strip, np.maximum(height_h, s_prof * float(rng.uniform(0.65, 1.0))), height_h)
+            lum = np.where(mask, s_bright * (0.48 + 0.52 * np.sqrt(hy + 0.02)), lum)
+
+    # Gentle anti-aliasing blur only (no * 1.18 bloat — preserves airy strand separation!)
+    alpha_c = np.clip(gaussian_filter(alpha, sigma=0.35), 0.0, 1.0)
+    lum_c = np.clip(lum, 0.18, 1.0)
+    # R = luminance variation, G = height/depth, B = root-to-tip gradient (0=root, 1=tip), A = alpha
+    hair_rgba = np.stack([
+        lum_c * 255.0,
+        np.clip(height_h, 0.0, 1.0) * 255.0,
+        hy * 255.0,
+        alpha_c * 255.0,
+    ], axis=2).astype(np.uint8)
+    Image.fromarray(hair_rgba, "RGBA").save(tex_dir / "hair_strand_atlas.png")
+
+    # Matching strand normal map (horizontal curvature across strands)
+    dhx = (np.roll(height_h, -1, axis=1) - np.roll(height_h, 1, axis=1)) * 4.0
+    dhy = (np.roll(height_h, -1, axis=0) - np.roll(height_h, 1, axis=0)) * 0.8
+    nhz = np.ones_like(height_h)
+    nhl = np.sqrt(dhx ** 2 + dhy ** 2 + nhz ** 2)
+    hnorm_rgb = np.stack([
+        ((-dhx / nhl) * 0.5 + 0.5) * 255.0,
+        ((dhy / nhl) * 0.5 + 0.5) * 255.0,
+        ((nhz / nhl) * 0.5 + 0.5) * 255.0,
+    ], axis=2).astype(np.uint8)
+    Image.fromarray(hnorm_rgb, "RGB").save(tex_dir / "hair_strand_normal.png")
+
+
 def build_uv_textures(
     verts: np.ndarray,
     normals: np.ndarray,
@@ -715,30 +800,59 @@ def build_uv_textures(
     brow_lash_mask = np.clip(np.maximum(brow_mask * 0.85, lash_line), 0.0, 1.0)
 
     # Subsurface vascularity / warmth / thickness (B channel)
-    vasc = np.full(N, 0.28, dtype=np.float32)
+    # Gate strictly above the neck/collarbone so zero rusty red blotch appears on the neck!
+    head_gate = smoothstep(0.198, 0.228, y)
+    vasc = np.full(N, 0.22, dtype=np.float32)
     vasc += 0.36 * ears.astype(np.float32)  # Thin ears transmit warm light strongly
     # Nose tip & wings
     nose_tip_d = np.sqrt(x ** 2 + (y - 0.270) ** 2 + (z - 0.143) ** 2)
-    vasc += 0.42 * np.exp(-(nose_tip_d / 0.024) ** 2)
+    vasc += 0.38 * np.exp(-(nose_tip_d / 0.024) ** 2)
     # Cheeks blush zones
     for side in (1.0, -1.0):
         ck_d = np.sqrt((x - side * 0.044) ** 2 + (y - 0.268) ** 2 + (z - 0.106) ** 2)
-        vasc += 0.34 * np.exp(-(ck_d / 0.034) ** 2)
+        vasc += 0.30 * np.exp(-(ck_d / 0.034) ** 2)
     # Lips high vascularity
     vasc = np.maximum(vasc, lip_mask * 0.95)
     # Slight warmth on chin & eyelids
     chin_d = np.sqrt(x ** 2 + (y - 0.194) ** 2 + (z - 0.118) ** 2)
-    vasc += 0.14 * np.exp(-(chin_d / 0.025) ** 2)
-    vasc = np.clip(vasc, 0.0, 1.0)
+    vasc += 0.10 * np.exp(-(chin_d / 0.025) ** 2)
+    vasc = np.clip(0.18 + (vasc - 0.18) * head_gate, 0.0, 1.0)
 
     # Ambient occlusion (A channel)
     ao = compute_vertex_ao(verts, normals, skin_ext)
-    # Deepen eye socket interior & nostrils slightly
+    # Deepen eye socket interior & nostrils authentically
+    nostril_mask = np.zeros(N, dtype=np.float32)
     for side in (1.0, -1.0):
         nostril_d = np.sqrt((x - side * 0.0085) ** 2 + (y - 0.2585) ** 2 + (z - 0.129) ** 2)
-        ao *= 1.0 - 0.58 * np.exp(-(nostril_d / 0.0068) ** 2)
+        nm = np.exp(-(nostril_d / 0.0068) ** 2)
+        # Interior nostril walls face downward/inward or sit recessed behind the tip
+        in_cavity = smoothstep(0.263, 0.257, y) * smoothstep(0.05, -0.35, normals[:, 1])
+        nostril_mask = np.maximum(nostril_mask, nm * (0.45 + 0.55 * in_cavity))
+        ao *= 1.0 - 0.68 * nm
+    nostril_mask = np.clip(nostril_mask * skin_ext, 0.0, 1.0)
     ao = np.where(mouth_sock, ao * 0.32, ao)
     ao = np.clip(ao, 0.10, 1.0)
+
+    # Smooth UV scalp hairline root-shadow (R) & Buzz Cut density mask (G)
+    # Curved organic hairline: higher at center forehead, sweeping down at temples, behind ears, smooth nape
+    ear_cut = (
+        smoothstep(0.052, 0.062, ax)
+        * smoothstep(0.236, 0.250, y) * smoothstep(0.314, 0.298, y)
+        * smoothstep(-0.024, -0.008, z) * smoothstep(0.052, 0.036, z)
+    )
+    hl_front = 0.354 - 0.020 * smoothstep(0.020, 0.066, ax)
+    hl_side = 0.304 - 0.048 * smoothstep(0.032, -0.020, z)
+    hl_back = 0.246 + 0.012 * smoothstep(0.0, 0.06, ax)
+    w_front = smoothstep(0.035, 0.078, z)
+    w_back = smoothstep(0.008, -0.042, z)
+    hl_y = hl_side * (1.0 - w_front) + hl_front * w_front
+    hl_y = hl_y * (1.0 - w_back) + hl_back * w_back
+    hl_core = smoothstep(hl_y - 0.008, hl_y + 0.012, y) * (1.0 - ear_cut) * skin_ext
+    # Soft feathering right around the front/temple hairline for natural buzz & hair root transition
+    hl_buzz = smoothstep(hl_y - 0.014, hl_y + 0.016, y) * (1.0 - ear_cut) * skin_ext
+    # Add short subtle sideburn taper right in front of ears for Buzz Cut
+    sb_buzz = smoothstep(0.056, 0.068, ax) * smoothstep(0.258, 0.278, y) * smoothstep(0.320, 0.302, y) * smoothstep(0.025, 0.042, z) * smoothstep(0.072, 0.054, z)
+    hl_buzz = np.clip(np.maximum(hl_buzz, sb_buzz * 0.85 * skin_ext), 0.0, 1.0)
 
     # --- 2. wrinkle_masks.png (R=forehead, G=crow's feet, B=nasolabial+marionette, A=glabella) ---
     # Forehead horizontal lines (4 clean undulating bands)
@@ -808,17 +922,20 @@ def build_uv_textures(
     skin_vals = np.stack([lip_mask, brow_lash_mask, vasc, ao], axis=1)[t_skin]
     wrinkle_vals = np.stack([w_forehead, w_crow, w_naso, w_glabella], axis=1)[t_skin]
     beard_vals = np.stack([b_full, b_must, b_goatee, b_sideburns], axis=1)[t_skin]
+    hairline_vals = np.stack([hl_core, hl_buzz, b_full, nostril_mask], axis=1)[t_skin]
 
     print("Rasterizing UV maps (1024x1024)...")
     skin_img, _ = rasterize_uv_field(uv_skin, skin_vals, TEX_SIZE)
     wrinkle_img, _ = rasterize_uv_field(uv_skin, wrinkle_vals, TEX_SIZE)
     beard_img, _ = rasterize_uv_field(uv_skin, beard_vals, TEX_SIZE)
+    hairline_img, _ = rasterize_uv_field(uv_skin, hairline_vals, TEX_SIZE)
 
     # Smooth softly to eliminate any low-poly vertex faceting in masks
     for c in range(4):
         skin_img[:, :, c] = gaussian_filter(skin_img[:, :, c], sigma=1.1 if c != 3 else 1.4)
         wrinkle_img[:, :, c] = gaussian_filter(wrinkle_img[:, :, c], sigma=0.7)
         beard_img[:, :, c] = gaussian_filter(beard_img[:, :, c], sigma=1.0)
+        hairline_img[:, :, c] = gaussian_filter(hairline_img[:, :, c], sigma=2.2 if c < 2 else 1.1)
 
     # Add fine organic micro-noise to wrinkle lines & beard edge fade
     rng = np.random.default_rng(42)
@@ -828,6 +945,7 @@ def build_uv_textures(
     Image.fromarray(np.clip(skin_img * 255.0, 0, 255).astype(np.uint8), "RGBA").save(TEX_DIR / "skin_masks.png")
     Image.fromarray(np.clip(wrinkle_img * 255.0, 0, 255).astype(np.uint8), "RGBA").save(TEX_DIR / "wrinkle_masks.png")
     Image.fromarray(np.clip(beard_img * 255.0, 0, 255).astype(np.uint8), "RGBA").save(TEX_DIR / "beard_masks.png")
+    Image.fromarray(np.clip(hairline_img * 255.0, 0, 255).astype(np.uint8), "RGBA").save(TEX_DIR / "hairline_mask.png")
 
     # --- 4. pore_normal.png (512x512 seamless cellular skin pores + roughness in A) ---
     ps = 512
@@ -867,62 +985,7 @@ def build_uv_textures(
     Image.fromarray(pore_rgba, "RGBA").save(TEX_DIR / "pore_normal.png")
 
     # --- 5. hair_strand_atlas.png & hair_strand_normal.png (1024x1024, 4 card strips) ---
-    hs = 1024
-    hy, hx = np.mgrid[0:hs, 0:hs].astype(np.float32) / hs  # hy=0 root, hy=1 tip
-    alpha = np.zeros((hs, hs), dtype=np.float32)
-    height_h = np.zeros((hs, hs), dtype=np.float32)
-    lum = np.zeros((hs, hs), dtype=np.float32)
-
-    for strip in range(4):
-        u0 = strip * 0.25
-        u_loc = (hx - u0) / 0.25
-        in_strip = (u_loc >= 0.0) & (u_loc < 1.0)
-        # Soft lateral card envelope so side edges NEVER cut harshly against the UV boundary
-        lat_env = smoothstep(0.0, 0.14, u_loc) * smoothstep(1.0, 0.86, u_loc)
-        # 115 ultra-fine individual tapered hair fibers per strip
-        n_strands = 115 + strip * 6
-        for si in range(n_strands):
-            su = 0.07 + 0.86 * (si / max(n_strands - 1, 1)) + rng.normal(0, 0.009)
-            freq = rng.uniform(1.0, 3.2)
-            phase = rng.uniform(0, 6.28)
-            amp = rng.uniform(0.010, 0.032) * (0.35 + 0.65 * (strip % 2))
-            # Strands pinch slightly together near root and fan slightly toward tip
-            center_u = su + amp * np.sin(hy * freq * math.pi + phase) * (0.20 + 0.80 * hy)
-            width = rng.uniform(0.0045, 0.0110) * (1.0 - 0.58 * hy ** 1.25)
-            tip_len = rng.uniform(0.52, 1.0)
-            tip_fade = smoothstep(tip_len, tip_len - 0.30, hy)
-            root_fade = smoothstep(0.0, 0.14, hy)
-            d = np.abs(u_loc - center_u)
-            s_prof = np.exp(-((d / np.maximum(width, 1e-4)) ** 2.0)) * tip_fade * root_fade * lat_env
-            s_bright = rng.uniform(0.55, 1.15)
-            mask = in_strip & (s_prof > alpha)
-            alpha = np.where(in_strip, np.maximum(alpha, s_prof), alpha)
-            height_h = np.where(in_strip, np.maximum(height_h, s_prof * rng.uniform(0.65, 1.0)), height_h)
-            lum = np.where(mask, s_bright * (0.46 + 0.54 * np.sqrt(hy + 0.02)), lum)
-
-    # Slight soft anti-aliasing blur for silky feathered fibers
-    alpha_c = np.clip(gaussian_filter(alpha, sigma=0.45) * 1.18, 0.0, 1.0)
-    lum_c = np.clip(lum, 0.18, 1.0)
-    # R = luminance variation, G = height/depth, B = root-to-tip gradient (0=root, 1=tip), A = alpha
-    hair_rgba = np.stack([
-        lum_c * 255.0,
-        np.clip(height_h, 0.0, 1.0) * 255.0,
-        hy * 255.0,
-        alpha_c * 255.0,
-    ], axis=2).astype(np.uint8)
-    Image.fromarray(hair_rgba, "RGBA").save(TEX_DIR / "hair_strand_atlas.png")
-
-    # Matching strand normal map (horizontal curvature across strands)
-    dhx = (np.roll(height_h, -1, axis=1) - np.roll(height_h, 1, axis=1)) * 4.0
-    dhy = (np.roll(height_h, -1, axis=0) - np.roll(height_h, 1, axis=0)) * 0.8
-    nhz = np.ones_like(height_h)
-    nhl = np.sqrt(dhx ** 2 + dhy ** 2 + nhz ** 2)
-    hnorm_rgb = np.stack([
-        ((-dhx / nhl) * 0.5 + 0.5) * 255.0,
-        ((dhy / nhl) * 0.5 + 0.5) * 255.0,
-        ((nhz / nhl) * 0.5 + 0.5) * 255.0,
-    ], axis=2).astype(np.uint8)
-    Image.fromarray(hnorm_rgb, "RGB").save(TEX_DIR / "hair_strand_normal.png")
+    generate_hair_atlas(TEX_DIR, rng)
 
     # --- 6. eye_iris.png (512x512 neutral luminance iris stroma + crypts + limbal ring) ---
     isize = 512
@@ -982,15 +1045,40 @@ def build_anchors(
     front_weight = smoothstep(-0.02, 0.06, tz)
     ear_avoid = ((tax > 0.056) & (ty > 0.236) & (ty < 0.308) & (tz > -0.020) & (tz < 0.048))
     # Hairline height as function of Z (front=+0.11, back=-0.08) and |X|
-    hairline_front = 0.356 - 0.018 * smoothstep(0.025, 0.066, tax)
-    hairline_side = 0.306 - 0.055 * smoothstep(0.030, -0.020, tz)
-    hairline_back = 0.228 + 0.012 * smoothstep(0.0, 0.06, tax)
+    hairline_front = 0.354 - 0.020 * smoothstep(0.025, 0.066, tax)
+    hairline_side = 0.304 - 0.048 * smoothstep(0.030, -0.020, tz)
+    hairline_back = 0.246 + 0.012 * smoothstep(0.0, 0.06, tax)
     is_front = smoothstep(0.035, 0.075, tz)
     is_back = smoothstep(0.010, -0.045, tz)
     hairline_y = hairline_side * (1.0 - is_front) + hairline_front * is_front
     hairline_y = hairline_y * (1.0 - is_back) + hairline_back * is_back
-    scalp_mask = (ty > hairline_y) & (~ear_avoid) & (tc_n[:, 1] > -0.35)
-    scalp_idx = np.where(scalp_mask)[0]
+    scalp_mask = (ty > hairline_y) & (ty > 0.245) & (~ear_avoid) & (tc_n[:, 1] > -0.35)
+    scalp_idx_raw = np.where(scalp_mask)[0]
+
+    # Keep ONLY the largest connected component of scalp triangles so zero stray neck patches survive!
+    v_to_tris: dict[int, list[int]] = {}
+    for pos_i, ti in enumerate(scalp_idx_raw):
+        for vi in skin_ext_tris[ti]:
+            v_to_tris.setdefault(int(vi), []).append(pos_i)
+    seen = np.zeros(len(scalp_idx_raw), dtype=bool)
+    best_comp: list[int] = []
+    for start in range(len(scalp_idx_raw)):
+        if seen[start]:
+            continue
+        stack = [start]
+        seen[start] = True
+        comp = []
+        while stack:
+            cur = stack.pop()
+            comp.append(cur)
+            for vi in skin_ext_tris[scalp_idx_raw[cur]]:
+                for nb in v_to_tris[int(vi)]:
+                    if not seen[nb]:
+                        seen[nb] = True
+                        stack.append(nb)
+        if len(comp) > len(best_comp):
+            best_comp = comp
+    scalp_idx = scalp_idx_raw[np.sort(best_comp)]
 
     # Sample evenly distributed scalp anchors (~260 points using greedy farthest/spatial grid)
     rng = np.random.default_rng(123)
@@ -1055,16 +1143,29 @@ def build_anchors(
         lash_loops[f"upper_{side_name}"] = upper
         lash_loops[f"lower_{side_name}"] = lower
 
-    # 4. Beard & Mustache anchors (tagged by zone: 'beard', 'mustache', 'goatee', 'sideburn')
+    # 4. Beard & Mustache triangles (uniform area-weighted sampling in hairSystem.js!)
     jaw_line_t = 0.244 + 0.036 * smoothstep(0.035, 0.082, tax) - 0.006 * smoothstep(0.0, 0.025, tax)
-    beard_pool = np.where((ty < jaw_line_t) & (ty > 0.178) & (tz > 0.015) & (tc_n[:, 2] > -0.25))[0]
-    must_pool = np.where((ty > 0.237) & (ty < 0.254) & (tax < 0.032) & (tz > 0.112))[0]
-    goatee_pool = np.where((ty > 0.184) & (ty < 0.222) & (tax < 0.027) & (tz > 0.095))[0]
+    lip_mask_v = vg_map["upper_lip"] | vg_map["lower_lip"] | vg_map["mouth_sock"]
+    tri_has_lip = lip_mask_v[skin_ext_tris].any(axis=1)
+    # Exclude narrow bare lip rim margin cleanly
+    lip_pts_c = verts[vg_map["upper_lip"] | vg_map["lower_lip"]]
+    lip_tree_c = cKDTree(lip_pts_c)
+    d_lip_tc, _ = lip_tree_c.query(tri_centers)
+    not_lip = (~tri_has_lip) & (d_lip_tc > 0.0045)
+
+    beard_pool = np.where((ty < jaw_line_t) & (ty > 0.178) & (tz > 0.020) & (tc_n[:, 2] > -0.22) & not_lip)[0]
+    must_pool = np.where((ty > 0.239) & (ty < 0.255) & (tax < 0.031) & (tz > 0.112) & not_lip)[0]
+    goatee_pool = np.where((ty > 0.184) & (ty < 0.223) & (tax < 0.027) & (tz > 0.095) & not_lip)[0]
 
     beard_anchors = {
         "full": sample_surface(beard_pool, 180, seed_offset=2),
         "mustache": sample_surface(must_pool, 44, seed_offset=3),
         "goatee": sample_surface(goatee_pool, 64, seed_offset=4),
+    }
+    beard_tris = {
+        "full": skin_ext_tris[beard_pool].astype(int).tolist(),
+        "mustache": skin_ext_tris[must_pool].astype(int).tolist(),
+        "goatee": skin_ext_tris[goatee_pool].astype(int).tolist(),
     }
 
     # 5. Key canonical landmarks (vertex indices) for camera framing & M2 fitting
@@ -1093,6 +1194,7 @@ def build_anchors(
         "brows": brow_anchors,
         "lashes": lash_loops,
         "beard": beard_anchors,
+        "beardTris": beard_tris,
         "landmarks": landmarks,
     }
 

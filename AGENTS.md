@@ -85,8 +85,28 @@ avatar-studio/
   - Stubble uses distance-antialiased procedural follicles in `skinShader.js` (`540/820` freq) rather than 3D shingle cards.
   - Headless Chromium verification (`node tools/verify.mjs`) runs against `dist/` with SwiftShader WebGL2 and verifies 0 console/page/network errors, non-blank renders, mobile 390px overflow (`false`), and saves 8 diagnostic PNGs to `tmp/verify/`.
   - `createHairSystem` accepts either `(textures, modelOrAnchors)` or `(modelOrAnchors, textures)` defensively.
-  - **M1.1 Hair/Beard Pass:** Upgraded `hair_strand_atlas.png` to 115 ultra-fine tapered fibers per strip with soft lateral envelopes; `src/rig/hairSystem.js` now uses two-pass rendering (`cutout` core + `soft` alpha-blended wispy overlay) for hair & beard cards and soft alpha-blended eyebrows/eyelashes. Deployed live via `gh-pages` branch (`https://h0bb3.github.io/avatar-studio/`).
-  - **Known visual polish items for Opus review / M1.2:** forehead hairline clipping on `Angry` / `Warm Editorial` center part (due to world-Z `frontFade` instead of head-local Z), beard card density/feathered jaw contour, and pushing hair silhouette closer to MetaHuman strand grooming.
+  - **M1.1 Hair/Beard Pass:** Upgraded `hair_strand_atlas.png` and added two-pass rendering (`cutout` core + `soft` alpha-blended wispy overlay) for hair cards. Deployed live via `gh-pages` branch (`https://h0bb3.github.io/avatar-studio/`).
+  - **M1.2 Fixes (All 15 Opus M1.1 Review Findings Addressed, Verified 2026-12-25):**
+    - **License & Attribution:** Added `LICENSE` (Apache 2.0 from `google/GNM`) and `NOTICE` (Google GNM attribution + modifications + MIT notice for Salvador Medina 2022 tongue animation).
+    - **Hair & Grooming (`src/rig/hairSystem.js`, `scripts/build_gnm_assets.py`):**
+      - Fixed `highBun` explosion by replacing `.transformDirection()` with `.applyQuaternion()` (preserving meter lengths around `BUN_CENTER`).
+      - Fitted collision ellipsoid directly to the GNM scalp mesh (`HEAD_CENTER = (0, 0.3194, 0.0256)`, `r = (0.0838, 0.0932, 0.1019)`) with dynamic `effMinPad` expansion for identity-deformed skulls.
+      - Removed `scalpShell`; `bald` and `buzz` emit zero 3D hair ribbons (pure-shader Buzz Cut via `hairline_mask.png` G channel with `fwidth`-antialiased follicles).
+      - Extracted `generate_hair_atlas()` producing crisp separated fibers (strips 0–1: 78/70 strands at ~52–55% body coverage; strips 2–3: airy 54/44 fibers at ~25–35% for beard tufts) with 70% of roots starting at `hy = 0.0` (zero flat horizontal root gap!). Removed shader `rootSoft` erasure and added part-line root interleaving (`distToPart < 0.026`).
+      - Switched beard (`none`/`stubble` emit 0 cards) to soft alpha-blended multi-fiber tufts sampling airy strips 2–3 (`2.2–3.6 mm`, cheek feathering, uniform `anchors.beardTris` sampling). Eyebrows upgraded to `155` fine curved strokes/side; eyelashes `36` upper + `20` lower/eye.
+    - **Shaders (`src/render/skinShader.js`, `eyeShader.js`, `mouthShader.js`, `scene.js`):**
+      - All spatial masks/wrinkles/freckles/makeup/mouth-depth read rest-pose `aRestPos` -> `vSkinRestPos` so expressions never swim through textures.
+      - Added `hairline_mask.png` (R=scalp root shadow, G=buzz density, B=beard base, A=dark nostril cavity), darker matte scalp under-shadow (`roughnessFactor -> 0.92`), targeted `uBeardMaskWeights` Vector4, neck-gated vascularity (`y > 0.205`), reduced skin waxiness, and softened `wRest` crow's-feet wrinkles.
+      - Specular-only glass cornea dome (`CustomBlending`, Schlick Fresnel catchlights) + jet-black pupil; non-metallic molars (`frontVis` specular gate) + `fwidth`-antialiased tongue papillae; softer key shadow radius (`5.0`).
+    - **Lip-Sync & Gaze (`src/anim/lipsync.js`, `performance.js`, `blendshapeMap.js`, `gnmModel.js`, `main.js`):**
+      - Fixed `p/b/m` bilabial closure (`jaw_drop` `0.08–0.12`, `lips_toward = clamp(jaw * 1.05 + 0.08, 0, 0.36)`, `lip_pressor_l/r 0.36–0.46`) in both text and audio paths, attenuating all lower-face speech keys during active lip-sync.
+      - Added `expandNumbersToWords()` (`"2026"` -> `1.636 s`, 18 segments) and stopped premature `speechSynthesis.cancel()`, waiting for `onend`/`onerror` with `onboundary` resync.
+      - Unified gaze convention (`gaze.x > 0` = avatar left `+X`, `gaze.y > 0` = up `+Y`, pitch `-y * 0.34`, yaw `+x * 0.48`, VOR `-headYaw * 0.52`) + `getEyeForwardVectors()`.
+    - **GLB Export & Framing (`src/rig/gnmModel.js`, `src/render/camera.js`, `src/ui/controls.js`):**
+      - Rewrote `exportGLB()` to skip `userData.exportSkip` soft overlays, attach all 68 OpenXR relative morph targets, and bake per-avatar sRGB `CanvasTexture`s (`skin` 1024×1024, `eyes` 512×512, tinted `hairAtlas`).
+      - Portrait horizontal FOV distance clamp keeps `390px` eyes/mouth/face framing uncropped with zero overflow.
+      - `beardStyle` `'stubble'`/`'none'` updates `state.appearance.stubble` and the UI slider cleanly.
+    - **Verification (`tools/verify.mjs`):** **16/16 assertions PASS**, 0 console/page/network/runtime errors, 13 diagnostic PNGs (`tmp/verify/`), `verts: 45227`, `tris: 59810`, GLB verified on `nordicStudio` (17.15 MB, 68 morphs, luma `185.97`) and `afroTexturedStudio` (17.18 MB, 68 morphs, luma `69`).
 
 ## Hard Rules
 

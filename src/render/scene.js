@@ -9,10 +9,10 @@ export const LIGHTING_PRESETS = {
     label: 'Studio Soft',
     keyAzimuth: 32,
     keyElevation: 24,
-    keyIntensity: 2.65,
+    keyIntensity: 2.48,
     keyColor: '#fff4e6',
-    fillIntensity: 0.72,
-    fillColor: '#cfe0ff',
+    fillIntensity: 0.90,
+    fillColor: '#d4e3ff',
     rimIntensity: 1.55,
     rimColor: '#e2ecff',
     envIntensity: 0.85,
@@ -321,7 +321,7 @@ export function createStudioScene(canvas, opts = {}) {
   keyLight.shadow.camera.bottom = -0.26;
   keyLight.shadow.bias = -0.00025;
   keyLight.shadow.normalBias = 0.0032;
-  keyLight.shadow.radius = 2.6;
+  keyLight.shadow.radius = 5.0;
   keyLight.target.position.copy(BUST_CENTER);
   scene.add(keyLight);
   scene.add(keyLight.target);
@@ -345,7 +345,7 @@ export function createStudioScene(canvas, opts = {}) {
   scene.add(rimLight.target);
 
   // Very gentle hemisphere ambient floor so shadow crevices never crush to pure black
-  const hemiLight = new THREE.HemisphereLight('#dce6f5', '#2a2220', 0.26);
+  const hemiLight = new THREE.HemisphereLight('#dce6f5', '#2a2220', 0.30);
   scene.add(hemiLight);
 
   // Reusable scratch vector

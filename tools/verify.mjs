@@ -2,7 +2,9 @@
 /**
  * Headless Chromium WebGL2 Verification Harness for Avatar Studio
  * Serves dist/ on an ephemeral local port, captures screenshots across presets,
- * expressions, close-ups, and 390x844 mobile viewport, and fails loudly on errors.
+ * hairstyles, beards, expressions, lip-sync bilabials, eye gaze, macro close-ups,
+ * and 390x844 mobile viewport, verifies GLB exports & speech timelines, and
+ * fails loudly (exit code 1) on any error or failed programmatic assertion.
  */
 
 import http from 'node:http';
@@ -17,6 +19,10 @@ const ROOT = path.resolve(__dirname, '..');
 const DIST_DIR = path.join(ROOT, 'dist');
 const OUT_DIR = path.join(ROOT, 'tmp', 'verify');
 const CHROMIUM_PATH = '/usr/bin/chromium';
+
+const GLB_MAGIC = 0x46546c67; // "glTF"
+const GLB_CHUNK_JSON = 0x4e4f534a; // "JSON"
+const GLB_CHUNK_BIN = 0x004e4942; // "BIN\0"
 
 const MIME_TYPES = {
   '.html': 'text/html; charset=utf-8',
@@ -93,7 +99,7 @@ async function checkCanvasNotBlank(page) {
     const mean = sum / count;
     const variance = sumSq / count - mean * mean;
     return {
-      ok: nonZeroAlpha > count * 0.5 && variance > 6,
+      ok: nonZeroAlpha > count * 0.5 && variance > 6 && mean > 5 && mean < 245,
       mean: Number(mean.toFixed(2)),
       variance: Number(variance.toFixed(2)),
       width: canvas.width,
@@ -102,12 +108,85 @@ async function checkCanvasNotBlank(page) {
   });
 }
 
-async function renderCompositeGrid(page, tiles, title, outPath) {
+async function computeImageDiff(page, dataUrlA, dataUrlB) {
+  return page.evaluate(
+    async ({ a, b }) => {
+      const load = (src) =>
+        new Promise((res, rej) => {
+          const img = new Image();
+          img.onload = () => res(img);
+          img.onerror = rej;
+          img.src = src;
+        });
+      const [imgA, imgB] = await Promise.all([load(a), load(b)]);
+      const w = 320;
+      const h = 240;
+      const cA = document.createElement('canvas');
+      const cB = document.createElement('canvas');
+      cA.width = cB.width = w;
+      cA.height = cB.height = h;
+      const ctxA = cA.getContext('2d');
+      const ctxB = cB.getContext('2d');
+      ctxA.drawImage(imgA, 0, 0, w, h);
+      ctxB.drawImage(imgB, 0, 0, w, h);
+      const dA = ctxA.getImageData(0, 0, w, h).data;
+      const dB = ctxB.getImageData(0, 0, w, h).data;
+      let sumAbs = 0;
+      let roiAbs = 0;
+      let roiCount = 0;
+      const n = w * h;
+      for (let y = 0; y < h; y++) {
+        for (let x = 0; x < w; x++) {
+          const i = (y * w + x) * 4;
+          const diff =
+            (Math.abs(dA[i] - dB[i]) +
+              Math.abs(dA[i + 1] - dB[i + 1]) +
+              Math.abs(dA[i + 2] - dB[i + 2])) /
+            3;
+          sumAbs += diff;
+          if (x >= w * 0.2 && x <= w * 0.8 && y >= h * 0.45 && y <= h * 0.92) {
+            roiAbs += diff;
+            roiCount++;
+          }
+        }
+      }
+      return {
+        meanAbsDiff: Number((sumAbs / n).toFixed(4)),
+        lowerFaceMeanAbsDiff: Number((roiAbs / Math.max(1, roiCount)).toFixed(4)),
+      };
+    },
+    { a: dataUrlA, b: dataUrlB },
+  );
+}
+
+async function computeDataUrlLuma(page, dataUrl) {
+  return page.evaluate(async (src) => {
+    const img = new Image();
+    await new Promise((res, rej) => {
+      img.onload = res;
+      img.onerror = rej;
+      img.src = src;
+    });
+    const w = Math.min(256, img.width || 256);
+    const h = Math.min(256, img.height || 256);
+    const c = document.createElement('canvas');
+    c.width = w;
+    c.height = h;
+    const ctx = c.getContext('2d');
+    ctx.drawImage(img, 0, 0, w, h);
+    const d = ctx.getImageData(0, 0, w, h).data;
+    let sum = 0;
+    const n = w * h;
+    for (let i = 0; i < d.length; i += 4) {
+      sum += 0.2126 * d[i] + 0.7152 * d[i + 1] + 0.0722 * d[i + 2];
+    }
+    return Number((sum / Math.max(1, n)).toFixed(2));
+  }, dataUrl);
+}
+
+async function renderCompositeGrid(page, tiles, title, outPath, cols = 2, tileW = 640, tileH = 480) {
   const dataUrl = await page.evaluate(
-    async ({ tiles, title }) => {
-      const tileW = 640;
-      const tileH = 480;
-      const cols = 2;
+    async ({ tiles, title, cols, tileW, tileH }) => {
       const rows = Math.ceil(tiles.length / cols);
       const out = document.createElement('canvas');
       out.width = tileW * cols;
@@ -130,7 +209,6 @@ async function renderCompositeGrid(page, tiles, title, outPath) {
           img.src = tile.dataUrl;
         });
 
-        // Cover-fit image preserving aspect ratio
         const iw = img.width;
         const ih = img.height;
         const scale = Math.max(tileW / iw, tileH / ih);
@@ -146,12 +224,10 @@ async function renderCompositeGrid(page, tiles, title, outPath) {
         ctx.drawImage(img, dx, dy, dw, dh);
         ctx.restore();
 
-        // Hairline grid border
         ctx.strokeStyle = 'rgba(255,255,255,0.14)';
         ctx.lineWidth = 2;
         ctx.strokeRect(x + 1, y + 1, tileW - 2, tileH - 2);
 
-        // Label badge
         const padX = 12;
         const text = tile.label;
         ctx.font = '600 16px Inter, system-ui, sans-serif';
@@ -164,16 +240,136 @@ async function renderCompositeGrid(page, tiles, title, outPath) {
 
       if (title) {
         ctx.font = '600 13px Inter, system-ui, sans-serif';
-        ctx.fillStyle = 'rgba(240,242,245,0.6)';
+        ctx.fillStyle = 'rgba(240,242,245,0.65)';
         ctx.fillText(title, 16, out.height - 14);
       }
 
       return out.toDataURL('image/png');
     },
-    { tiles, title },
+    { tiles, title, cols, tileW, tileH },
   );
   const base64 = dataUrl.replace(/^data:image\/png;base64,/, '');
   fs.writeFileSync(outPath, Buffer.from(base64, 'base64'));
+}
+
+function parseGLBFromBase64(base64) {
+  const buf = Buffer.from(base64, 'base64');
+  if (buf.length < 20) {
+    throw new Error(`GLB buffer too short: ${buf.length} bytes`);
+  }
+  const magic = buf.readUInt32LE(0);
+  const version = buf.readUInt32LE(4);
+  const declaredLen = buf.readUInt32LE(8);
+  const jsonLen = buf.readUInt32LE(12);
+  const jsonType = buf.readUInt32LE(16);
+  if (magic !== GLB_MAGIC) {
+    throw new Error(`Invalid GLB magic: 0x${magic.toString(16)} (expected 0x${GLB_MAGIC.toString(16)})`);
+  }
+  if (version !== 2) {
+    throw new Error(`Invalid GLB version: ${version} (expected 2)`);
+  }
+  if (jsonType !== GLB_CHUNK_JSON) {
+    throw new Error(`Invalid GLB JSON chunk type: 0x${jsonType.toString(16)}`);
+  }
+  const jsonStr = buf.subarray(20, 20 + jsonLen).toString('utf8');
+  const gltf = JSON.parse(jsonStr);
+
+  // Locate optional BIN chunk
+  const binStart = 20 + jsonLen;
+  let binBuf = null;
+  if (binStart + 8 <= buf.length) {
+    const binLen = buf.readUInt32LE(binStart);
+    const binType = buf.readUInt32LE(binStart + 4);
+    if (binType === GLB_CHUNK_BIN) {
+      binBuf = buf.subarray(binStart + 8, binStart + 8 + binLen);
+    }
+  }
+
+  return { byteLength: buf.length, declaredLen, magic, version, jsonType, gltf, binBuf };
+}
+
+function extractGLBImageDataUrl(parsed, imageIndex) {
+  const imgDef = parsed.gltf.images?.[imageIndex];
+  if (!imgDef) return null;
+  if (typeof imgDef.uri === 'string' && imgDef.uri.startsWith('data:')) {
+    return imgDef.uri;
+  }
+  if (imgDef.bufferView === undefined || !parsed.binBuf) return null;
+  const bv = parsed.gltf.bufferViews?.[imgDef.bufferView];
+  if (!bv) return null;
+  const offset = bv.byteOffset || 0;
+  const len = bv.byteLength || 0;
+  const bytes = parsed.binBuf.subarray(offset, offset + len);
+  const mime = imgDef.mimeType || 'image/png';
+  return `data:${mime};base64,${bytes.toString('base64')}`;
+}
+
+async function inspectGLBForPreset(page, presetId) {
+  const exported = await page.evaluate(async (id) => {
+    window.__avatarStudio.applyPreset(id);
+    window.__avatarStudio.setExpressionPreset('neutral');
+    window.__avatarStudio.renderFrames(3);
+    return await window.__avatarStudio.exportGLBBytes();
+  }, presetId);
+
+  const parsed = parseGLBFromBase64(exported.base64);
+  const gltf = parsed.gltf;
+  const meshes = gltf.meshes || [];
+  const nodes = gltf.nodes || [];
+  const images = gltf.images || [];
+  const textures = gltf.textures || [];
+
+  // Find skin mesh (GLTFExporter places 'skin' on node.name pointing to gltf.meshes[node.mesh])
+  const skinNode =
+    nodes.find((n) => String(n.name || '').toLowerCase() === 'skin' && n.mesh !== undefined) ||
+    nodes.find((n) => String(n.name || '').toLowerCase().includes('skin') && n.mesh !== undefined);
+  const skinMesh =
+    (skinNode ? meshes[skinNode.mesh] : null) ||
+    meshes.find((m) => String(m.name || '').toLowerCase() === 'skin') ||
+    meshes.find((m) => String(m.name || '').toLowerCase().includes('skin'));
+  const skinPrim = skinMesh?.primitives?.[0];
+  const skinMorphTargets = skinPrim?.targets?.length || 0;
+
+  // Check for duplicate *Soft meshes / nodes
+  const softMeshNames = meshes
+    .map((m) => m.name || '')
+    .filter((n) => n.includes('Soft'));
+  const softNodeNames = nodes
+    .map((n) => n.name || '')
+    .filter((n) => n.includes('Soft'));
+
+  // Determine skin base color image index
+  let skinImageIndex = -1;
+  if (skinPrim?.material !== undefined) {
+    const mat = gltf.materials?.[skinPrim.material];
+    const texIdx = mat?.pbrMetallicRoughness?.baseColorTexture?.index;
+    if (texIdx !== undefined) {
+      const texDef = gltf.textures?.[texIdx];
+      if (texDef?.source !== undefined) skinImageIndex = texDef.source;
+    }
+  }
+  if (skinImageIndex < 0 && images.length > 0) skinImageIndex = 0;
+
+  const skinImageDataUrl = skinImageIndex >= 0 ? extractGLBImageDataUrl(parsed, skinImageIndex) : null;
+  const skinTextureLuma = skinImageDataUrl
+    ? await computeDataUrlLuma(page, skinImageDataUrl)
+    : null;
+
+  return {
+    presetId,
+    byteLength: parsed.byteLength,
+    magicHex: `0x${parsed.magic.toString(16)}`,
+    version: parsed.version,
+    meshCount: meshes.length,
+    imageCount: images.length,
+    textureCount: textures.length,
+    skinMeshFound: Boolean(skinMesh),
+    skinMorphTargets,
+    softMeshNames,
+    softNodeNames,
+    skinImageIndex,
+    skinTextureLuma,
+  };
 }
 
 async function main() {
@@ -187,6 +383,11 @@ async function main() {
   const pageErrors = [];
   const failedRequests = [];
   const screenshots = [];
+  const assertions = [];
+
+  const assertCheck = (name, passed, details = {}) => {
+    assertions.push({ name, passed: Boolean(passed), ...details });
+  };
 
   let browser;
   try {
@@ -243,10 +444,10 @@ async function main() {
       window.__avatarStudio.renderFrames(4);
     });
 
-    // Small settle delay for CSS transitions (loading overlay fade)
     await new Promise((r) => setTimeout(r, 400));
 
     const canvasCheck = await checkCanvasNotBlank(page);
+    assertCheck('canvas_not_blank', canvasCheck.ok, canvasCheck);
     const stats = await page.evaluate(() => window.__avatarStudio.getStats());
 
     const snap = async (filename) => {
@@ -306,7 +507,7 @@ async function main() {
       presetTiles.push({ label: ps.label, dataUrl });
     }
     const presetGridPath = path.join(OUT_DIR, 'desktop-presets-grid.png');
-    await renderCompositeGrid(page, presetTiles, 'Avatar Studio — Preset Comparison', presetGridPath);
+    await renderCompositeGrid(page, presetTiles, 'Avatar Studio — Preset Comparison', presetGridPath, 2);
     screenshots.push(presetGridPath);
 
     // 6. Desktop 2x2 Expressions Grid
@@ -330,7 +531,7 @@ async function main() {
       exprTiles.push({ label: es.label, dataUrl });
     }
     const exprGridPath = path.join(OUT_DIR, 'desktop-expressions-grid.png');
-    await renderCompositeGrid(page, exprTiles, 'Avatar Studio — Expression Grid', exprGridPath);
+    await renderCompositeGrid(page, exprTiles, 'Avatar Studio — Expression Grid', exprGridPath, 2);
     screenshots.push(exprGridPath);
 
     // 7. Desktop 3/4 profile
@@ -342,10 +543,235 @@ async function main() {
     });
     await snap('desktop-profile.png');
 
-    // 8. Mobile 390x844
+    // 9. NEW: Desktop 3x3 Hairstyles Grid (ALL 9 hairstyles)
+    const hairSpecs = [
+      { id: 'bald', label: 'Bald' },
+      { id: 'buzz', label: 'Buzz Cut' },
+      { id: 'shortTextured', label: 'Short Textured' },
+      { id: 'sweptBack', label: 'Swept Back' },
+      { id: 'sidePart', label: 'Side Part' },
+      { id: 'mediumWavy', label: 'Medium Wavy' },
+      { id: 'classicBob', label: 'Classic Bob' },
+      { id: 'longLayered', label: 'Long Layered' },
+      { id: 'highBun', label: 'High Bun' },
+    ];
+    const hairTiles = [];
+    let highBunCanvas = null;
+    await page.evaluate(() => {
+      window.__avatarStudio.applyPreset('nordicStudio');
+      window.__avatarStudio.setExpressionPreset('neutral');
+      window.__avatarStudio.setCamera('bust', true);
+      window.__avatarStudio.setHair({ color: '#3a2a20', gray: 0.0, beardStyle: 'none' });
+    });
+    for (const hs of hairSpecs) {
+      const dataUrl = await page.evaluate((id) => {
+        window.__avatarStudio.setHair({ style: id });
+        window.__avatarStudio.renderFrames(3);
+        return window.__avatarStudio.snapshotDataURL();
+      }, hs.id);
+      if (hs.id === 'highBun') {
+        highBunCanvas = await checkCanvasNotBlank(page);
+      }
+      hairTiles.push({ label: hs.label, dataUrl });
+    }
+    const hairGridPath = path.join(OUT_DIR, 'desktop-hairstyles-grid.png');
+    await renderCompositeGrid(page, hairTiles, 'Avatar Studio — All 9 Hairstyles', hairGridPath, 3, 480, 360);
+    screenshots.push(hairGridPath);
+    assertCheck('high_bun_canvas_sanity', Boolean(highBunCanvas?.ok), highBunCanvas || {});
+
+    // 10. NEW: Desktop 2x3 Beards Grid (ALL 6 beard styles) + pixel diff(none, stubble)
+    const beardSpecs = [
+      { id: 'none', label: 'None' },
+      { id: 'stubble', label: 'Stubble' },
+      { id: 'shortBoxed', label: 'Short Boxed' },
+      { id: 'goatee', label: 'Goatee' },
+      { id: 'fullBeard', label: 'Full Beard' },
+      { id: 'mustache', label: 'Mustache' },
+    ];
+    const beardTiles = [];
+    let beardNoneUrl = null;
+    let beardStubbleUrl = null;
+    let stubbleStateVal = 0;
+    await page.evaluate(() => {
+      window.__avatarStudio.applyPreset('nordicStudio');
+      window.__avatarStudio.setExpressionPreset('neutral');
+      window.__avatarStudio.setCamera('face', true);
+      window.__avatarStudio.setHair({ style: 'shortTextured', color: '#281d18', beardColor: '#281d18', beardDensity: 0.9 });
+    });
+    for (const bs of beardSpecs) {
+      const res = await page.evaluate((id) => {
+        window.__avatarStudio.setHair({ beardStyle: id });
+        window.__avatarStudio.renderFrames(3);
+        return {
+          dataUrl: window.__avatarStudio.snapshotDataURL(),
+          stubble: window.__avatarStudio.getAppearanceState?.()?.stubble ?? 0,
+        };
+      }, bs.id);
+      if (bs.id === 'none') beardNoneUrl = res.dataUrl;
+      if (bs.id === 'stubble') {
+        beardStubbleUrl = res.dataUrl;
+        stubbleStateVal = res.stubble;
+      }
+      beardTiles.push({ label: bs.label, dataUrl: res.dataUrl });
+    }
+    const beardGridPath = path.join(OUT_DIR, 'desktop-beards-grid.png');
+    await renderCompositeGrid(page, beardTiles, 'Avatar Studio — All 6 Beard Styles', beardGridPath, 3, 480, 360);
+    screenshots.push(beardGridPath);
+
+    const stubbleDiff = await computeImageDiff(page, beardNoneUrl, beardStubbleUrl);
+    assertCheck(
+      'beard_stubble_pixel_diff',
+      stubbleDiff.meanAbsDiff > 0.5,
+      { ...stubbleDiff, stubbleStateVal, threshold: 0.5 },
+    );
+
+    // 11. NEW: Desktop 2x2 Lip-Sync Bilabial Check (Neutral vs Laugh + "m" on "mama")
+    const mamaTimeline = await page.evaluate(() => window.__avatarStudio.getLipSyncTimeline('mama'));
+    const bilabialSeg = mamaTimeline?.segments?.find((s) => s.viseme === 'bilabial');
+    const bilabialProgress =
+      mamaTimeline && mamaTimeline.duration > 0 && bilabialSeg
+        ? ((bilabialSeg.start + bilabialSeg.end) * 0.5) / mamaTimeline.duration
+        : 0.15;
+
+    const lipsyncTiles = [];
+    await page.evaluate(() => {
+      window.__avatarStudio.applyPreset('nordicStudio');
+      window.__avatarStudio.setHair({ beardStyle: 'none' });
+      window.__avatarStudio.setCamera('mouth', true);
+    });
+    const lipsyncSpecs = [
+      { label: 'Neutral — Rest', expr: 'neutral', speaking: false },
+      { label: 'Neutral + "m" (mama)', expr: 'neutral', speaking: true },
+      { label: 'Laugh — Rest', expr: 'laugh', speaking: false },
+      { label: 'Laugh + "m" (mama)', expr: 'laugh', speaking: true },
+    ];
+    for (const ls of lipsyncSpecs) {
+      const dataUrl = await page.evaluate(
+        ({ expr, speaking, p }) => {
+          window.__avatarStudio.setExpressionPreset(expr);
+          if (speaking) {
+            window.__avatarStudio.speakText('mama', { useWebSpeech: false });
+            window.__avatarStudio.setLipSyncProgress(p);
+          } else {
+            window.__avatarStudio.setLipSyncProgress(0);
+          }
+          window.__avatarStudio.renderFrames(3);
+          return window.__avatarStudio.snapshotDataURL();
+        },
+        { expr: ls.expr, speaking: ls.speaking, p: bilabialProgress },
+      );
+      lipsyncTiles.push({ label: ls.label, dataUrl });
+    }
+    // Reset lip-sync
+    await page.evaluate(() => {
+      window.__avatarStudio.setLipSyncProgress(0);
+      window.__avatarStudio.setExpressionPreset('neutral');
+    });
+    const lipsyncGridPath = path.join(OUT_DIR, 'desktop-lipsync-pbm.png');
+    await renderCompositeGrid(page, lipsyncTiles, 'Avatar Studio — Lip-Sync Bilabial Check (Neutral vs Laugh)', lipsyncGridPath, 2);
+    screenshots.push(lipsyncGridPath);
+
+    // 12. NEW: Programmatic "2026" speech timeline assertion
+    const timeline2026 = await page.evaluate(() => window.__avatarStudio.getLipSyncTimeline('2026'));
+    assertCheck(
+      'speech_timeline_2026_duration',
+      Boolean(timeline2026 && timeline2026.duration >= 0.9),
+      { duration: Number((timeline2026?.duration ?? 0).toFixed(3)), segments: timeline2026?.segments?.length ?? 0, minDuration: 0.9 },
+    );
+
+    // 13. NEW: Desktop 1x2 Gaze Check (+0.9/+0.7 vs -0.9/-0.7) + forward vector assertion
+    await page.evaluate(() => {
+      window.__avatarStudio.applyPreset('nordicStudio');
+      window.__avatarStudio.setExpressionPreset('neutral');
+      window.__avatarStudio.setLiveAnimation(false);
+      window.__avatarStudio.setCamera('eyes', true);
+    });
+    const gazePos = await page.evaluate(() => {
+      window.__avatarStudio.setGaze(0.9, 0.7);
+      window.__avatarStudio.renderFrames(3);
+      return {
+        dataUrl: window.__avatarStudio.snapshotDataURL(),
+        vectors: window.__avatarStudio.getEyeForwardVectors?.() || null,
+      };
+    });
+    const gazeNeg = await page.evaluate(() => {
+      window.__avatarStudio.setGaze(-0.9, -0.7);
+      window.__avatarStudio.renderFrames(3);
+      return {
+        dataUrl: window.__avatarStudio.snapshotDataURL(),
+        vectors: window.__avatarStudio.getEyeForwardVectors?.() || null,
+      };
+    });
+    const gazeGridPath = path.join(OUT_DIR, 'desktop-gaze-check.png');
+    await renderCompositeGrid(
+      page,
+      [
+        { label: 'Gaze { x: +0.9, y: +0.7 }', dataUrl: gazePos.dataUrl },
+        { label: 'Gaze { x: -0.9, y: -0.7 }', dataUrl: gazeNeg.dataUrl },
+      ],
+      'Avatar Studio — Eye Gaze Sign Convention Check',
+      gazeGridPath,
+      2,
+    );
+    screenshots.push(gazeGridPath);
+
+    const posFwd = gazePos.vectors?.left || gazePos.vectors?.leftEyeForward || gazePos.vectors?.leftEye || null;
+    const negFwd = gazeNeg.vectors?.left || gazeNeg.vectors?.leftEyeForward || gazeNeg.vectors?.leftEye || null;
+    const gx = (v) => (Array.isArray(v) ? v[0] : v?.x);
+    const gy = (v) => (Array.isArray(v) ? v[1] : v?.y);
+    const gazeSignOk = Boolean(
+      posFwd && negFwd &&
+      gx(posFwd) > 0.08 && gy(posFwd) > 0.06 &&
+      gx(negFwd) < -0.08 && gy(negFwd) < -0.06,
+    );
+    assertCheck('eye_gaze_sign_convention', gazeSignOk, { posLeftEyeForward: posFwd, negLeftEyeForward: negFwd });
+
+    // 14. NEW: Programmatic GLB export assertions (nordicStudio & afroTexturedStudio)
+    await page.evaluate(() => {
+      window.__avatarStudio.setGaze(0, 0);
+      window.__avatarStudio.setCamera('bust', true);
+    });
+    const glbNordic = await inspectGLBForPreset(page, 'nordicStudio');
+    const glbAfro = await inspectGLBForPreset(page, 'afroTexturedStudio');
+
+    for (const g of [glbNordic, glbAfro]) {
+      assertCheck(
+        `glb_valid_binary_${g.presetId}`,
+        g.magicHex === '0x46546c67' && g.version === 2,
+        { byteLength: g.byteLength, magicHex: g.magicHex, version: g.version },
+      );
+      assertCheck(
+        `glb_skin_morph_targets_${g.presetId}`,
+        g.skinMeshFound && g.skinMorphTargets >= 52,
+        { skinMeshFound: g.skinMeshFound, skinMorphTargets: g.skinMorphTargets, minRequired: 52 },
+      );
+      assertCheck(
+        `glb_embedded_images_textures_${g.presetId}`,
+        g.imageCount >= 2 && g.textureCount >= 1,
+        { imageCount: g.imageCount, textureCount: g.textureCount },
+      );
+      assertCheck(
+        `glb_no_duplicate_soft_meshes_${g.presetId}`,
+        g.softMeshNames.length === 0 && g.softNodeNames.length === 0,
+        { softMeshNames: g.softMeshNames, softNodeNames: g.softNodeNames },
+      );
+    }
+
+    const skinLumaComparisonOk =
+      glbNordic.skinTextureLuma !== null &&
+      glbAfro.skinTextureLuma !== null &&
+      glbNordic.skinTextureLuma > glbAfro.skinTextureLuma;
+    assertCheck('glb_skin_texture_luminance_order', skinLumaComparisonOk, {
+      nordicSkinTextureLuma: glbNordic.skinTextureLuma,
+      afroSkinTextureLuma: glbAfro.skinTextureLuma,
+    });
+
+    // 8. Mobile 390x844 (bust)
     await page.setViewport({ width: 390, height: 844, deviceScaleFactor: 2 });
     await page.evaluate(() => {
       window.dispatchEvent(new Event('resize'));
+      window.__avatarStudio.applyPreset('nordicStudio');
+      window.__avatarStudio.setExpressionPreset('neutral');
       window.__avatarStudio.setCamera('bust', true);
       window.__avatarStudio.setTab('identity');
     });
@@ -357,21 +783,44 @@ async function main() {
       bodyClientWidth: document.body.clientWidth,
       hasOverflow: document.documentElement.scrollWidth > document.documentElement.clientWidth + 1,
     }));
+    assertCheck('mobile_390_no_overflow', !mobileOverflow.hasOverflow, mobileOverflow);
     await snap('mobile-390.png');
 
-    const ok =
-      canvasCheck.ok &&
-      !mobileOverflow.hasOverflow &&
+    // 15. NEW: Mobile 390x844 (eyes framing check)
+    await page.evaluate(() => {
+      window.__avatarStudio.setCamera('eyes', true);
+      window.__avatarStudio.setTab('identity');
+    });
+    await new Promise((r) => setTimeout(r, 150));
+    const mobileEyesOverflow = await page.evaluate(() => ({
+      hasOverflow: document.documentElement.scrollWidth > document.documentElement.clientWidth + 1,
+      docScrollWidth: document.documentElement.scrollWidth,
+      docClientWidth: document.documentElement.clientWidth,
+    }));
+    assertCheck('mobile_390_eyes_no_overflow', !mobileEyesOverflow.hasOverflow, mobileEyesOverflow);
+    await snap('mobile-390-eyes.png');
+
+    const allAssertionsPassed = assertions.every((a) => a.passed);
+    const failedAssertions = assertions.filter((a) => !a.passed);
+    const noErrors =
       consoleErrors.length === 0 &&
       pageErrors.length === 0 &&
       failedRequests.length === 0 &&
       (stats.errors?.length || 0) === 0;
+
+    const ok = allAssertionsPassed && noErrors;
 
     const report = {
       status: ok ? 'PASS' : 'FAIL',
       canvas: canvasCheck,
       stats,
       mobileOverflow,
+      assertions,
+      failedAssertions,
+      glb: {
+        nordicStudio: glbNordic,
+        afroTexturedStudio: glbAfro,
+      },
       errors: {
         console: consoleErrors,
         page: pageErrors,

@@ -349,11 +349,15 @@ export function createPerformanceController(seed = 1337) {
     if (blinkL > 0.2) expressions.lid_tightener_l = clamp(blinkL * 0.09, 0, 0.12);
     if (blinkR > 0.2) expressions.lid_tightener_r = clamp(blinkR * 0.09, 0, 0.12);
 
-    // Subtle OpenXR eyelid follow-through for conjugate eye gaze
+    // Unified gaze convention across Avatar Studio:
+    //   gaze.x > 0 -> avatar looks LEFT  (+X world, viewer's right) -> eyes_look_left_l/r
+    //   gaze.x < 0 -> avatar looks RIGHT (-X world, viewer's left)  -> eyes_look_right_l/r
+    //   gaze.y > 0 -> avatar looks UP    (+Y world)                 -> eyes_look_up_l/r
+    //   gaze.y < 0 -> avatar looks DOWN  (-Y world)                 -> eyes_look_down_l/r
     const lookUp = clamp(gazeY * 1.1, 0, 1);
     const lookDown = clamp(-gazeY * 1.1, 0, 1);
-    const lookLeft = clamp(-gazeX * 1.1, 0, 1);
-    const lookRight = clamp(gazeX * 1.1, 0, 1);
+    const lookLeft = clamp(gazeX * 1.1, 0, 1);
+    const lookRight = clamp(-gazeX * 1.1, 0, 1);
 
     if (lookUp > 0.01) {
       expressions.eyes_look_up_l = lookUp;

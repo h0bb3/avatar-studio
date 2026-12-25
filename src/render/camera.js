@@ -50,6 +50,18 @@ export const CAMERA_PRESETS = {
   },
 };
 
+// Minimum horizontal framing widths (meters) enforced on portrait viewports (aspect < 1.0)
+const PRESET_MIN_WIDTH = {
+  eyes: 0.155,
+  mouth: 0.125,
+  face: 0.215,
+  bust: 0.275,
+  threeQuarterL: 0.275,
+  threeQuarterR: 0.275,
+  profileL: 0.275,
+  profileR: 0.275,
+};
+
 function focalLengthToFov(mm) {
   // 24 mm vertical sensor height (standard 35 mm full-frame 36x24)
   return THREE.MathUtils.radToDeg(2 * Math.atan(12 / mm));
@@ -67,13 +79,49 @@ export function createStudioCamera(domElement, opts = {}) {
   let focalLength = opts.focalLength || 50;
   let mode = opts.projection || 'perspective'; // 'perspective' | 'orthographic'
   let currentAspect = aspect;
+  let activePresetName = opts.preset || 'bust';
+  let userMoved = false;
 
   const persp = new THREE.PerspectiveCamera(focalLengthToFov(focalLength), aspect, 0.02, 25);
   const ortho = new THREE.OrthographicCamera(-0.3 * aspect, 0.3 * aspect, 0.3, -0.3, 0.02, 25);
 
-  const initialPreset = CAMERA_PRESETS[opts.preset || 'bust'] || CAMERA_PRESETS.bust;
-  persp.position.set(...initialPreset.pos);
-  ortho.position.set(...initialPreset.pos);
+  const _tmpOffset = new THREE.Vector3();
+  const _startPos = new THREE.Vector3();
+  const _startTarget = new THREE.Vector3();
+  const _endPos = new THREE.Vector3();
+  const _endTarget = new THREE.Vector3();
+
+  function getMinWidthForPreset(name) {
+    return PRESET_MIN_WIDTH[name] ?? 0.275;
+  }
+
+  function computeMinHorizontalDist(minWidth) {
+    if (currentAspect >= 1.0) return 0;
+    const halfTanV = Math.tan(THREE.MathUtils.degToRad(persp.fov * 0.5));
+    const halfTanH = halfTanV * currentAspect;
+    return (minWidth * 0.5) / Math.max(halfTanH, 1e-4);
+  }
+
+  function computePresetPose(name, outPos, outTarget) {
+    const preset = CAMERA_PRESETS[name] || CAMERA_PRESETS.bust;
+    outPos.set(...preset.pos);
+    outTarget.set(...preset.target);
+    if (currentAspect < 1.0) {
+      const reqDist = computeMinHorizontalDist(getMinWidthForPreset(name));
+      _tmpOffset.copy(outPos).sub(outTarget);
+      const curDist = _tmpOffset.length();
+      if (curDist < reqDist && curDist > 1e-5) {
+        _tmpOffset.setLength(Math.min(reqDist, 2.4));
+        outPos.copy(outTarget).add(_tmpOffset);
+      }
+    }
+  }
+
+  const initialPresetName = CAMERA_PRESETS[opts.preset || 'bust'] ? (opts.preset || 'bust') : 'bust';
+  activePresetName = initialPresetName;
+  computePresetPose(initialPresetName, _endPos, _endTarget);
+  persp.position.copy(_endPos);
+  ortho.position.copy(_endPos);
 
   let activeCamera = mode === 'orthographic' ? ortho : persp;
 
@@ -86,19 +134,16 @@ export function createStudioCamera(domElement, opts = {}) {
   controls.maxDistance = 2.4;
   controls.minPolarAngle = 0.12;
   controls.maxPolarAngle = Math.PI - 0.18;
-  controls.target.set(...initialPreset.target);
+  controls.target.copy(_endTarget);
   controls.update();
 
   // Transition state
   let transition = null;
-  const _startPos = new THREE.Vector3();
-  const _startTarget = new THREE.Vector3();
-  const _endPos = new THREE.Vector3();
-  const _endTarget = new THREE.Vector3();
 
   // Cancel preset animation immediately if the user grabs/orbits/zooms
   controls.addEventListener('start', () => {
     transition = null;
+    userMoved = true;
   });
 
   function syncOrthoFrustum() {
@@ -113,11 +158,37 @@ export function createStudioCamera(domElement, opts = {}) {
     ortho.updateProjectionMatrix();
   }
 
+  function enforcePortraitFitOnActive() {
+    if (userMoved || !activePresetName || currentAspect >= 1.0) return;
+    const reqDist = Math.min(computeMinHorizontalDist(getMinWidthForPreset(activePresetName)), controls.maxDistance);
+    _tmpOffset.copy(activeCamera.position).sub(controls.target);
+    const curDist = _tmpOffset.length();
+    if (curDist < reqDist - 1e-4 && curDist > 1e-5) {
+      _tmpOffset.setLength(reqDist);
+      activeCamera.position.copy(controls.target).add(_tmpOffset);
+      persp.position.copy(activeCamera.position);
+      ortho.position.copy(activeCamera.position);
+      syncOrthoFrustum();
+    }
+  }
+
   function resize(w, h) {
     if (!w || !h) return;
     currentAspect = w / h;
     persp.aspect = currentAspect;
     persp.updateProjectionMatrix();
+    if (activePresetName && !userMoved) {
+      if (transition) {
+        computePresetPose(activePresetName, _endPos, _endTarget);
+      } else {
+        computePresetPose(activePresetName, _endPos, _endTarget);
+        activeCamera.position.copy(_endPos);
+        persp.position.copy(_endPos);
+        ortho.position.copy(_endPos);
+        controls.target.copy(_endTarget);
+        controls.update();
+      }
+    }
     syncOrthoFrustum();
   }
 
@@ -140,6 +211,7 @@ export function createStudioCamera(domElement, opts = {}) {
     activeCamera.position.copy(controls.target).add(offset);
     persp.position.copy(activeCamera.position);
     ortho.position.copy(activeCamera.position);
+    enforcePortraitFitOnActive();
     syncOrthoFrustum();
     controls.update();
   }
@@ -174,8 +246,9 @@ export function createStudioCamera(domElement, opts = {}) {
   function goToPreset(name, instant = false, durationSec = 0.55) {
     const preset = CAMERA_PRESETS[name];
     if (!preset) return;
-    _endPos.set(...preset.pos);
-    _endTarget.set(...preset.target);
+    activePresetName = name;
+    userMoved = false;
+    computePresetPose(name, _endPos, _endTarget);
 
     if (instant || durationSec <= 0) {
       transition = null;
@@ -206,6 +279,8 @@ export function createStudioCamera(domElement, opts = {}) {
       persp.position.copy(activeCamera.position);
       ortho.position.copy(activeCamera.position);
       if (raw >= 1) transition = null;
+    } else {
+      enforcePortraitFitOnActive();
     }
     controls.update();
     if (mode === 'perspective') {
@@ -237,6 +312,7 @@ export function createStudioCamera(domElement, opts = {}) {
     setFocalLength,
     setProjection,
     goToPreset,
+    setPreset: goToPreset,
     update,
     dispose,
   };
