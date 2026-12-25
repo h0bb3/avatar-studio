@@ -557,15 +557,18 @@ async function main() {
     });
     await snap('desktop-back.png');
 
-    // 7b. Multi-angle Hair Diagnostic Grid (profileL + back for 5 key styles)
+    // 7b. Multi-angle Hair Diagnostic Grid (profileL + back for 7 key styles incl. Bob & Medium Wavy)
     const angleStyles = [
       { id: 'shortTextured', label: 'Short Textured' },
       { id: 'sweptBack', label: 'Swept Back' },
+      { id: 'classicBob', label: 'Classic Bob' },
+      { id: 'mediumWavy', label: 'Medium Wavy' },
       { id: 'longLayered', label: 'Long Layered' },
       { id: 'highBun', label: 'High Bun' },
       { id: 'buzz', label: 'Buzz Cut' },
     ];
     const angleTiles = [];
+    let shortTexturedBackUrl = null;
     await page.evaluate(() => {
       window.__avatarStudio.applyPreset('nordicStudio');
       window.__avatarStudio.setExpressionPreset('neutral');
@@ -579,12 +582,42 @@ async function main() {
           window.__avatarStudio.renderFrames(3);
           return window.__avatarStudio.snapshotDataURL();
         }, { id: as.id, camKey: cam });
+        if (as.id === 'shortTextured' && cam === 'back') shortTexturedBackUrl = dataUrl;
         angleTiles.push({ label: `${as.label} (${cam === 'profileL' ? 'Profile' : 'Back'})`, dataUrl });
       }
     }
     const hairAnglesPath = path.join(OUT_DIR, 'desktop-hair-angles.png');
     await renderCompositeGrid(page, angleTiles, 'Avatar Studio — Hair Profile & Back Audit', hairAnglesPath, 2, 480, 360);
     screenshots.push(hairAnglesPath);
+
+    // Crown bare-scalp pixel check on shortTextured back view
+    const crownSkinCheck = await page.evaluate(async (src) => {
+      const img = new Image();
+      await new Promise((res, rej) => { img.onload = res; img.onerror = rej; img.src = src; });
+      const w = 320;
+      const h = 240;
+      const c = document.createElement('canvas');
+      c.width = w;
+      c.height = h;
+      const ctx = c.getContext('2d');
+      ctx.drawImage(img, 0, 0, w, h);
+      const d = ctx.getImageData(0, 0, w, h).data;
+      let total = 0;
+      let paleSkin = 0;
+      for (let y = Math.floor(h * 0.16); y < Math.floor(h * 0.34); y++) {
+        for (let x = Math.floor(w * 0.38); x < Math.floor(w * 0.62); x++) {
+          const i = (y * w + x) * 4;
+          const r = d[i], g = d[i + 1], b = d[i + 2];
+          // Exclude dark studio slate background (b > r + 10)
+          if (b > r + 8 && r < 90) continue;
+          total++;
+          // Pale exposed skin (warm & bright vs dark espresso hair)
+          if (r > 135 && g > 95 && r > g + 15 && g > b + 12) paleSkin++;
+        }
+      }
+      return { paleSkinRatio: Number((paleSkin / Math.max(1, total)).toFixed(4)), paleSkin, total };
+    }, shortTexturedBackUrl);
+    assertCheck('short_textured_crown_coverage', crownSkinCheck.paleSkinRatio < 0.08, crownSkinCheck);
 
     // 9. NEW: Desktop 3x3 Hairstyles Grid (ALL 9 hairstyles)
     const hairSpecs = [
@@ -806,7 +839,19 @@ async function main() {
     assertCheck('eyelid_follows_set_gaze', eyelidFollowOk, {
       upLookUpL: gazeUp.expr?.eyes_look_up_l ?? null,
       downLookDownL: gazeDown.expr?.eyes_look_down_l ?? null,
+      upLidRaiserL: gazeUp.expr?.upper_lid_raiser_l ?? null,
     });
+
+    // 13c. Swedish decimal & spaced-thousands expansion assertion
+    const svTimeline = await page.evaluate(() =>
+      window.__avatarStudio.getLipSyncTimeline?.('Hej 3,14 och 1 000', 1.0, 'sv-SE') || null
+    );
+    const svExp = String(svTimeline?.expandedText || '');
+    assertCheck(
+      'swedish_number_expansion',
+      svExp.includes('komma ett fyra') && svExp.includes('tusen'),
+      { expandedText: svExp },
+    );
 
     // 14. Programmatic GLB export assertions (nordicStudio, afroTexturedStudio, plus buzz vs bald skin diff!)
     await page.evaluate(() => {

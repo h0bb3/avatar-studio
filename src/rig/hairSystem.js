@@ -249,7 +249,7 @@ function makeHairCardMaterial(textures, opts = {}) {
         vec3 ambient = albedo * mix(vec3(0.11, 0.10, 0.12), vec3(0.26, 0.25, 0.28), hemi);
         vec3 diffuse = albedo * wrap * vec3(1.05, 1.01, 0.96) * 0.76;
         vec3 specular = (specCol1 * spec1 + specCol2 * spec2) * smoothstep(0.08, 0.48, vRootToTip);
-        vec3 rimLight = mix(albedo, vec3(0.75, 0.78, 0.86), 0.32) * rim * 0.24;
+        vec3 rimLight = mix(albedo, vec3(0.75, 0.78, 0.86), 0.14) * rim * 0.14;
 
         vec3 color = ambient + diffuse + specular + rimLight;
         color = color / (1.0 + color * 0.26);
@@ -568,18 +568,19 @@ function pushOutsideHeadLocal(p, rx = HEAD_RX, ry = HEAD_RY, rz = HEAD_RZ, minPa
     p.y = HEAD_CENTER.y + ey * s * pry;
     p.z = HEAD_CENTER.z + ez * s * prz;
   }
-  // Gentle cheek/jaw/neck/shoulder envelope below y = 0.21 so long styles drape naturally
-  if (p.y < 0.21) {
-    const shoulderFactor = smoothstep(0.21, 0.075, p.y);
-    const neckRx = 0.066 + shoulderFactor * 0.062;
-    const neckRz = 0.064 + shoulderFactor * 0.036;
+  // Continuous smooth neck/shoulder capsule starting seamlessly from y < 0.30 (zero nape cliff!)
+  if (p.y < 0.30) {
+    const neckT = smoothstep(0.30, 0.23, p.y);
+    const shoulderT = smoothstep(0.22, 0.075, p.y);
+    const neckRx = 0.056 + shoulderT * 0.072;
+    const neckRz = 0.056 + shoulderT * 0.042;
     const nx = p.x / neckRx;
-    const nz = (p.z + 0.006) / neckRz;
+    const nz = (p.z + 0.008) / neckRz;
     const nd = Math.hypot(nx, nz);
     if (nd < 1.0 && nd > 1e-6) {
-      const s = 1.0 / nd;
-      p.x = nx * s * neckRx;
-      p.z = -0.006 + nz * s * neckRz;
+      const push = (1.0 / nd - 1.0) * neckT;
+      p.x += nx * neckRx * push;
+      p.z += nz * neckRz * push;
     }
   }
 }
@@ -649,7 +650,7 @@ export function createHairSystem(argA, argB) {
     name: 'hairCardsSoft',
     blendPass: 'soft',
     alphaTest: 0.02,
-    opacity: 0.82,
+    opacity: 0.68,
     rootDarken: 0.45,
     sheen: 0.32,
   });
@@ -809,7 +810,16 @@ export function createHairSystem(argA, argB) {
       ? sampleTriPoolPoisson(scalpTriPool, hlCount, 0.0050, 3041, hlFilter, 'hairline', origPos)
       : [];
 
-    const totalCards = volSampled.length + detSampled.length + hlSampled.length + bunCount;
+    // Explicit crown whorl seal cluster (eliminates bare scalp holes on shortTextured/sweptBack/sidePart!)
+    let whorlTarget = 0;
+    if (style === 'shortTextured') whorlTarget = Math.round(140 * dMul);
+    else if (style === 'sweptBack' || style === 'sidePart') whorlTarget = Math.round(80 * dMul);
+    const whorlFilter = (mx, my, mz) => my > 0.368 && Math.abs(mx) < 0.055 && mz > -0.055 && mz < 0.055;
+    const whorlSampled = whorlTarget > 0
+      ? sampleTriPoolPoisson(scalpTriPool, whorlTarget, 0.0065, 4057, whorlFilter, 'whorl', origPos)
+      : [];
+
+    const totalCards = volSampled.length + detSampled.length + hlSampled.length + whorlSampled.length + bunCount;
     const geom = createRibbonGeometry(totalCards, CARD_SEGMENTS, flipY);
     let cursor = 0;
 
@@ -830,6 +840,12 @@ export function createHairSystem(argA, argB) {
       const col = 2 + Math.floor(s.rand4 * 2); // fine airy strips 2-3 for soft baby-hair hairline
       setRibbonUVAndTint(geom, cursor++, CARD_SEGMENTS, col, 0.14 + s.rand1 * 0.76, s.rand2 > 0.5);
       hairCards.push({ type: 'scalp', tier: 'hairline', v: s.v, b: s.b, r1: s.rand1, r2: s.rand2, r3: s.rand3, r4: s.rand4 });
+    }
+    for (let i = 0; i < whorlSampled.length; i++) {
+      const s = whorlSampled[i];
+      const col = i % 2 === 0 ? Math.floor(s.rand4 * 2) : 1 + Math.floor(s.rand4 * 2);
+      setRibbonUVAndTint(geom, cursor++, CARD_SEGMENTS, col, 0.10 + s.rand1 * 0.70, s.rand2 > 0.5);
+      hairCards.push({ type: 'scalp', tier: i % 2 === 0 ? 'base' : 'detail', v: s.v, b: s.b, r1: s.rand1, r2: s.rand2, r3: s.rand3, r4: s.rand4 });
     }
 
     if (addBun) {
@@ -1087,11 +1103,11 @@ export function createHairSystem(argA, argB) {
         width = 0.006 + card.r4 * 0.003; // 6-9 mm outer clumped strands
         loft += 0.002;
       } else if (tier === 'hairline') {
-        width = 0.005 + card.r4 * 0.003; // 5-8 mm feathered baby hairs along hairline
-        length = Math.min(length, 0.022 + card.r3 * 0.024);
-        rootOffset = 0.0014;
-        minPad = 0.0026;
-        loft *= 0.35;
+        width = 0.0036 + card.r4 * 0.0024; // 3.6-6.0 mm fine feathered baby hairs (zero sawtooth!)
+        length = Math.min(length, 0.020 + card.r3 * 0.022);
+        rootOffset = 0.0012;
+        minPad = 0.0024;
+        loft *= 0.25;
       }
 
       if (flowDir.lengthSq() < 1e-6) flowDir.set(0, -1, -0.3);
@@ -1100,6 +1116,12 @@ export function createHairSystem(argA, argB) {
       const stepLen = length / CARD_SEGMENTS;
       rootLocalNorm.copy(nRoot).applyQuaternion(headQuatInv).normalize();
       pCur.copy(localPos).addScaledVector(rootLocalNorm, rootOffset);
+
+      // Subtle tangent jitter on hairline roots to break up stepped sawtooth alignment
+      if (tier === 'hairline') {
+        pCur.x += (card.r1 - 0.5) * 0.006;
+        pCur.y += (card.r2 - 0.5) * 0.004;
+      }
 
       // Interleave left/right root rows snugly across the part line (eliminates bald V-part!)
       if (partX !== null) {
@@ -1148,12 +1170,13 @@ export function createHairSystem(argA, argB) {
             stepDir.addScaledVector(rootLocalNorm, (rootArch / Math.max(length, 0.015)) * 0.55).normalize();
           }
 
-          // Project outward radial component onto skull/neck tangential envelope (eliminates tenting!)
-          if (pCur.y > 0.225 || style === 'highBun') {
+          // Project outward radial component only ABOVE the occiput so nape strands hang smoothly downward!
+          const hugFade = style === 'highBun' ? 1.0 : smoothstep(0.265, 0.315, pCur.y);
+          if (hugFade > 0.01) {
             computeHeadEnvNormal(pCur, envNorm);
             const outComp = stepDir.dot(envNorm);
             if (outComp > 0) {
-              stepDir.addScaledVector(envNorm, -outComp * hugStrength);
+              stepDir.addScaledVector(envNorm, -outComp * hugStrength * hugFade);
               if (stepDir.lengthSq() > 1e-6) stepDir.normalize();
             }
           }
@@ -1207,7 +1230,8 @@ export function createHairSystem(argA, argB) {
         else side.normalize();
         surfNorm.crossVectors(side, tangent).normalize();
 
-        const wProfile = s === 0 ? 0.90 : 1.0 - smoothstep(0.55, 1.0, t) * 0.58;
+        const taperRoot = (tier === 'hairline' || style === 'sweptBack' || style === 'sidePart' || style === 'highBun') ? 0.38 : 0.78;
+        const wProfile = s === 0 ? taperRoot : 1.0 - smoothstep(0.42, 1.0, t) * 0.74;
         const hw = width * wProfile * 0.5;
 
         // World transform (applyQuaternion preserves exact length!)
@@ -1549,13 +1573,13 @@ export function createHairSystem(argA, argB) {
       list.push(...sampleTriPoolPoisson(beardTriPools.goatee, Math.round(620 * dMul), 0.0022, 3301, safeFilter, 'chin', origPos));
       list.push(...sampleTriPoolPoisson(beardTriPools.mustache, Math.round(330 * dMul), 0.0020, 3302, safeFilter, 'mustache', origPos));
     } else if (style === 'shortBoxed') {
-      list.push(...sampleTriPoolPoisson(beardTriPools.full, Math.round(1120 * dMul), 0.0028, 3401, safeFilter, 'jaw', origPos));
-      list.push(...sampleTriPoolPoisson(beardTriPools.goatee, Math.round(270 * dMul), 0.0024, 3402, safeFilter, 'chin', origPos));
-      list.push(...sampleTriPoolPoisson(beardTriPools.mustache, Math.round(260 * dMul), 0.0020, 3403, safeFilter, 'mustache', origPos));
+      list.push(...sampleTriPoolPoisson(beardTriPools.full, Math.round(1550 * dMul), 0.0024, 3401, safeFilter, 'jaw', origPos));
+      list.push(...sampleTriPoolPoisson(beardTriPools.goatee, Math.round(340 * dMul), 0.0022, 3402, safeFilter, 'chin', origPos));
+      list.push(...sampleTriPoolPoisson(beardTriPools.mustache, Math.round(310 * dMul), 0.0019, 3403, safeFilter, 'mustache', origPos));
     } else if (style === 'fullBeard') {
-      list.push(...sampleTriPoolPoisson(beardTriPools.full, Math.round(1380 * dMul), 0.0026, 3501, safeFilter, 'jaw', origPos));
-      list.push(...sampleTriPoolPoisson(beardTriPools.goatee, Math.round(320 * dMul), 0.0022, 3502, safeFilter, 'chin', origPos));
-      list.push(...sampleTriPoolPoisson(beardTriPools.mustache, Math.round(300 * dMul), 0.0020, 3503, safeFilter, 'mustache', origPos));
+      list.push(...sampleTriPoolPoisson(beardTriPools.full, Math.round(2000 * dMul), 0.0022, 3501, safeFilter, 'jaw', origPos));
+      list.push(...sampleTriPoolPoisson(beardTriPools.goatee, Math.round(440 * dMul), 0.0020, 3502, safeFilter, 'chin', origPos));
+      list.push(...sampleTriPoolPoisson(beardTriPools.mustache, Math.round(360 * dMul), 0.0018, 3503, safeFilter, 'mustache', origPos));
     }
 
     if (list.length === 0) return;
@@ -1595,8 +1619,9 @@ export function createHairSystem(argA, argB) {
       const isStache = bc.zone === 'mustache';
       const isChin = bc.zone === 'chin';
 
-      // Fine tapered multi-fiber wisps: 1.1 - 1.9 mm wide hugging mandible & chin tightly
-      const wid = 0.0011 + bc.rand4 * 0.0008;
+      // Fine tapered multi-fiber wisps (fuller 1.4-2.2 mm on fullBeard/shortBoxed for dense coverage)
+      const isDenseBeard = style === 'fullBeard' || style === 'shortBoxed';
+      const wid = isDenseBeard ? (0.0014 + bc.rand4 * 0.0008) : (0.0011 + bc.rand4 * 0.0008);
       const rootOff = 0.0003;
       let len = 0.012;
       let outLift = 0.025;
@@ -1627,7 +1652,8 @@ export function createHairSystem(argA, argB) {
       if (isStache) {
         flowDir.addScaledVector(rightDir, sideSign * (0.38 + Math.abs(bc.mx) * 8.5) + sway * 0.45);
       } else {
-        flowDir.addScaledVector(fwdDir, isChin ? 0.06 : 0.02);
+        const sideMask = smoothstep(0.025, 0.055, Math.abs(bc.mx));
+        flowDir.addScaledVector(fwdDir, isChin ? 0.06 : -0.32 * sideMask + 0.02 * (1 - sideMask));
         flowDir.addScaledVector(rightDir, sway + sideSign * (isChin ? 0.04 : 0.14));
         // Project onto local mandible/chin tangent plane so beard hugs jaw instead of hanging as a fringe!
         const outProj = flowDir.dot(nRoot);

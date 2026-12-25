@@ -764,6 +764,12 @@ async function init() {
     if ('eyes_look_up_r' in mergedExpr) mergedExpr.eyes_look_up_r = Math.max(mergedExpr.eyes_look_up_r, lookU);
     if ('eyes_look_down_l' in mergedExpr) mergedExpr.eyes_look_down_l = Math.max(mergedExpr.eyes_look_down_l, lookD);
     if ('eyes_look_down_r' in mergedExpr) mergedExpr.eyes_look_down_r = Math.max(mergedExpr.eyes_look_down_r, lookD);
+    // Raise upper eyelids on up-gaze so rising pupil is not half covered
+    if (finalGazeY > 0.01) {
+      const lidLift = finalGazeY * 0.45;
+      if ('upper_lid_raiser_l' in mergedExpr) mergedExpr.upper_lid_raiser_l = clamp01(mergedExpr.upper_lid_raiser_l + lidLift);
+      if ('upper_lid_raiser_r' in mergedExpr) mergedExpr.upper_lid_raiser_r = clamp01(mergedExpr.upper_lid_raiser_r + lidLift);
+    }
 
     // Enforce GNM lips_toward invariant so sealed lips never push through an open jaw
     if (mergedExpr.lips_toward > 0) {

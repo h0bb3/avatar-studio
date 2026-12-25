@@ -331,7 +331,7 @@ export function createSkinMaterial(textures = {}, opts = {}) {
           return fract((p.x + p.y) * p.z);
         }
 
-        // Uniform 3D rest-position follicle dots (~spacing in meters, fwidth-antialiased)
+        // Uniform 3D rest-position follicle dots with high organic jitter (zero square grid pattern!)
         float follicle3D(vec3 restPos, float freq, float radius, float sparsity) {
           vec3 p = restPos * freq;
           vec3 cell = floor(p);
@@ -341,7 +341,7 @@ export function createSkinMaterial(textures = {}, opts = {}) {
             hash31(cell + 17.3),
             hash31(cell + 43.7)
           ) - 0.5;
-          float d = length(f - j * 0.52);
+          float d = length(f - j * 0.72);
           float fw = max(length(fwidth(p.x)), length(fwidth(p.y)));
           fw = max(fw, length(fwidth(p.z)));
           float aa = max(fw * 0.65, 0.06);
@@ -350,6 +350,13 @@ export function createSkinMaterial(textures = {}, opts = {}) {
           float avgCov = (1.0 - sparsity) * clamp(radius * radius * 2.2, 0.0, 0.68);
           return mix(dotVal, avgCov, smoothstep(0.55, 1.35, fw));
         }
+
+        // Fixed orthonormal 3D rotation to break any lattice alignment between follicle octaves
+        const mat3 FOLLICLE_ROT = mat3(
+           0.80, -0.48,  0.36,
+           0.54,  0.83, -0.14,
+          -0.23,  0.29,  0.93
+        );
         `
       )
       // --- Albedo composition: melanin, vascularity, variation, freckles, lips, brows, hairline/buzz, makeup, stubble, AO ---
@@ -442,19 +449,19 @@ export function createSkinMaterial(textures = {}, opts = {}) {
 
         float scalpRootMask = max(hMask.r, hMask.g * 0.92) * (1.0 - mouthSockMask);
         if (uHairlineTint > 0.005 && scalpRootMask > 0.005) {
-          vec3 rootCol = mix(baseCol * 0.14, effHairCol * 0.44, 0.88);
-          baseCol = mix(baseCol, rootCol, scalpRootMask * clamp(uHairlineTint, 0.0, 1.0) * 0.94);
+          vec3 rootCol = mix(baseCol * 0.08, effHairCol * 0.34, 0.92);
+          baseCol = mix(baseCol, rootCol, scalpRootMask * clamp(uHairlineTint, 0.0, 1.0) * 0.95);
         }
 
         float buzzMask = hMask.g * (1.0 - mouthSockMask);
         if (uBuzzStrength > 0.005) {
-          // Uniform 3D rest-space follicles across crown, temples, sides & nape (zero UV stretch/noise!)
+          // Rotated dual-octave 3D rest-space follicles (breaks square grid lattice on 3/4 view!)
           float f1 = follicle3D(vSkinRestPos, 540.0, 0.34, 0.14);
-          float f2 = follicle3D(vSkinRestPos + vec3(0.011, 0.023, 0.037), 820.0, 0.30, 0.22);
+          float f2 = follicle3D(FOLLICLE_ROT * vSkinRestPos + vec3(0.011, 0.023, 0.037), 820.0, 0.30, 0.22);
           if (buzzMask > 0.005) {
             float scalpVar = 0.90 + 0.20 * fbm2(vSkinUv * 18.0);
             float buzzDensity = smoothstep(0.04, 0.92, buzzMask) * clamp(uBuzzStrength, 0.0, 1.0);
-            float follicles = clamp(f1 * 0.82 + f2 * 0.54, 0.0, 1.0);
+            float follicles = clamp(f1 * 0.65 + f2 * 0.60, 0.0, 1.0);
             vec3 scalpUnder = mix(baseCol * 0.62, effHairCol * 0.38, 0.58);
             vec3 hairTip = effHairCol * mix(0.62, 1.05, follicles) * scalpVar;
             vec3 buzzCol = mix(scalpUnder, hairTip, clamp(0.34 + follicles * 0.66, 0.0, 1.0));
@@ -467,14 +474,15 @@ export function createSkinMaterial(textures = {}, opts = {}) {
         float stubbleMask = rawBeardMask * (1.0 - lipMask) * (1.0 - mouthSockMask);
         if (uStubble > 0.005) {
           float d1 = follicle3D(vSkinRestPos, 880.0, 0.31, 0.16);
-          float d2 = follicle3D(vSkinRestPos + vec3(0.017, 0.009, 0.029), 1300.0, 0.28, 0.22);
-          float dots = clamp(d1 * 0.85 + d2 * 0.62, 0.0, 1.0);
+          float d2 = follicle3D(FOLLICLE_ROT * vSkinRestPos + vec3(0.017, 0.009, 0.029), 1300.0, 0.28, 0.22);
+          float dots = clamp(d1 * 0.65 + d2 * 0.60, 0.0, 1.0);
           if (stubbleMask > 0.01) {
+            float isHeavyBeard = smoothstep(0.62, 0.72, uStubble);
             float beardToneDrop = mix(0.76, 0.88, uSkinTone);
             vec3 shadowTint = mix(uStubbleColor * vec3(0.84, 0.90, 1.02), uStubbleColor, 0.62);
-            float bedMix = clamp(stubbleMask * uStubble * 0.72, 0.0, 0.82);
+            float bedMix = clamp(stubbleMask * uStubble * mix(0.72, 0.80, isHeavyBeard), 0.0, mix(0.82, 0.88, isHeavyBeard));
             baseCol = mix(baseCol, mix(baseCol * beardToneDrop, shadowTint, 0.48), bedMix);
-            baseCol = mix(baseCol, uStubbleColor * 0.48, dots * stubbleMask * uStubble * 0.68);
+            baseCol = mix(baseCol, uStubbleColor * 0.48, dots * stubbleMask * uStubble * mix(0.68, 0.76, isHeavyBeard));
           }
         }
 

@@ -820,27 +820,20 @@ def build_uv_textures(
 
     # Ambient occlusion (A channel)
     ao = compute_vertex_ao(verts, normals, skin_ext)
-    # Deepen eye socket interior & ENTIRE nostril cavity (walls + roof, zero lit skin inside!)
-    nostril_mask = np.zeros(N, dtype=np.float32)
-    for side in (1.0, -1.0):
-        # Ellipsoidal cavity spanning actual GNM nostril opening & upward-recessed roof (y=0.256..0.267, z=0.124..0.139)
-        ndx = (x - side * 0.0076) / 0.0060
-        ndy = (y - 0.2622) / 0.0058
-        ndz = (z - 0.1328) / 0.0072
-        nd_sq = ndx ** 2 + ndy ** 2 + ndz ** 2
-        in_vol = np.exp(-np.maximum(0.0, nd_sq) * 1.45)
-        # Interior cavity faces downward/inward (roof ny=-0.70..-0.98) — exclude bright outer alar rim & tip!
-        down_facing = smoothstep(0.18, -0.25, normals[:, 1])
-        recessed = smoothstep(0.141, 0.134, z) * smoothstep(0.0145, 0.0105, ax) * smoothstep(0.0018, 0.0040, ax)
-        cav = np.clip(in_vol * down_facing * recessed * 1.65, 0.0, 1.0)
-        # Guarantee deep core directly inside upper roof cavity (y>0.259, ny<-0.40)
-        core = smoothstep(0.0058, 0.0028, np.sqrt((x - side * 0.0076) ** 2 + (z - 0.1335) ** 2)) * smoothstep(0.257, 0.261, y) * smoothstep(0.268, 0.265, y) * smoothstep(-0.15, -0.55, normals[:, 1])
-        nm_c = np.maximum(cav, core)
-        nostril_mask = np.maximum(nostril_mask, nm_c)
-        ao *= 1.0 - 0.86 * nm_c
-    # Note: nostril interior roof/wall vertices are NOT in skin_exterior (same as mouth_sock),
-    # so do NOT multiply nostril_mask by skin_ext!
-    nostril_mask = np.clip(nostril_mask * (1.0 - mouth_sock.astype(np.float32)), 0.0, 1.0)
+    # Whole nostril cavity via exact GNM interior nose vertex group (includes septum-side wall!)
+    nose_int = (
+        vg_map["skin"] & (~skin_ext) & (~mouth_sock)
+        & (ax < 0.020) & (y > 0.250) & (y < 0.275) & (z > 0.115)
+    )
+    nostril_mask = nose_int.astype(np.float32)
+    # Soft 1-ring transition on recessed inner rim edges sharing a triangle with nose_int (excludes outer tip/columella)
+    tri_touches_nose = nose_int[tris].any(axis=1)
+    adj_verts = np.unique(tris[tri_touches_nose].ravel())
+    ring_cand = np.zeros(N, dtype=bool)
+    ring_cand[adj_verts] = True
+    ring_cand &= (~nose_int) & (~mouth_sock) & (y < 0.264) & (ax > 0.003) & (z < 0.141)
+    nostril_mask = np.where(ring_cand, np.maximum(nostril_mask, 0.45), nostril_mask)
+    ao *= 1.0 - 0.88 * nostril_mask
     ao = np.where(mouth_sock, ao * 0.32, ao)
     ao = np.clip(ao, 0.08, 1.0)
 
@@ -905,8 +898,8 @@ def build_uv_textures(
     # Clean soul-patch/lower-lip carve-out just under bottom lip
     lip_gap = 1.0 - smoothstep(0.022, 0.015, ax) * smoothstep(0.228, 0.220, y) * smoothstep(0.213, 0.218, y)
     neck_cut = smoothstep(0.168, 0.184, y)
-    # Keep high jaw area clear of earlobes (tighter z cutoff above y=0.215)
-    back_z_min = np.where(y > 0.215, 0.044, 0.024)
+    # Smooth continuous rear beard edge over y (zero vertical cut or jaw-angle notch, strictly ear-free!)
+    back_z_min = 0.024 + 0.022 * smoothstep(0.195, 0.250, y)
     back_cut = smoothstep(back_z_min - 0.008, back_z_min + 0.012, z)
     not_ear = (1.0 - ears.astype(np.float32))
     b_full = np.clip(b_top * lip_gap * neck_cut * back_cut * not_ear * skin_ext * (1.0 - lip_mask), 0.0, 1.0)
@@ -1061,12 +1054,13 @@ def build_anchors(
     # Hairline height as function of Z (front=+0.11, back=-0.08) and |X|
     hairline_front = 0.354 - 0.020 * smoothstep(0.025, 0.066, tax)
     hairline_side = 0.304 - 0.048 * smoothstep(0.030, -0.020, tz)
-    hairline_back = 0.246 + 0.012 * smoothstep(0.0, 0.06, tax)
+    hairline_back = 0.240 + 0.010 * smoothstep(0.0, 0.06, tax)
     is_front = smoothstep(0.035, 0.075, tz)
     is_back = smoothstep(0.010, -0.045, tz)
     hairline_y = hairline_side * (1.0 - is_front) + hairline_front * is_front
     hairline_y = hairline_y * (1.0 - is_back) + hairline_back * is_back
-    scalp_mask = (ty > hairline_y) & (ty > 0.245) & (~ear_avoid) & (tc_n[:, 1] > -0.35)
+    nape_norm_ok = np.where(tz < -0.025, tc_n[:, 1] > -0.58, tc_n[:, 1] > -0.35)
+    scalp_mask = (ty > hairline_y) & (ty > 0.240) & (~ear_avoid) & nape_norm_ok
     scalp_idx_raw = np.where(scalp_mask)[0]
 
     # Keep ONLY the largest connected component of scalp triangles so zero stray neck patches survive!
@@ -1175,9 +1169,11 @@ def build_anchors(
     d_lip_tc, _ = lip_tree_c.query(tri_centers)
     not_lip = (~tri_has_lip) & (~tri_has_ear) & (d_lip_tc > 0.0045)
 
+    # Smooth continuous rear beard edge over y matching beard_masks.png (zero notch at jaw angle!)
+    tri_back_z_min = 0.024 + 0.022 * smoothstep(0.195, 0.250, ty)
     beard_pool = np.where(
         (ty < jaw_line_t) & (ty > 0.178) & (tax < 0.072)
-        & ((tz > 0.044) | (ty < 0.218)) & (tz > 0.024)
+        & (tz > tri_back_z_min)
         & (tc_n[:, 2] > -0.18) & not_lip
     )[0]
     must_pool = np.where((ty > 0.239) & (ty < 0.255) & (tax < 0.031) & (tz > 0.112) & not_lip)[0]

@@ -314,21 +314,38 @@ function svIntegerToWords(digits, allowYearHeuristic = true) {
 export function expandNumbersToWords(text, lang) {
   const raw = String(text ?? '');
   const sv = isSwedishText(raw, lang);
-  return raw.replace(/\d{1,3}(?:,\d{3})+(?:\.\d+)?|\d+(?:\.\d+)?/g, (match) => {
+  const re = sv
+    ? /\d{1,3}(?: \d{3})+(?:,\d{1,2}(?!\d))?|\d+(?:,\d{1,2}(?!\d))|\d+(?:\.\d+)?/g
+    : /\d{1,3}(?:,\d{3})+(?:\.\d+)?|\d+(?:\.\d+)?/g;
+  return raw.replace(re, (match) => {
+    if (sv) {
+      const noSpaces = match.replace(/ /g, '');
+      const commaIdx = noSpaces.indexOf(',');
+      if (commaIdx !== -1) {
+        const intPart = noSpaces.slice(0, commaIdx);
+        const fracPart = noSpaces.slice(commaIdx + 1);
+        const fracWords = fracPart.split('').map((d) => SV_ONES[Number(d)]).join(' ');
+        return `${svIntegerToWords(intPart, false)} komma ${fracWords}`;
+      }
+      const dotIdx = noSpaces.indexOf('.');
+      if (dotIdx !== -1) {
+        const intPart = noSpaces.slice(0, dotIdx);
+        const fracPart = noSpaces.slice(dotIdx + 1);
+        const fracWords = fracPart.split('').map((d) => SV_ONES[Number(d)]).join(' ');
+        return `${svIntegerToWords(intPart, false)} komma ${fracWords}`;
+      }
+      return svIntegerToWords(noSpaces, !match.includes(' '));
+    }
     const hasComma = match.includes(',');
     const clean = match.replace(/,/g, '');
     const dotIdx = clean.indexOf('.');
     if (dotIdx !== -1) {
       const intPart = clean.slice(0, dotIdx);
       const fracPart = clean.slice(dotIdx + 1);
-      if (sv) {
-        const fracWords = fracPart.split('').map((d) => SV_ONES[Number(d)]).join(' ');
-        return `${svIntegerToWords(intPart, false)} komma ${fracWords}`;
-      }
       const fracWords = fracPart.split('').map((d) => ONES_WORDS[Number(d)]).join(' ');
       return `${integerToWords(intPart, false)} point ${fracWords}`;
     }
-    return sv ? svIntegerToWords(clean, !hasComma) : integerToWords(clean, !hasComma);
+    return integerToWords(clean, !hasComma);
   });
 }
 
@@ -341,7 +358,9 @@ export function expandNumbersToWords(text, lang) {
  */
 function expandNumbersWithMap(raw, lang) {
   const effLang = isSwedishText(raw, lang) ? 'sv' : 'en';
-  const regex = /\d{1,3}(?:,\d{3})+(?:\.\d+)?|\d+(?:\.\d+)?/g;
+  const regex = effLang === 'sv'
+    ? /\d{1,3}(?: \d{3})+(?:,\d{1,2}(?!\d))?|\d+(?:,\d{1,2}(?!\d))|\d+(?:\.\d+)?/g
+    : /\d{1,3}(?:,\d{3})+(?:\.\d+)?|\d+(?:\.\d+)?/g;
   let expanded = '';
   /** @type {Array<{ rawIndex: number, expIndex: number }>} */
   const anchors = [];
