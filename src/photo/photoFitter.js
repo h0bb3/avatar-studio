@@ -589,7 +589,7 @@ export function fitPhotos(photos, gnmData, options = {}) {
   const numSliders = sliderDefs.length;
   const pivot = options.pivot || HEAD_PIVOT;
   const iterations = options.iterations ?? 18;
-  const lambdaPrior = options.lambdaPrior ?? 1.2e-4;
+  const lambdaPrior = options.lambdaPrior ?? 4.0e-4;
   const lmDamp = options.lmDamp ?? 1e-5;
   const huberScaleFrac = options.huberScaleFrac ?? 0.055; // fraction of face span in normalized units
   const minLandmarks = options.minLandmarks ?? 8;
@@ -958,8 +958,26 @@ export function fitPhotos(photos, gnmData, options = {}) {
       warnings.push(`${saturatedCount} sliders near limits — consider clearer frontal/3-4 photos.`);
       status = 'warn';
     }
-    if (normalizedError > 0.032) {
+    if (normalizedError > 0.025) {
       warnings.push(`Moderate fit residual (${normalizedError.toFixed(4)}).`);
+      status = 'warn';
+    }
+    const exprPhoto = acceptedPhotosForAppearance.some(
+      (p) => (p.expressions?.smileScore || 0) > 0.35 || (p.expressions?.jawOpen || 0) > 0.14,
+    );
+    if (exprPhoto) {
+      warnings.push('Expression detected (smile/open mouth) — neutral expression recommended; mouth landmarks down-weighted.');
+      status = 'warn';
+    }
+    let sliderSq = 0, maxAbsSlider = 0;
+    for (let s = 0; s < numSliders; s++) {
+      const av = Math.abs(clamp(theta[s], sliderDefs[s].min ?? -1, sliderDefs[s].max ?? 1));
+      sliderSq += av * av;
+      if (av > maxAbsSlider) maxAbsSlider = av;
+    }
+    const sliderRms = numSliders > 0 ? Math.sqrt(sliderSq / numSliders) : 0;
+    if (sliderRms > 0.30 || maxAbsSlider >= 0.75) {
+      warnings.push('Large shape displacement from neutral — verify facial proportions.');
       status = 'warn';
     }
   }

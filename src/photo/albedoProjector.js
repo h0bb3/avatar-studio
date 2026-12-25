@@ -24,6 +24,30 @@ function srgbToLinear(cByte) {
   return c <= 0.04045 ? c / 12.92 : Math.pow((c + 0.055) / 1.055, 2.4);
 }
 
+// Exact Fitzpatrick I-VI sRGB stops matching src/render/skinShader.js SKIN_STOPS
+const SKIN_SHADER_STOPS = [
+  { t: 0.0, r: 0xf2, g: 0xdd, b: 0xd3 },
+  { t: 0.2, r: 0xe6, g: 0xc0, b: 0xaa },
+  { t: 0.4, r: 0xd0, g: 0x9f, b: 0x80 },
+  { t: 0.6, r: 0xaf, g: 0x7a, b: 0x57 },
+  { t: 0.8, r: 0x7a, g: 0x4d, b: 0x34 },
+  { t: 1.0, r: 0x45, g: 0x29, b: 0x1c },
+];
+
+function sampleSkinShaderBaseLinear(tone) {
+  const t = clamp(tone ?? 0.36, 0, 1);
+  let i = 0;
+  while (i < SKIN_SHADER_STOPS.length - 2 && t > SKIN_SHADER_STOPS[i + 1].t) i++;
+  const a = SKIN_SHADER_STOPS[i];
+  const b = SKIN_SHADER_STOPS[i + 1];
+  const f = clamp((t - a.t) / (b.t - a.t), 0, 1);
+  return [
+    srgbToLinear(a.r) * (1 - f) + srgbToLinear(b.r) * f,
+    srgbToLinear(a.g) * (1 - f) + srgbToLinear(b.g) * f,
+    srgbToLinear(a.b) * (1 - f) + srgbToLinear(b.b) * f,
+  ];
+}
+
 function linearToSrgbByte(v) {
   const c = clamp(v, 0, 1);
   const s = c <= 0.0031308 ? c * 12.92 : 1.055 * Math.pow(c, 1 / 2.4) - 0.055;
@@ -253,9 +277,13 @@ export function projectPhotosToBuffer(photos, poses, gnmData, options = {}) {
   const perPhotoErrors = Array.isArray(options.perPhotoErrors) ? options.perPhotoErrors : null;
   const maxProjectError = options.maxProjectError ?? 0.048;
   const maxProjectYaw = options.maxProjectYaw ?? 1.05; // ~60 deg; never smear extreme side profiles
-  // Lit/tone-mapped photos appear paler when re-lit by the PBR studio lights + ACES tone mapper.
-  // Scale linear diffuse reflectance down slightly (and apply mild contrast restore) so rendered cheek matches source.
-  const albedoGain = options.albedoGain ?? 0.68;
+  // Adaptive reflectance match gain:
+  // Bright studio renders scale down (~0.68..0.75) while darker/flash real photos stay near 0.90..1.15
+  // so light-tan skin is never crushed to dark brown when re-lit by PBR + ACES.
+  const explicitGain = Number.isFinite(options.albedoGain) ? options.albedoGain : null;
+  const targetSkinTone = Number.isFinite(options.skinTone) ? clamp(options.skinTone, 0, 1) : null;
+  const hasExplicitGain = explicitGain !== null;
+  const defaultGain = hasExplicitGain ? explicitGain : 0.68;
 
   const {
     basePos,
@@ -294,6 +322,7 @@ export function projectPhotosToBuffer(photos, poses, gnmData, options = {}) {
       imageData: photo.imageData,
       pose,
       weight: photo.weight !== undefined ? Math.max(0.05, Number(photo.weight)) : 1.0,
+      hasSmileOrOpenMouth: (photo.expressions?.smileScore || 0) > 0.30 || (photo.expressions?.jawOpen || 0) > 0.12,
       ...zInfo,
       // 1st-order `a + b·N` delighting normal equations (4x4 for R, G, B)
       ata: new Float64Array(16),
@@ -517,6 +546,27 @@ export function projectPhotosToBuffer(photos, poses, gnmData, options = {}) {
     }
   }
 
+  // Match delighted frontal mean directly toward skinShader.js base Fitzpatrick linear RGB
+  // (~85% luminance match + ~35% subtle white-balance alignment, clamped [0.62, 1.35])
+  // so projected face tone stays aligned with the procedural neck without crushing flash photos dark.
+  let gainR = defaultGain;
+  let gainG = defaultGain;
+  let gainB = defaultGain;
+  if (!hasExplicitGain && validPhotos[0]?.targetMean) {
+    const tm = validPhotos[0].targetMean;
+    const tLum = Math.max(0.03, 0.2126 * tm[0] + 0.7152 * tm[1] + 0.0722 * tm[2]);
+    const baseRgb = sampleSkinShaderBaseLinear(targetSkinTone !== null ? targetSkinTone : 0.36);
+    const bLum = Math.max(0.04, 0.2126 * baseRgb[0] + 0.7152 * baseRgb[1] + 0.0722 * baseRgb[2]);
+    const lumRatio = bLum / tLum;
+    const lumGain = clamp(1.0 + 0.85 * (lumRatio - 1.0), 0.62, 1.35);
+    const wbR = clamp(1.0 + 0.35 * ((baseRgb[0] / bLum) / Math.max(0.20, tm[0] / tLum) - 1.0), 0.85, 1.18);
+    const wbG = clamp(1.0 + 0.35 * ((baseRgb[1] / bLum) / Math.max(0.20, tm[1] / tLum) - 1.0), 0.85, 1.18);
+    const wbB = clamp(1.0 + 0.35 * ((baseRgb[2] / bLum) / Math.max(0.20, tm[2] / tLum) - 1.0), 0.85, 1.18);
+    gainR = clamp(lumGain * wbR, 0.62, 1.35);
+    gainG = clamp(lumGain * wbG, 0.62, 1.35);
+    gainB = clamp(lumGain * wbB, 0.62, 1.35);
+  }
+
   // Pass 3: Project & blend delighted linear RGB across all views
   const accumR = new Float32Array(totalPx);
   const accumG = new Float32Array(totalPx);
@@ -544,6 +594,8 @@ export function projectPhotosToBuffer(photos, poses, gnmData, options = {}) {
     let bSum = 0;
     let wSum = 0;
     let maxNcz = 0;
+    let mouthAlphaSum = 0;
+    let rawWSum = 0;
 
     for (const vp of validPhotos) {
       const R = vp.rot;
@@ -574,6 +626,16 @@ export function projectPhotosToBuffer(photos, poses, gnmData, options = {}) {
       const w = Math.pow(ncz, 4) * edgeFade * vp.weight;
       if (w < 1e-4) continue;
 
+      // Smooth elliptical mouth feather when smiling/open mouth so procedural lips blend naturally (no hard box or teeth bake!)
+      let mouthFadeSmile = 1;
+      if (vp.hasSmileOrOpenMouth && texPos[t3 + 2] > 0.110) {
+        const mx = texPos[t3] / 0.028;
+        const my = (texPos[t3 + 1] - 0.2315) / 0.0115;
+        mouthFadeSmile = smoothstep(0.55, 1.35, Math.hypot(mx, my));
+        if (mouthFadeSmile < 1e-3) continue;
+      }
+      const viewWeight = w * mouthFadeSmile;
+
       samplePhotoLinear(vp.imageData, uPx, vPx, rgbTmp);
       let cr = rgbTmp[0];
       let cg = rgbTmp[1];
@@ -586,24 +648,26 @@ export function projectPhotosToBuffer(photos, poses, gnmData, options = {}) {
         const predB = vp.fitB[0] + vp.fitB[1] * wnx + vp.fitB[2] * wny + vp.fitB[3] * wnz;
         const predLum = Math.max(0.08, 0.2126 * predR + 0.7152 * predG + 0.0722 * predB);
         const baseLum = Math.max(0.08, 0.2126 * vp.baseMean[0] + 0.7152 * vp.baseMean[1] + 0.0722 * vp.baseMean[2]);
-        const shadeGain = clamp(baseLum / predLum, 0.55, 1.85);
-        const expR = clamp(vp.targetMean[0] / vp.baseMean[0], 0.65, 1.55);
-        const expG = clamp(vp.targetMean[1] / vp.baseMean[1], 0.65, 1.55);
-        const expB = clamp(vp.targetMean[2] / vp.baseMean[2], 0.65, 1.55);
+        const shadeGain = clamp(baseLum / predLum, 0.58, 1.75);
+        const expR = clamp(vp.targetMean[0] / vp.baseMean[0], 0.68, 1.50);
+        const expG = clamp(vp.targetMean[1] / vp.baseMean[1], 0.68, 1.50);
+        const expB = clamp(vp.targetMean[2] / vp.baseMean[2], 0.68, 1.50);
         cr = clamp(cr * shadeGain * expR, 0, 1);
         cg = clamp(cg * shadeGain * expG, 0, 1);
         cb = clamp(cb * shadeGain * expB, 0, 1);
       }
 
-      // Compensate for lit/tone-mapped input radiance before PBR re-lighting in skinShader
-      cr = clamp(Math.pow(cr, 1.12) * albedoGain, 0, 1);
-      cg = clamp(Math.pow(cg, 1.12) * albedoGain, 0, 1);
-      cb = clamp(Math.pow(cb, 1.12) * albedoGain, 0, 1);
+      // Normalized reflectance gain (aligns delighted photo with skinShader base Fitzpatrick tone)
+      cr = clamp(cr * gainR, 0, 1);
+      cg = clamp(cg * gainG, 0, 1);
+      cb = clamp(cb * gainB, 0, 1);
 
-      rSum += cr * w;
-      gSum += cg * w;
-      bSum += cb * w;
-      wSum += w;
+      rSum += cr * viewWeight;
+      gSum += cg * viewWeight;
+      bSum += cb * viewWeight;
+      wSum += viewWeight;
+      mouthAlphaSum += w * mouthFadeSmile;
+      rawWSum += w;
       if (ncz > maxNcz) maxNcz = ncz;
     }
 
@@ -612,10 +676,11 @@ export function projectPhotosToBuffer(photos, poses, gnmData, options = {}) {
       accumR[ti] = rSum / wSum;
       accumG[ti] = gSum / wSum;
       accumB[ti] = bSum / wSum;
-      // Smooth grazing-angle feather so single-view projections blend seamlessly into base skin
+      // Smooth grazing-angle & elliptical smile-mouth feather so lips blend seamlessly into base shader
       const angleFade = smoothstep(0.28, 0.62, maxNcz);
       const confFade = smoothstep(0.008, 0.085, wSum);
-      accumW[ti] = maskA * Math.min(angleFade, confFade);
+      const mouthMask = rawWSum > 1e-5 ? mouthAlphaSum / rawWSum : 1;
+      accumW[ti] = maskA * mouthMask * Math.min(angleFade, confFade);
       if (texFaceEligible[ti] && accumW[ti] >= 0.35) coveredFaceTexels++;
     }
   }

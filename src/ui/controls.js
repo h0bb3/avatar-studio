@@ -1433,7 +1433,7 @@ export function createStudioUI({
         },
       },
       el('strong', {}, 'Upload 3–10 Face Photos'),
-      el('span', {}, 'Front, 3/4, and profile views · processed locally in browser'),
+      el('span', {}, 'Front and 3/4 views · neutral expression recommended'),
     );
 
     dropzone.addEventListener('dragover', (e) => {

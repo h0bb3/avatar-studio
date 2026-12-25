@@ -1047,6 +1047,7 @@ async function init() {
         yawEst: p.detected.yawEst,
         bbox: p.detected.bbox,
         confidence: p.detected.confidence,
+        expressions: p.detected.expressions || { smileScore: 0, jawOpen: 0 },
         weight: p.detected.confidence || 0,
       }));
       const fit = fitPhotos(prepared, gnmData, {
@@ -1091,6 +1092,7 @@ async function init() {
         const proj = projectPhotosToAlbedo(prepared, fit.poses, gnmData, {
           size: 1024,
           sliders: fit.sliders,
+          skinTone: fit.appearance?.skinTone,
           acceptedPhotoIndices: fit.acceptedPhotoIndices,
           perPhotoErrors: fit.perPhotoErrors,
           delight: true,
@@ -1143,7 +1145,7 @@ async function init() {
     });
   }
 
-  async function exportGLBBytesInternal({ includeMorphs = true, download = false, includeBase64 = true, filename } = {}) {
+  async function exportGLBBytesInternal({ includeMorphs = true, download = false, includeBase64 = true, maxBase64Bytes = Infinity, filename } = {}) {
     renderFrameNow(0);
     const shaderAppearance = buildShaderAppearance();
     const result = await gnmModel.exportGLB?.(hairSystem?.group, shaderAppearance, state.hair, { includeMorphs });
@@ -1167,7 +1169,7 @@ async function init() {
       downloaded = true;
     }
     let base64;
-    if (includeBase64) {
+    if (includeBase64 && bytes.length <= maxBase64Bytes) {
       let binary = '';
       const chunk = 0x8000;
       for (let i = 0; i < bytes.length; i += chunk) {
@@ -1225,9 +1227,9 @@ async function init() {
       ),
       lighting: Object.keys(LIGHTING_PRESETS || {}),
       cameras: Object.keys(CAMERA_PRESETS || {}),
-      hairStyles: Object.keys(HAIR_STYLES || {}),
-      browStyles: Object.keys(BROW_STYLES || {}),
-      beardStyles: Object.keys(BEARD_STYLES || {}),
+      hairStyles: Array.isArray(HAIR_STYLES) ? HAIR_STYLES.map((s) => s.id ?? s) : Object.keys(HAIR_STYLES || {}),
+      browStyles: Array.isArray(BROW_STYLES) ? BROW_STYLES.map((s) => s.id ?? s) : Object.keys(BROW_STYLES || {}),
+      beardStyles: Array.isArray(BEARD_STYLES) ? BEARD_STYLES.map((s) => s.id ?? s) : Object.keys(BEARD_STYLES || {}),
       identitySliders: (gnmModel.sliders || []).map((s) => s.id),
       expressionNames: [...(gnmModel.expressionNames || [])],
     }),

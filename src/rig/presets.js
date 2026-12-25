@@ -100,7 +100,7 @@ export const AVATAR_PRESETS = [
     hair: {
       style: 'shortTextured',
       color: '#5f5246',
-      gray: 0.05,
+      gray: 0.0,
       density: 1.05,
       browStyle: 'natural',
       browThickness: 1.05,

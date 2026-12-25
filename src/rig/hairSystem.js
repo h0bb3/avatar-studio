@@ -791,7 +791,7 @@ export function createHairSystem(argA, argB) {
     minPxWidth: 1.20,
     diffuseGain: 0.84,
     ambientGain: 0.88,
-    colorJitter: 0.28,
+    colorJitter: 0.17,
   });
 
   // Secondary wispy flyaways & ultra-fine hairline baby hairs (skipped by GLB export)
@@ -813,7 +813,7 @@ export function createHairSystem(argA, argB) {
     minPxWidth: 0.95,
     diffuseGain: 0.86,
     ambientGain: 0.90,
-    colorJitter: 0.32,
+    colorJitter: 0.20,
   });
 
   // Ultra-fine feathered eyebrow micro-strands
@@ -907,7 +907,7 @@ export function createHairSystem(argA, argB) {
     minPxWidth: 0.88,
     diffuseGain: 0.88,
     ambientGain: 0.76,
-    colorJitter: 0.28,
+    colorJitter: 0.17,
     isBeard: true,
     polygonOffset: true,
   });
@@ -1220,17 +1220,18 @@ export function createHairSystem(argA, argB) {
 
       if (style === 'shortTextured') {
         const whorlBack = smoothstep(-0.028, -0.062, lz);
-        length = mixNum(0.040, 0.062, isTop) + g.rand3 * 0.016 - isSide * 0.005 - whorlBack * 0.004;
+        const isFringe = smoothstep(0.055, 0.095, lz) * smoothstep(0.325, 0.348, ly);
+        length = (mixNum(0.040, 0.060, isTop) + g.rand3 * 0.014 - isSide * 0.005 - whorlBack * 0.004) * (1.0 - isFringe * 0.34);
         rootOffset = 0.0018;
-        gravWeight = 0.30 + isSide * 0.36 + whorlBack * 0.40;
-        hugStrength = 0.80;
+        gravWeight = 0.28 + isSide * 0.36 + whorlBack * 0.40 - isFringe * 0.12;
+        hugStrength = 0.82;
         minPad = 0.0034;
-        loft = mixNum(0.002, 0.0065, isTop) + g.rand2 * 0.0025;
-        // Coherent forward-and-down crown sweep (zero star-shaped whorl gap!)
+        loft = mixNum(0.002, 0.0065, isTop) + g.rand2 * 0.0022;
+        // Coherent forward-and-down crown sweep (zero star-shaped whorl gap, fringe stays above brows!)
         flowDir.set(
-          lx * 0.65 + isTop * 0.28 + spreadX * 0.22,
-          isTop * 0.07 - whorlBack * 0.72 - isSide * 0.64 + spreadY * 0.10,
-          isTop * 0.62 + isFront * 0.24 - whorlBack * 0.78
+          lx * 0.65 + isTop * 0.28 + spreadX * 0.20,
+          isTop * 0.08 + isFringe * 0.12 - whorlBack * 0.72 - isSide * 0.64 + spreadY * 0.08,
+          isTop * 0.62 + isFront * 0.22 - whorlBack * 0.78
         );
       } else if (style === 'sweptBack') {
         length = mixNum(0.058, 0.098, isTop) + g.rand3 * 0.020 - isSide * 0.010;
@@ -1826,8 +1827,11 @@ export function createHairSystem(argA, argB) {
       if (g.verts.length < 2) continue;
       const numClumps = g.upper ? 14 : 9;
       for (let i = 0; i < g.count; i++) {
-        const uBase = 0.05 + (i / Math.max(1, g.count - 1)) * 0.90;
-        const u = clamp(uBase + (rng() - 0.5) * 0.012, 0.03, 0.97);
+        // Shift lash span past inner tear-duct caruncle so no dark lash cluster builds up at the eye corner
+        const uStart = g.upper ? 0.15 : 0.19;
+        const uEnd = g.upper ? 0.95 : 0.93;
+        const uBase = uStart + (i / Math.max(1, g.count - 1)) * (uEnd - uStart);
+        const u = clamp(uBase + (rng() - 0.5) * 0.010, uStart - 0.01, uEnd + 0.01);
         // Subtle natural micro-clumping toward nearest lash tip group
         const clumpPos = u * numClumps;
         const clumpBias = (Math.floor(clumpPos) + 0.5 - clumpPos) * 0.14;
@@ -1891,9 +1895,12 @@ export function createHairSystem(argA, argB) {
       hasAnchorSphere = true;
       const al = anchors.eyeCenters.left;
       const ar = anchors.eyeCenters.right;
-      tmpEyeL1.set(al[0], al[1], al[2]).applyMatrix4(headMatrix);
-      tmpEyeR1.set(ar[0], ar[1], ar[2]).applyMatrix4(headMatrix);
-      anchorMinR = (anchors.eyeCenters.radius ?? FALLBACK_EYE_RADIUS) + EYE_CLEARANCE_PAD;
+      const lc = al.center || al;
+      const rc = ar.center || ar;
+      tmpEyeL1.set(lc[0], lc[1], lc[2]).applyMatrix4(headMatrix);
+      tmpEyeR1.set(rc[0], rc[1], rc[2]).applyMatrix4(headMatrix);
+      const lr = Number.isFinite(al.radius) ? al.radius : (anchors.eyeCenters.radius ?? FALLBACK_EYE_RADIUS);
+      anchorMinR = lr + EYE_CLEARANCE_PAD;
     }
 
     let hasLiveSphere = false;
@@ -1954,15 +1961,16 @@ export function createHairSystem(argA, argB) {
       const outSweep = ls.signX * (mixNum(-0.16, 0.72, ls.u) + ls.rSweep);
       const vBase = c * LASH_VERTS;
 
-      // Anchor root on OUTER eyelid margin (+1.2 mm forward / along lid normal!)
+      // Anchor root on OUTER eyelid margin (+1.2 mm forward / along lid normal; extra lift on upper lid so 0 cornea overlap!)
       tmpA.copy(fwdDir).lerp(nRoot, 0.35).normalize();
-      pCur.copy(pRoot).addScaledVector(tmpA, 0.0012);
+      pCur.copy(pRoot).addScaledVector(tmpA, ls.upper ? 0.0015 : 0.0012);
+      if (ls.upper) pCur.addScaledVector(upDir, 0.0005);
 
       for (let s = 0; s <= LASH_SEGMENTS; s++) {
         const t = s / LASH_SEGMENTS;
         if (s > 0) {
-          const baseUp = ls.upper ? mixNum(0.10, -0.56, blink) : -0.34;
-          const curlUp = ls.upper ? (1.0 - blink) * (t * t * 0.88 * ls.rCurl) : -(t * 0.34);
+          const baseUp = ls.upper ? mixNum(0.28, -0.52, blink) : -0.34;
+          const curlUp = ls.upper ? (1.0 - blink) * (t * t * 0.92 * ls.rCurl) : -(t * 0.34);
           tangent.copy(fwdDir)
             .addScaledVector(upDir, baseUp + curlUp)
             .addScaledVector(rightDir, outSweep * (0.62 + 0.38 * t))
@@ -1970,7 +1978,7 @@ export function createHairSystem(argA, argB) {
           pCur.addScaledVector(tangent, stepLen);
         } else {
           tangent.copy(fwdDir)
-            .addScaledVector(upDir, ls.upper ? mixNum(0.10, -0.56, blink) : -0.34)
+            .addScaledVector(upDir, ls.upper ? mixNum(0.28, -0.52, blink) : -0.34)
             .addScaledVector(rightDir, outSweep * 0.62)
             .normalize();
         }

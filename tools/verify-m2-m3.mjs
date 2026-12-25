@@ -225,6 +225,30 @@ async function run() {
     assert(badCam.isError === true, 'mcp_rejects_unknown_camera');
     const badExpr = await mcpClient.callTool({ name: 'set_expressions', arguments: { weights: { fake_expr: 0.5 } } });
     assert(badExpr.isError === true, 'mcp_rejects_unknown_expression');
+    const badApprKey = await mcpClient.callTool({ name: 'set_appearance', arguments: { fakeKey: 1 } });
+    assert(badApprKey.isError === true, 'mcp_rejects_unknown_appearance_key');
+    const badBirthmark = await mcpClient.callTool({ name: 'set_appearance', arguments: { birthmark: 'invalidMark' } });
+    assert(badBirthmark.isError === true, 'mcp_rejects_invalid_birthmark');
+
+    // Valid set_hair contract check (regression test for Object.keys(HAIR_STYLES) bug!)
+    const setHairValid = parseToolJson(await mcpClient.callTool({
+      name: 'set_hair',
+      arguments: { style: 'shortTextured', browStyle: 'arched', beardStyle: 'shortBoxed' },
+    }));
+    assert(
+      setHairValid?.hair?.style === 'shortTextured' &&
+      setHairValid?.hair?.browStyle === 'arched' &&
+      setHairValid?.hair?.beardStyle === 'shortBoxed',
+      'mcp_set_hair_valid_styles',
+    );
+    const setHairBald = parseToolJson(await mcpClient.callTool({
+      name: 'set_hair',
+      arguments: { style: 'bald', browStyle: 'natural', beardStyle: 'none' },
+    }));
+    assert(
+      setHairBald?.hair?.style === 'bald' && setHairBald?.hair?.beardStyle === 'none',
+      'mcp_set_hair_bald_none',
+    );
 
     // Valid render_image
     const renderBuf = Buffer.from(
@@ -320,12 +344,12 @@ async function run() {
     }
 
     async function resetToNeutral() {
-      await mcpClient.callTool({ name: 'set_identity', arguments: { sliders: {}, reset: true } });
-      await mcpClient.callTool({
+      parseToolJson(await mcpClient.callTool({ name: 'set_identity', arguments: { sliders: {}, reset: true } }));
+      parseToolJson(await mcpClient.callTool({
         name: 'set_appearance',
         arguments: { skinTone: '#e8c4b0', skinWarmth: 0, freckles: 0, wrinkles: 0, blush: 0, lipColor: '#b97876', eyeColor: '#6d94ba' },
-      });
-      await mcpClient.callTool({ name: 'set_hair', arguments: { style: 'bald', beardStyle: 'none' } });
+      }));
+      parseToolJson(await mcpClient.callTool({ name: 'set_hair', arguments: { style: 'bald', beardStyle: 'none' } }));
     }
 
     // -------------------------------------------------------------------------
@@ -403,7 +427,7 @@ async function run() {
       assert(cheekDist3 < neutralCheekDist, `m2_${pid}_cheek_rgb_closer_to_target`, `${cheekDist3.toFixed(1)} < ${neutralCheekDist.toFixed(1)}`);
 
       // Verify apply_preset clears photo albedo (#4)
-      await mcpClient.callTool({ name: 'apply_preset', arguments: { id: 'nordicStudio' } });
+      parseToolJson(await mcpClient.callTool({ name: 'apply_preset', arguments: { id: 'nordicStudio' } }));
       const afterPreset = parseToolJson(await mcpClient.callTool({ name: 'get_state', arguments: {} }));
       assert(afterPreset.photo.hasAlbedo === false, `m2_${pid}_preset_clears_photo_albedo`);
 
@@ -446,19 +470,19 @@ async function run() {
         console.log(`  INFO  Using cached PD portrait ${openFacePath}`);
       }
 
+      // Test uncropped original NASA PD portrait directly (exercises MediaPipe crop-retry fallback!)
       const rawJpegB64 = fs.readFileSync(openFacePath).toString('base64');
-      const realDataUrl = await page.evaluate(async (b64) => {
+      const realUncroppedDataUrl = `data:image/jpeg;base64,${rawJpegB64}`;
+      const realPreviewDataUrl = await page.evaluate(async (b64) => {
         const img = new Image();
         img.src = `data:image/jpeg;base64,${b64}`;
         await new Promise((res, rej) => { img.onload = res; img.onerror = rej; });
-        // Crop to head-and-shoulders close-up so the face fills ~55% of the frame
-        const sq = Math.round(Math.min(img.width, img.height) * 0.36);
+        const sq = Math.round(Math.min(img.width, img.height) * 0.42);
         const sx = Math.max(0, Math.round(img.width * 0.50 - sq * 0.52));
-        const sy = Math.max(0, Math.round(img.height * 0.095));
+        const sy = Math.max(0, Math.round(img.height * 0.08));
         const c = document.createElement('canvas');
         c.width = 512; c.height = 512;
-        const ctx = c.getContext('2d');
-        ctx.drawImage(img, sx, sy, sq, sq, 0, 0, 512, 512);
+        c.getContext('2d').drawImage(img, sx, sy, sq, sq, 0, 0, 512, 512);
         return c.toDataURL('image/jpeg', 0.92);
       }, rawJpegB64);
 
@@ -466,15 +490,30 @@ async function run() {
       const neutRealCap = await sampleCurrentCheekRgb();
       await mcpClient.callTool({
         name: 'upload_photos',
-        arguments: { photos: [{ name: 'pd-real-face', viewHint: 'front', mimeType: 'image/jpeg', dataUrl: realDataUrl }], clearExisting: true },
+        arguments: { photos: [{ name: 'pd-real-face-uncropped', viewHint: 'front', mimeType: 'image/jpeg', dataUrl: realUncroppedDataUrl }], clearExisting: true },
       });
       const fitReal = parseToolJson(await mcpClient.callTool({ name: 'fit_avatar_from_photos', arguments: { applyAlbedo: true } }));
       const lfReal = fitReal.lastFit;
-      console.log(`  INFO  realFace [1-view]: status=${lfReal.quality?.status} err=${lfReal.normalizedError} sat=${lfReal.saturatedCount} cov=${((lfReal.coverage || 0) * 100).toFixed(1)}%`);
-      assert(lfReal.quality?.status !== 'rejected', 'm2_real_pd_photo_accepted', JSON.stringify(lfReal.quality));
+      console.log(`  INFO  realFace-uncropped [1-view]: status=${lfReal.quality?.status} err=${lfReal.normalizedError} sat=${lfReal.saturatedCount} cov=${((lfReal.coverage || 0) * 100).toFixed(1)}% warnings=${JSON.stringify(lfReal.quality?.warnings || [])}`);
+      assert(lfReal.quality?.status === 'warn', 'm2_real_pd_uncropped_warns_smile', JSON.stringify(lfReal.quality));
+      assert((lfReal.quality?.warnings || []).some((w) => /smile|expression/i.test(w)), 'm2_real_pd_smile_warning_present', JSON.stringify(lfReal.quality?.warnings));
       assert((lfReal.coverage || 0) > 0.35, 'm2_real_pd_photo_coverage_gt_35pct', `${((lfReal.coverage || 0) * 100).toFixed(1)}%`);
 
+      // Compare fitted cheek RGB against sampled photo cheek skin color (prevents dark-brown crush!)
+      const photoCheekRgb = await page.evaluate(async () => {
+        const s = window.__avatarStudio;
+        const p = s.getPhotoFitState();
+        const hex = p.lastFit?.appearance?.cheekColor || null;
+        if (!hex) return null;
+        return [parseInt(hex.slice(1, 3), 16), parseInt(hex.slice(3, 5), 16), parseInt(hex.slice(5, 7), 16)];
+      });
       const realFitFront = await sampleCurrentCheekRgb();
+      assert(Array.isArray(photoCheekRgb), 'm2_real_pd_sampled_cheek_color_available');
+      if (photoCheekRgb) {
+        const cheekDelta = rgbDist(realFitFront.cheekRgb, photoCheekRgb);
+        console.log(`  INFO  realFace cheek RGB: photo=${photoCheekRgb.map(Math.round).join(',')} fitted=${realFitFront.cheekRgb.map(Math.round).join(',')} dist=${cheekDelta.toFixed(1)}`);
+        assert(cheekDelta <= 35, 'm2_real_pd_cheek_rgb_not_crushed_dark', `dist=${cheekDelta.toFixed(1)} (<=35), photo=${photoCheekRgb.map(Math.round)} fitted=${realFitFront.cheekRgb.map(Math.round)}`);
+      }
       const realFit3q = await page.evaluate(async () => {
         const s = window.__avatarStudio;
         s.setCamera('threeQuarterL', true);
@@ -492,7 +531,7 @@ async function run() {
 
       realFaceRow = {
         label: 'PD Real Photo (Hoshide)',
-        targetUrl: realDataUrl,
+        targetUrl: realPreviewDataUrl,
         neutralUrl: neutRealCap.dataUrl,
         fit1Url: realFitFront.dataUrl,
         fit3Url: realFit3q,
@@ -505,10 +544,72 @@ async function run() {
         saturatedCount: lfReal.saturatedCount,
         coverage: lfReal.coverage,
         landmarksUsed: lfReal.landmarksUsed,
+        photoCheekRgb,
+        fittedCheekRgb: realFitFront.cheekRgb.map((v) => Math.round(v)),
       };
     } catch (err) {
       console.warn(`  WARN  Skipping real PD portrait check (download/runtime issue): ${err.message}`);
     }
+
+    // -------------------------------------------------------------------------
+    // M2: Smiling preset warning gate check (nordicStudio + warmSmile)
+    // -------------------------------------------------------------------------
+    console.log('\n[M2] Testing smile detection quality warning (nordicStudio + warmSmile)...');
+    const smilePhoto = await page.evaluate(async () => {
+      const s = window.__avatarStudio;
+      s.applyPreset('nordicStudio');
+      s.setAsymmetry?.({ asymmetry: 0 });
+      s.setLiveAnimation(false);
+      s.setExpressionPreset('warmSmile');
+      s.setGaze(0, 0);
+      s.setCamera('face', true);
+      s.renderFrames(2);
+      const url = s.snapshotDataURL();
+      const img = new Image();
+      img.src = url;
+      await new Promise((r) => { img.onload = r; });
+      const sq = Math.min(img.width, img.height);
+      const c = document.createElement('canvas');
+      c.width = 512; c.height = 512;
+      c.getContext('2d').drawImage(img, (img.width - sq) * 0.5, (img.height - sq) * 0.5, sq, sq, 0, 0, 512, 512);
+      return { name: 'nordic-warmSmile', viewHint: 'front', mimeType: 'image/png', dataUrl: c.toDataURL('image/png') };
+    });
+    await page.evaluate(() => window.__avatarStudio.setExpressionPreset('neutral'));
+    await resetToNeutral();
+    await mcpClient.callTool({
+      name: 'upload_photos',
+      arguments: { photos: [smilePhoto], clearExisting: true },
+    });
+    const fitSmile = parseToolJson(await mcpClient.callTool({ name: 'fit_avatar_from_photos', arguments: { applyAlbedo: true } }));
+    const lfSmile = fitSmile.lastFit;
+    console.log(`  INFO  warmSmile [1-view]: status=${lfSmile.quality?.status} warnings=${JSON.stringify(lfSmile.quality?.warnings || [])}`);
+    assert(lfSmile.quality?.status === 'warn', 'm2_smile_quality_gate_warns', JSON.stringify(lfSmile.quality));
+    assert((lfSmile.quality?.warnings || []).some((w) => /smile|expression/i.test(w)), 'm2_smile_warning_message_present', JSON.stringify(lfSmile.quality?.warnings));
+
+    // -------------------------------------------------------------------------
+    // M2: Bearded/wrinkled subject check (silverSage: must beat neutral OR warn!)
+    // -------------------------------------------------------------------------
+    console.log('\n[M2] Testing bearded/wrinkled subject (silverSage, 3-view landmark-free)...');
+    const sagePreset = AVATAR_PRESETS.find((p) => p.id === 'silverSage');
+    const sageTargetPos = deformCanonical(sagePreset.identity || {});
+    const sageNeutralRms = alignedFaceVertexRmsMm(sageTargetPos, basePos, faceVertIndices);
+    const sageCaptured = await captureViewsAndCheek('silverSage');
+    await resetToNeutral();
+    await mcpClient.callTool({
+      name: 'upload_photos',
+      arguments: { photos: sageCaptured.views, clearExisting: true },
+    });
+    const fitSage = parseToolJson(await mcpClient.callTool({ name: 'fit_avatar_from_photos', arguments: { applyAlbedo: true } }));
+    const lfSage = fitSage.lastFit;
+    const sageRms3 = lfSage.quality?.status !== 'rejected'
+      ? alignedFaceVertexRmsMm(sageTargetPos, deformCanonical(lfSage.sliders || {}), faceVertIndices)
+      : Infinity;
+    console.log(`  INFO  silverSage [3-view]: status=${lfSage.quality?.status} err=${lfSage.normalizedError} sat=${lfSage.saturatedCount} rms=${sageRms3.toFixed(2)}mm (neutral ${sageNeutralRms.toFixed(2)}mm) warnings=${JSON.stringify(lfSage.quality?.warnings || [])}`);
+    assert(
+      sageRms3 < sageNeutralRms || lfSage.quality?.status === 'warn',
+      'm2_silverSage_beats_neutral_or_warns',
+      `rms=${sageRms3.toFixed(2)}mm vs neutral=${sageNeutralRms.toFixed(2)}mm, status=${lfSage.quality?.status}`,
+    );
 
     // Verify clearPhotos clears photo albedo (#4)
     await page.evaluate(() => {

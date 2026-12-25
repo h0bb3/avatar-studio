@@ -122,7 +122,7 @@ export async function getFaceLandmarker(options = {}) {
       minFaceDetectionConfidence: options.minFaceDetectionConfidence ?? 0.45,
       minFacePresenceConfidence: options.minFacePresenceConfidence ?? 0.45,
       minTrackingConfidence: 0.45,
-      outputFaceBlendshapes: false,
+      outputFaceBlendshapes: true,
       outputFacialTransformationMatrixes: true,
     });
   })().catch((err) => {
@@ -345,8 +345,38 @@ export async function detectFace(input, options = {}) {
 
   const landmarker = await getFaceLandmarker(options);
   const canvas = imageDataToCanvas(imageData);
-  const mpResult = landmarker.detect(canvas);
-  const face = mpResult?.faceLandmarks?.[0];
+  let mpResult = landmarker.detect(canvas);
+  let face = mpResult?.faceLandmarks?.[0];
+  let cropRect = { x: 0, y: 0, w: 1, h: 1 };
+
+  // Half-body portraits can place the face too small for single-pass detection;
+  // retry on 3 overlapping portrait crops and map landmarks back into full-image pixel space.
+  if (!face || face.length < 468) {
+    const retryCrops = [
+      [0.175, 0.0, 0.65, 0.65],
+      [0.25, 0.02, 0.50, 0.50],
+      [0.20, 0.15, 0.60, 0.60],
+    ];
+    for (const [cx, cy, cw, ch] of retryCrops) {
+      const sx = Math.max(0, Math.round(cx * width));
+      const sy = Math.max(0, Math.round(cy * height));
+      const sw = Math.max(1, Math.min(width - sx, Math.round(cw * width)));
+      const sh = Math.max(1, Math.min(height - sy, Math.round(ch * height)));
+      const cropCanvas = document.createElement('canvas');
+      cropCanvas.width = sw;
+      cropCanvas.height = sh;
+      cropCanvas.getContext('2d').drawImage(canvas, sx, sy, sw, sh, 0, 0, sw, sh);
+      const retryResult = landmarker.detect(cropCanvas);
+      const retryFace = retryResult?.faceLandmarks?.[0];
+      if (retryFace && retryFace.length >= 468) {
+        mpResult = retryResult;
+        face = retryFace;
+        cropRect = { x: sx / width, y: sy / height, w: sw / width, h: sh / height };
+        break;
+      }
+    }
+  }
+
   if (!face || face.length < 468) {
     return {
       detected: false,
@@ -363,6 +393,18 @@ export async function detectFace(input, options = {}) {
 
   const mat = mpResult?.facialTransformationMatrixes?.[0]?.data;
   const matYaw = yawFromMatrix(mat);
+  const blendCats = mpResult?.faceBlendshapes?.[0]?.categories || [];
+  let smileL = 0;
+  let smileR = 0;
+  let jawOpen = 0;
+  for (const cat of blendCats) {
+    if (cat.categoryName === 'mouthSmileLeft') smileL = cat.score || 0;
+    else if (cat.categoryName === 'mouthSmileRight') smileR = cat.score || 0;
+    else if (cat.categoryName === 'jawOpen') jawOpen = cat.score || 0;
+  }
+  const smileScore = 0.5 * (smileL + smileR);
+  const hasExpression = smileScore > 0.35 || jawOpen > 0.14;
+  const exprDampRegions = new Set(['mouth', 'cheek', 'jaw']);
   const preliminaryLm = [];
   for (const [name, indices] of Object.entries(MEDIAPIPE_TO_GNM)) {
     let sx = 0;
@@ -371,8 +413,8 @@ export async function detectFace(input, options = {}) {
     for (const idx of indices) {
       const pt = face[idx];
       if (!pt || !Number.isFinite(pt.x) || !Number.isFinite(pt.y)) continue;
-      sx += pt.x * width;
-      sy += pt.y * height;
+      sx += (cropRect.x + pt.x * cropRect.w) * width;
+      sy += (cropRect.y + pt.y * cropRect.h) * height;
       c++;
     }
     if (!c) continue;
@@ -410,6 +452,10 @@ export async function detectFace(input, options = {}) {
       // MediaPipe silhouette points (352/123/397/172/365/136/389/162) shift with yaw
       w *= 0.35;
     }
+    // Down-weight smile/open-mouth-affected landmarks so expressions don't warp neutral resting shape
+    if (hasExpression && exprDampRegions.has(def?.region)) {
+      w *= 0.25;
+    }
     landmarks2D.push({
       name: pt.name,
       x: clamp(pt.x, -width * 0.25, width * 1.25),
@@ -434,6 +480,10 @@ export async function detectFace(input, options = {}) {
     height,
     source: 'mediapipe',
     rawCount: face.length,
+    expressions: {
+      smileScore: Number(smileScore.toFixed(3)),
+      jawOpen: Number(jawOpen.toFixed(3)),
+    },
     viewHint: options.viewHint || 'auto',
   };
 }

@@ -5,7 +5,22 @@
  */
 
 const ANGLE_RAD_TO_DEG = 180 / Math.PI;
-const MAX_BASE64_GLB_BYTES = 24 * 1024 * 1024;
+// 23 MiB raw base64-encodes to ~30.7 MiB, safely under the 32 MB WS/HTTP relay envelope cap.
+const MAX_BASE64_GLB_BYTES = 23 * 1024 * 1024;
+const VALID_APPEARANCE_KEYS = new Set([
+  'skinTone', 'undertone', 'skinWarmth', 'skinVariation', 'freckles', 'poreStrength',
+  'roughness', 'skinRoughness', 'sssStrength', 'wrinkles',
+  'skinRedness', 'underEyeShadow', 'moles', 'blemishes', 'ageSpots', 'skinSeed',
+  'birthmark', 'birthmarkStrength', 'skinMarks',
+  'stubble', 'stubbleColor',
+  'lipColor', 'lipStrength', 'lipOpacity', 'lipGloss',
+  'blush', 'blushColor',
+  'eyeColor', 'eyeHue', 'irisDetail', 'eyeDetail', 'limbalRing', 'pupilSize', 'scleraBrightness',
+  'browColor', 'makeupEye', 'eyeshadow', 'eyeshadowColor', 'eyeliner',
+  'pedestalColor', 'collarColor',
+]);
+const VALID_BIRTHMARKS = new Set(['none', 'cafeAuLait', 'portWine', 'cheekPatch', 'foreheadMark']);
+const VALID_UNDERTONES = new Set(['warm', 'neutral', 'cool', 'olive']);
 const VALID_CAMERA_ALIASES = new Set([
   'default',
   'bust',
@@ -166,7 +181,18 @@ export function createToolRunner(studio) {
         }
 
         case 'set_appearance': {
+          for (const k of Object.keys(args || {})) {
+            if (!VALID_APPEARANCE_KEYS.has(k)) {
+              return { ok: false, error: `Unknown appearance key "${k}".` };
+            }
+          }
           const normalized = normalizeAppearanceArgs(args);
+          if (normalized.birthmark !== undefined && !VALID_BIRTHMARKS.has(normalized.birthmark)) {
+            return { ok: false, error: `Invalid birthmark "${normalized.birthmark}". Valid: ${[...VALID_BIRTHMARKS].join(', ')}` };
+          }
+          if (normalized.undertone !== undefined && !VALID_UNDERTONES.has(normalized.undertone)) {
+            return { ok: false, error: `Invalid undertone "${normalized.undertone}". Valid: ${[...VALID_UNDERTONES].join(', ')}` };
+          }
           studio.setAppearance(normalized);
           studio.renderNow();
           return {
@@ -349,7 +375,13 @@ export function createToolRunner(studio) {
           const download = args.download !== false;
           const includeBase64 = Boolean(args.includeBase64);
           const filename = args.filename ? String(args.filename) : `avatar-studio-${studio.getPresetId() || 'custom'}.glb`;
-          const glb = await studio.exportGLBBytes({ includeMorphs, download, includeBase64, filename });
+          const glb = await studio.exportGLBBytes({
+            includeMorphs,
+            download,
+            includeBase64,
+            maxBase64Bytes: MAX_BASE64_GLB_BYTES,
+            filename,
+          });
           const out = {
             filename,
             mimeType: 'model/gltf-binary',
@@ -362,7 +394,7 @@ export function createToolRunner(studio) {
             if (glb.byteLength > MAX_BASE64_GLB_BYTES) {
               return {
                 ok: false,
-                error: `GLB size (${(glb.byteLength / 1048576).toFixed(1)} MB) exceeds 24 MB inline base64 cap; retry with includeMorphs: false or download: true.`,
+                error: `GLB size (${(glb.byteLength / 1048576).toFixed(1)} MB) exceeds 23 MB inline base64 cap; retry with includeMorphs: false or download: true.`,
               };
             }
             out.base64 = glb.base64;
