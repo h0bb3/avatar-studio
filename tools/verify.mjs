@@ -590,34 +590,67 @@ async function main() {
     await renderCompositeGrid(page, angleTiles, 'Avatar Studio — Hair Profile & Back Audit', hairAnglesPath, 2, 480, 360);
     screenshots.push(hairAnglesPath);
 
-    // Crown bare-scalp pixel check on shortTextured back view
-    const crownSkinCheck = await page.evaluate(async (src) => {
-      const img = new Image();
-      await new Promise((res, rej) => { img.onload = res; img.onerror = rej; img.src = src; });
-      const w = 320;
-      const h = 240;
-      const c = document.createElement('canvas');
-      c.width = w;
-      c.height = h;
-      const ctx = c.getContext('2d');
-      ctx.drawImage(img, 0, 0, w, h);
-      const d = ctx.getImageData(0, 0, w, h).data;
-      let total = 0;
-      let paleSkin = 0;
-      for (let y = Math.floor(h * 0.16); y < Math.floor(h * 0.34); y++) {
-        for (let x = Math.floor(w * 0.38); x < Math.floor(w * 0.62); x++) {
-          const i = (y * w + x) * 4;
-          const r = d[i], g = d[i + 1], b = d[i + 2];
-          // Exclude dark studio slate background (b > r + 10)
-          if (b > r + 8 && r < 90) continue;
-          total++;
-          // Pale exposed skin (warm & bright vs dark espresso hair)
-          if (r > 135 && g > 95 && r > g + 15 && g > b + 12) paleSkin++;
+    // Native-resolution Magenta-Scalp Crown Audit on DEFAULT nordicStudio shortTextured (front, profileL, back)
+    const magentaAudit = {};
+    for (const [camKey, roi] of [
+      ['bust', { x0: 0.30, x1: 0.70, y0: 0.10, y1: 0.32 }],
+      ['profileL', { x0: 0.30, x1: 0.72, y0: 0.10, y1: 0.36 }],
+      ['back', { x0: 0.30, x1: 0.70, y0: 0.12, y1: 0.36 }],
+    ]) {
+      const pair = await page.evaluate((ck) => {
+        window.__avatarStudio.applyPreset('nordicStudio');
+        window.__avatarStudio.setExpressionPreset('neutral');
+        window.__avatarStudio.setCamera(ck, true);
+        window.__avatarStudio.setDebugScalpMagenta(false);
+        window.__avatarStudio.renderFrames(3);
+        const normal = window.__avatarStudio.snapshotDataURL();
+        window.__avatarStudio.setDebugScalpMagenta(true);
+        window.__avatarStudio.renderFrames(3);
+        const mag = window.__avatarStudio.snapshotDataURL();
+        window.__avatarStudio.setDebugScalpMagenta(false);
+        window.__avatarStudio.renderFrames(1);
+        return { normal, mag };
+      }, camKey);
+      const statsM = await page.evaluate(async ({ normal, mag, r }) => {
+        const load = (src) => new Promise((res, rej) => { const im = new Image(); im.onload = () => res(im); im.onerror = rej; im.src = src; });
+        const [iN, iM] = await Promise.all([load(normal), load(mag)]);
+        const W = iM.width, H = iM.height;
+        const cM = document.createElement('canvas'); cM.width = W; cM.height = H;
+        const xM = cM.getContext('2d'); xM.drawImage(iM, 0, 0);
+        const dM = xM.getImageData(0, 0, W, H).data;
+        const cN = document.createElement('canvas'); cN.width = W; cN.height = H;
+        const xN = cN.getContext('2d'); xN.drawImage(iN, 0, 0);
+        const dN = xN.getImageData(0, 0, W, H).data;
+        let magPx = 0, roiTotal = 0, lumaSum = 0;
+        const x0 = Math.floor(W * r.x0), x1 = Math.floor(W * r.x1);
+        const y0 = Math.floor(H * r.y0), y1 = Math.floor(H * r.y1);
+        for (let y = y0; y < y1; y++) {
+          for (let x = x0; x < x1; x++) {
+            const i = (y * W + x) * 4;
+            roiTotal++;
+            const dr = dM[i] - dM[i + 1];
+            const db = dM[i + 2] - dM[i + 1];
+            const nDiff = Math.abs(dM[i] - dN[i]) + Math.abs(dM[i + 2] - dN[i + 2]);
+            if (dr > 90 && db > 90 && nDiff > 60) {
+              magPx++;
+              lumaSum += 0.2126 * dN[i] + 0.7152 * dN[i + 1] + 0.0722 * dN[i + 2];
+            }
+          }
         }
-      }
-      return { paleSkinRatio: Number((paleSkin / Math.max(1, total)).toFixed(4)), paleSkin, total };
-    }, shortTexturedBackUrl);
-    assertCheck('short_textured_crown_coverage', crownSkinCheck.paleSkinRatio < 0.08, crownSkinCheck);
+        return {
+          exposedPixels: magPx,
+          roiTotal,
+          exposedRatio: Number((magPx / Math.max(1, roiTotal)).toFixed(4)),
+          meanExposedLuma: magPx > 0 ? Number((lumaSum / magPx).toFixed(2)) : 0,
+          width: W,
+          height: H,
+        };
+      }, { normal: pair.normal, mag: pair.mag, r: roi });
+      magentaAudit[camKey] = statsM;
+    }
+    const maxCrownRatio = Math.max(magentaAudit.bust.exposedRatio, magentaAudit.profileL.exposedRatio, magentaAudit.back.exposedRatio);
+    const maxExposedLuma = Math.max(magentaAudit.bust.meanExposedLuma, magentaAudit.profileL.meanExposedLuma, magentaAudit.back.meanExposedLuma);
+    assertCheck('short_textured_crown_coverage', maxCrownRatio < 0.06 && maxExposedLuma < 85, { ...magentaAudit, maxCrownRatio, maxExposedLuma });
 
     // 9. NEW: Desktop 3x3 Hairstyles Grid (ALL 9 hairstyles)
     const hairSpecs = [
@@ -690,8 +723,22 @@ async function main() {
       }
       beardTiles.push({ label: bs.label, dataUrl: res.dataUrl });
     }
+    // Add 3rd row: profileL views of Stubble, Short Boxed & Full Beard
+    for (const bs of [
+      { id: 'stubble', label: 'Stubble (Profile)' },
+      { id: 'shortBoxed', label: 'Short Boxed (Profile)' },
+      { id: 'fullBeard', label: 'Full Beard (Profile)' },
+    ]) {
+      const dataUrl = await page.evaluate((id) => {
+        window.__avatarStudio.setCamera('profileL', true);
+        window.__avatarStudio.setHair({ beardStyle: id });
+        window.__avatarStudio.renderFrames(3);
+        return window.__avatarStudio.snapshotDataURL();
+      }, bs.id);
+      beardTiles.push({ label: bs.label, dataUrl });
+    }
     const beardGridPath = path.join(OUT_DIR, 'desktop-beards-grid.png');
-    await renderCompositeGrid(page, beardTiles, 'Avatar Studio — All 6 Beard Styles', beardGridPath, 3, 480, 360);
+    await renderCompositeGrid(page, beardTiles, 'Avatar Studio — All 6 Beard Styles + Profile Row', beardGridPath, 3, 480, 360);
     screenshots.push(beardGridPath);
 
     const stubbleDiff = await computeImageDiff(page, beardNoneUrl, beardStubbleUrl);

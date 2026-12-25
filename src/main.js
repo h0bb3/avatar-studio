@@ -575,7 +575,7 @@ async function init() {
         hs.style === 'buzz'
           ? Math.max(0.82, Math.min(1.0, (hs.density ?? 1.0) * 0.92))
           : 0.0,
-      hairlineTint: hs.style === 'bald' || hs.style === 'buzz' ? 0.0 : 0.88,
+      hairlineTint: hs.style === 'bald' || hs.style === 'buzz' ? 0.0 : 1.0,
     };
   }
 
@@ -1105,6 +1105,10 @@ async function init() {
       renderFrameNow(0);
     },
     getEyeForwardVectors: () => gnmModel.getEyeForwardVectors?.(),
+    setDebugScalpMagenta: (enabled) => {
+      state.appearance.debugScalpMagenta = Boolean(enabled);
+      renderFrameNow(0);
+    },
     getHairState: () => ({ ...state.hair }),
     getAppearanceState: () => ({ ...state.appearance }),
     exportGLBBytes: async () => {

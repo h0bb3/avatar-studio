@@ -113,6 +113,7 @@ export function createSkinMaterial(textures = {}, opts = {}) {
     uBrowTint: { value: 0.52 },
     uBrowColor: { value: new THREE.Color('#34251d') },
     uHairlineTint: { value: 0.0 },
+    uDebugScalpMagenta: { value: 0.0 },
     uHairColor: { value: new THREE.Color('#2d221a') },
     uHairGray: { value: 0.0 },
     uBuzzStrength: { value: 0.0 },
@@ -160,7 +161,7 @@ export function createSkinMaterial(textures = {}, opts = {}) {
     envMapIntensity: 0.66,
   });
 
-  material.customProgramCacheKey = () => 'avatar-studio-skin-v5';
+  material.customProgramCacheKey = () => 'avatar-studio-skin-v6';
 
   material.onBeforeCompile = (shader) => {
     Object.assign(shader.uniforms, uniforms);
@@ -213,6 +214,7 @@ export function createSkinMaterial(textures = {}, opts = {}) {
         uniform float uBrowTint;
         uniform vec3 uBrowColor;
         uniform float uHairlineTint;
+        uniform float uDebugScalpMagenta;
         uniform vec3 uHairColor;
         uniform float uHairGray;
         uniform float uBuzzStrength;
@@ -448,9 +450,14 @@ export function createSkinMaterial(textures = {}, opts = {}) {
         vec3 effHairCol = mix(uHairColor, grayHairCol, clamp(uHairGray, 0.0, 1.0));
 
         float scalpRootMask = max(hMask.r, hMask.g * 0.92) * (1.0 - mouthSockMask);
-        if (uHairlineTint > 0.005 && scalpRootMask > 0.005) {
-          vec3 rootCol = mix(baseCol * 0.08, effHairCol * 0.34, 0.92);
-          baseCol = mix(baseCol, rootCol, scalpRootMask * clamp(uHairlineTint, 0.0, 1.0) * 0.95);
+        float scalpUnder = smoothstep(0.08, 0.58, scalpRootMask) * clamp(uHairlineTint, 0.0, 1.0);
+        if (scalpUnder > 0.005) {
+          float uNoise = 0.84 + 0.28 * follicle3D(vSkinRestPos, 560.0, 0.34, 0.16);
+          vec3 rootCol = effHairCol * 0.26 * uNoise;
+          if (uDebugScalpMagenta > 0.5) {
+            rootCol = vec3(1.0, 0.0, 1.0);
+          }
+          baseCol = mix(baseCol, rootCol, scalpUnder);
         }
 
         float buzzMask = hMask.g * (1.0 - mouthSockMask);
@@ -578,12 +585,21 @@ export function createSkinMaterial(textures = {}, opts = {}) {
           float mouthCc = smoothstep(0.12, 0.78, vMouthSock);
           vec4 hMaskCc = texture2D(uHairlineMask, vSkinUv);
           float nostrilCc = smoothstep(0.06, 0.55, hMaskCc.b);
+          float scalpUnderCc = smoothstep(0.08, 0.58, max(hMaskCc.r, hMaskCc.g * 0.92) * (1.0 - mouthCc)) * clamp(uHairlineTint, 0.0, 1.0);
           float lipGlossMask = texture2D(uSkinMasks, vSkinUv).r * (1.0 - mouthCc);
           float buzzCc = smoothstep(0.08, 0.85, hMaskCc.g * (1.0 - mouthCc)) * clamp(uBuzzStrength, 0.0, 1.0);
-          float skinCc = mix(0.012, 0.006, uSkinTone) * (1.0 - buzzCc * 0.90) * (1.0 - nostrilCc);
+          float skinCc = mix(0.012, 0.006, uSkinTone) * (1.0 - buzzCc * 0.90) * (1.0 - nostrilCc) * (1.0 - scalpUnderCc);
           material.clearcoat = mix(skinCc, mix(0.12, 0.85, uLipGloss), lipGlossMask);
           float targetCcRough = mix(0.58, mix(0.38, 0.09, uLipGloss), lipGlossMask);
           material.clearcoatRoughness = clamp(targetCcRough + geometryRoughness, 0.0525, 1.0);
+        #endif
+        #ifdef USE_SHEEN
+          {
+            float mouthSh = smoothstep(0.12, 0.78, vMouthSock);
+            vec4 hMaskSh = texture2D(uHairlineMask, vSkinUv);
+            float scalpUnderSh = smoothstep(0.08, 0.58, max(hMaskSh.r, hMaskSh.g * 0.92) * (1.0 - mouthSh)) * clamp(uHairlineTint, 0.0, 1.0);
+            material.sheenColor *= (1.0 - scalpUnderSh);
+          }
         #endif
         `
       )
@@ -630,13 +646,23 @@ export function createSkinMaterial(textures = {}, opts = {}) {
         #include <lights_fragment_end>
         {
           vec4 sMaskS = texture2D(uSkinMasks, vSkinUv);
-          float nostrilS = smoothstep(0.06, 0.55, texture2D(uHairlineMask, vSkinUv).b);
+          vec4 hMaskS = texture2D(uHairlineMask, vSkinUv);
+          float nostrilS = smoothstep(0.06, 0.55, hMaskS.b);
+          float mouthS = smoothstep(0.2, 0.85, vMouthSock);
+          float scalpUnderS = smoothstep(0.08, 0.58, max(hMaskS.r, hMaskS.g * 0.92) * (1.0 - mouthS)) * clamp(uHairlineTint, 0.0, 1.0);
           float headSssGate = smoothstep(0.198, 0.228, vSkinRestPos.y);
-          float sssScale = uSSS * (1.0 - smoothstep(0.2, 0.85, vMouthSock)) * headSssGate * (1.0 - nostrilS);
-          reflectedLight.directSpecular *= (1.0 - nostrilS);
-          reflectedLight.indirectSpecular *= (1.0 - nostrilS);
+          float sssScale = uSSS * (1.0 - mouthS) * headSssGate * (1.0 - nostrilS) * (1.0 - scalpUnderS);
+          reflectedLight.directSpecular *= (1.0 - nostrilS) * (1.0 - scalpUnderS * 0.90);
+          reflectedLight.indirectSpecular *= (1.0 - nostrilS) * (1.0 - scalpUnderS * 0.90);
           reflectedLight.directDiffuse *= mix(1.0, 0.18, nostrilS);
           reflectedLight.indirectDiffuse *= mix(1.0, 0.18, nostrilS);
+          if (uDebugScalpMagenta > 0.5 && scalpUnderS > 0.35) {
+            diffuseColor.rgb = vec3(1.0, 0.0, 1.0);
+            reflectedLight.directDiffuse = vec3(1.0, 0.0, 1.0);
+            reflectedLight.indirectDiffuse = vec3(0.0);
+            reflectedLight.directSpecular = vec3(0.0);
+            reflectedLight.indirectSpecular = vec3(0.0);
+          }
           float thickness = clamp(0.28 + sMaskS.b * 0.95, 0.0, 1.35);
 
           // View-space key light direction
@@ -709,6 +735,9 @@ export function createSkinMaterial(textures = {}, opts = {}) {
     }
     if (appearanceState.hairlineTint !== undefined) {
       uniforms.uHairlineTint.value = THREE.MathUtils.clamp(appearanceState.hairlineTint, 0, 1);
+    }
+    if (appearanceState.debugScalpMagenta !== undefined) {
+      uniforms.uDebugScalpMagenta.value = appearanceState.debugScalpMagenta ? 1.0 : 0.0;
     }
     if (appearanceState.buzzStrength !== undefined) {
       uniforms.uBuzzStrength.value = THREE.MathUtils.clamp(appearanceState.buzzStrength, 0, 1);

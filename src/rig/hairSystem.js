@@ -237,10 +237,12 @@ function makeHairCardMaterial(textures, opts = {}) {
 
         float exp1 = mix(82.0, 34.0, uRoughness);
         float exp2 = mix(40.0, 18.0, uRoughness);
-        float spec1 = kajiyaSpec(T1, V, L, exp1) * uSheen * 0.58 * (0.28 + 0.72 * wrap);
-        float spec2 = kajiyaSpec(T2, V, L, exp2) * uSheen * 0.34 * (0.24 + 0.76 * wrap);
-        vec3 specCol1 = mix(vec3(0.94, 0.90, 0.87), albedo * 1.35, 0.36);
-        vec3 specCol2 = mix(albedo * 1.45, vec3(0.88, 0.82, 0.76), 0.28);
+        // Damp specular on vertical temple/side cards so dark hair never flashes pale silver-grey
+        float crownSpecGate = 0.28 + 0.72 * smoothstep(-0.1, 0.75, N.y);
+        float spec1 = kajiyaSpec(T1, V, L, exp1) * uSheen * 0.50 * (0.28 + 0.72 * wrap) * crownSpecGate;
+        float spec2 = kajiyaSpec(T2, V, L, exp2) * uSheen * 0.28 * (0.24 + 0.76 * wrap) * crownSpecGate;
+        vec3 specCol1 = mix(vec3(0.82, 0.78, 0.74), albedo * 1.45, 0.68);
+        vec3 specCol2 = mix(albedo * 1.45, vec3(0.82, 0.78, 0.74), 0.18);
 
         float fres = pow(1.0 - max(0.0, dot(N, V)), 3.0);
         float rimWrap = max(0.0, dot(-N, rimL) * 0.5 + 0.5);
@@ -249,7 +251,7 @@ function makeHairCardMaterial(textures, opts = {}) {
         vec3 ambient = albedo * mix(vec3(0.11, 0.10, 0.12), vec3(0.26, 0.25, 0.28), hemi);
         vec3 diffuse = albedo * wrap * vec3(1.05, 1.01, 0.96) * 0.76;
         vec3 specular = (specCol1 * spec1 + specCol2 * spec2) * smoothstep(0.08, 0.48, vRootToTip);
-        vec3 rimLight = mix(albedo, vec3(0.75, 0.78, 0.86), 0.14) * rim * 0.14;
+        vec3 rimLight = mix(albedo, vec3(0.75, 0.78, 0.86), 0.10) * rim * 0.08;
 
         vec3 color = ambient + diffuse + specular + rimLight;
         color = color / (1.0 + color * 0.26);
@@ -650,7 +652,7 @@ export function createHairSystem(argA, argB) {
     name: 'hairCardsSoft',
     blendPass: 'soft',
     alphaTest: 0.02,
-    opacity: 0.68,
+    opacity: 0.58,
     rootDarken: 0.45,
     sheen: 0.32,
   });
@@ -810,11 +812,11 @@ export function createHairSystem(argA, argB) {
       ? sampleTriPoolPoisson(scalpTriPool, hlCount, 0.0050, 3041, hlFilter, 'hairline', origPos)
       : [];
 
-    // Explicit crown whorl seal cluster (eliminates bare scalp holes on shortTextured/sweptBack/sidePart!)
+    // Explicit crown whorl seal cluster (eliminates star-shaped bare scalp gap on shortTextured!)
     let whorlTarget = 0;
-    if (style === 'shortTextured') whorlTarget = Math.round(140 * dMul);
-    else if (style === 'sweptBack' || style === 'sidePart') whorlTarget = Math.round(80 * dMul);
-    const whorlFilter = (mx, my, mz) => my > 0.368 && Math.abs(mx) < 0.055 && mz > -0.055 && mz < 0.055;
+    if (style === 'shortTextured') whorlTarget = Math.round(200 * dMul);
+    else if (style === 'sweptBack' || style === 'sidePart') whorlTarget = Math.round(90 * dMul);
+    const whorlFilter = (mx, my, mz) => my > 0.355 && Math.abs(mx) < 0.060 && mz > -0.062 && mz < 0.060;
     const whorlSampled = whorlTarget > 0
       ? sampleTriPoolPoisson(scalpTriPool, whorlTarget, 0.0065, 4057, whorlFilter, 'whorl', origPos)
       : [];
@@ -985,17 +987,19 @@ export function createHairSystem(argA, argB) {
       const partWeight = 1.0 - backNoPart * 0.94;
 
       if (style === 'shortTextured') {
-        length = mixNum(0.036, 0.056, isTop) + card.r3 * 0.016 - isSide * 0.010 - isBack * 0.004;
+        const whorlBack = smoothstep(-0.028, -0.062, lz);
+        length = mixNum(0.038, 0.058, isTop) + card.r3 * 0.016 - isSide * 0.004 - whorlBack * 0.004;
         width = 0.011 + card.r4 * 0.004;
         rootOffset = 0.0022;
-        gravWeight = 0.30 + isSide * 0.36 + isBack * 0.38;
+        gravWeight = 0.30 + isSide * 0.36 + whorlBack * 0.40;
         hugStrength = 0.78;
         minPad = 0.0042;
         loft = mixNum(0.002, 0.006, isTop) + card.r2 * 0.002;
+        // Coherent forward-and-down crown sweep (eliminates star-shaped whorl divergence sink!)
         flowDir.set(
-          lx * 1.15 + spreadX * 0.28 + (isFront > 0.3 ? 0.12 : 0.0),
-          isTop * 0.10 - isBack * 0.68 - isSide * 0.60 + spreadY * 0.14,
-          isTop * 0.42 + isFront * 0.24 - isBack * 0.76
+          lx * 0.65 + isTop * 0.28 + spreadX * 0.22,
+          isTop * 0.06 - whorlBack * 0.72 - isSide * 0.64 + spreadY * 0.10,
+          isTop * 0.62 + isFront * 0.24 - whorlBack * 0.78
         );
       } else if (style === 'sweptBack') {
         length = mixNum(0.056, 0.094, isTop) + card.r3 * 0.018 - isSide * 0.010;
@@ -1121,6 +1125,10 @@ export function createHairSystem(argA, argB) {
       if (tier === 'hairline') {
         pCur.x += (card.r1 - 0.5) * 0.006;
         pCur.y += (card.r2 - 0.5) * 0.004;
+      }
+      // Overlap crown whorl roots slightly backward along flowDir so strands interleave across whorl
+      if (style === 'shortTextured' && ly > 0.365) {
+        pCur.addScaledVector(flowDir, -0.006);
       }
 
       // Interleave left/right root rows snugly across the part line (eliminates bald V-part!)
