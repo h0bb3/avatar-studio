@@ -302,7 +302,7 @@ export function createToolRunner(studio) {
           const fit = await studio.fitAvatarFromPhotos({
             mode: args.mode || 'auto',
             iterations: args.iterations,
-            applyAlbedo: args.applyAlbedo !== false,
+            applyAlbedo: args.applyAlbedo === true,
             regularization: args.regularization,
           });
           studio.renderNow();

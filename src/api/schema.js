@@ -9,7 +9,8 @@ export const INSTRUCTIONS = [
   'Use list_presets and get_state to inspect the current avatar before editing.',
   'Use apply_preset, set_identity, set_appearance, set_hair, set_expressions, and set_studio to sculpt and style the bust.',
   'Use speak_text to preview lip-sync speech animation with bilabial closure.',
-  'Use upload_photos, fit_avatar_from_photos, and set_photo_albedo_strength for multi-photo avatar fitting.',
+  'Use upload_photos and fit_avatar_from_photos (default applyAlbedo: false) to fit 3D facial geometry and clean PBR base tone without baking photo lighting onto the skin.',
+  'When matching a person from reference photos, prefer clean parametric PBR sculpting: start with fit_avatar_from_photos (applyAlbedo: false), then refine set_identity, set_appearance (skinTone, undertone, skinRedness, underEyeShadow, moles, blemishes, ageSpots, freckles, birthmark, skinMarks), and set_hair, iterating visually with render_image so photo lighting is never mixed with 3D studio lighting.',
   'Use render_image to inspect visual results from specific camera presets (default, bust, front, threeQuarterL, threeQuarterR, profileL, profileR, back, eyes, mouth).',
   'Use export_glb to export the finished avatar bust with optional OpenXR morph targets.',
 ].join(' ');
@@ -414,8 +415,8 @@ export const TOOLS = [
         },
         applyAlbedo: {
           type: 'boolean',
-          description: 'Whether to bake and apply delighted projected albedo after fitting.',
-          default: true,
+          description: 'Opt-in experimental projection of raw photo pixels onto the skin albedo texture (may mix photo lighting with 3D studio lighting). Leave false for clean parametric PBR skin sculpted via set_appearance.',
+          default: false,
         },
         regularization: {
           type: 'number',

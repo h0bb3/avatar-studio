@@ -1088,7 +1088,7 @@ async function init() {
 
       let coverage = 0;
       let albedoStats = null;
-      if (opts.applyAlbedo !== false) {
+      if (opts.applyAlbedo === true) {
         const proj = projectPhotosToAlbedo(prepared, fit.poses, gnmData, {
           size: 1024,
           sliders: fit.sliders,
@@ -1109,6 +1109,8 @@ async function init() {
           coverage = proj.coverage;
           albedoStats = proj.stats;
         }
+      } else if (photoState.hasAlbedo) {
+        clearPhotoAlbedo();
       }
 
       photoState.lastFit = {
@@ -1494,9 +1496,9 @@ async function init() {
       },
       onRemovePhoto: (id) => removePhoto(id),
       onClearPhotos: () => clearPhotos(),
-      onFitPhotos: async () => {
+      onFitPhotos: async (opts = {}) => {
         try {
-          const res = await fitAvatarFromPhotos({ applyAlbedo: true });
+          const res = await fitAvatarFromPhotos({ applyAlbedo: Boolean(opts.applyAlbedo) });
           const q = res.lastFit?.quality;
           if (q?.status === 'rejected') {
             ui.toast(`Fit rejected: ${(q.warnings || ['low quality'])[0]}`, 'error');

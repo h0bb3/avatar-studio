@@ -492,6 +492,11 @@ async function run() {
         name: 'upload_photos',
         arguments: { photos: [{ name: 'pd-real-face-uncropped', viewHint: 'front', mimeType: 'image/jpeg', dataUrl: realUncroppedDataUrl }], clearExisting: true },
       });
+      // Default call (omitting applyAlbedo) MUST keep skin clean (hasAlbedo === false) so photo lighting never mixes into PBR skin
+      const fitRealDefault = parseToolJson(await mcpClient.callTool({ name: 'fit_avatar_from_photos', arguments: {} }));
+      assert(fitRealDefault.hasAlbedo === false, 'm2_default_apply_albedo_is_false', `hasAlbedo=${fitRealDefault.hasAlbedo}`);
+      assert(fitRealDefault.lastFit?.quality?.status === 'warn', 'm2_default_fit_real_pd_warns_smile', JSON.stringify(fitRealDefault.lastFit?.quality));
+      // Explicit opt-in { applyAlbedo: true } still works for users who want projected texture
       const fitReal = parseToolJson(await mcpClient.callTool({ name: 'fit_avatar_from_photos', arguments: { applyAlbedo: true } }));
       const lfReal = fitReal.lastFit;
       console.log(`  INFO  realFace-uncropped [1-view]: status=${lfReal.quality?.status} err=${lfReal.normalizedError} sat=${lfReal.saturatedCount} cov=${((lfReal.coverage || 0) * 100).toFixed(1)}% warnings=${JSON.stringify(lfReal.quality?.warnings || [])}`);

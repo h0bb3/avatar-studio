@@ -1452,13 +1452,28 @@ export function createStudioUI({
     const thumbGrid = el('div', { class: 'photo-thumb-grid', hidden: true });
     const countLabel = el('span', { class: 'hud-meta' }, '0 / 10');
 
+    const projectAlbedoCheckbox = el('input', {
+      type: 'checkbox',
+      checked: false,
+      style: 'margin-top: 2px; flex-shrink: 0;',
+    });
+    const projectAlbedoRow = el(
+      'label',
+      {
+        class: 'section-subtitle',
+        style: 'display: flex; align-items: flex-start; gap: 8px; margin: 8px 0 4px; cursor: pointer; line-height: 1.35;',
+      },
+      projectAlbedoCheckbox,
+      el('span', {}, 'Project photo skin texture (experimental — may mix photo lighting)'),
+    );
+
     const fitBtn = el(
       'button',
       {
         type: 'button',
         class: 'btn btn--primary',
         disabled: true,
-        onClick: () => callbacks.onFitPhotos?.(),
+        onClick: () => callbacks.onFitPhotos?.({ applyAlbedo: projectAlbedoCheckbox.checked }),
       },
       'Fit Avatar',
     );
@@ -1480,6 +1495,7 @@ export function createStudioUI({
         dropzone,
         fileInput,
         thumbGrid,
+        projectAlbedoRow,
         el('div', { class: 'btn-row' }, fitBtn, clearPhotosBtn),
       ),
     );
@@ -1490,7 +1506,7 @@ export function createStudioUI({
       max: 1,
       step: 0.01,
       value: 0,
-      defaultValue: 0.85,
+      defaultValue: 0,
       onInput: (val) => callbacks.onPhotoAlbedoStrength?.(val),
     });
 
@@ -1505,7 +1521,7 @@ export function createStudioUI({
       'Clear Albedo',
     );
 
-    const statusText = el('p', { class: 'section-subtitle' }, 'Add 3–10 photos and click Fit Avatar. Photos stay in browser memory only.');
+    const statusText = el('p', { class: 'section-subtitle' }, 'Fits 3D shape & clean PBR skin tone without mixing photo lighting. Connect an AI agent (Studio tab) to refine details from photos.');
     const metricsGrid = el(
       'div',
       { class: 'fit-metrics', hidden: true },
