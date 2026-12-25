@@ -71,10 +71,10 @@ function configureDataTexture(tex, repeat = false) {
  * Tiny 1x1 white/neutral fallback textures so shaders compile cleanly even before
  * optional maps finish loading or if a single texture is missing.
  */
-function makeFallbackTex(r, g, b, a) {
+function makeFallbackTex(r, g, b, a, colorSpace = THREE.NoColorSpace) {
   const data = new Uint8Array([r, g, b, a]);
   const tex = new THREE.DataTexture(data, 1, 1, THREE.RGBAFormat);
-  tex.colorSpace = THREE.NoColorSpace;
+  tex.colorSpace = colorSpace;
   tex.needsUpdate = true;
   return tex;
 }
@@ -92,6 +92,7 @@ export function createSkinMaterial(textures = {}, opts = {}) {
   const poreNormalTex = configureDataTexture(textures.poreNormal || textures.pore_normal, true) || makeFallbackTex(128, 128, 255, 128);
   const suppliedHairlineMask = textures.hairlineMask || textures.hairline_mask;
   const hairlineMaskTex = configureDataTexture(suppliedHairlineMask) || makeFallbackTex(0, 0, 0, 0);
+  const photoAlbedoFallback = makeFallbackTex(0, 0, 0, 0, THREE.SRGBColorSpace);
 
   const uniforms = {
     uSkinMasks: { value: skinMasksTex },
@@ -99,6 +100,8 @@ export function createSkinMaterial(textures = {}, opts = {}) {
     uBeardMasks: { value: beardMasksTex },
     uPoreNormal: { value: poreNormalTex },
     uHairlineMask: { value: hairlineMaskTex },
+    uPhotoAlbedo: { value: photoAlbedoFallback },
+    uPhotoAlbedoStrength: { value: 0.0 },
     uSkinBaseColor: { value: sampleSkinTone(0.36, 'neutral') },
     uSkinTone: { value: 0.36 },
     uSkinVariation: { value: 0.45 },
@@ -161,7 +164,7 @@ export function createSkinMaterial(textures = {}, opts = {}) {
     envMapIntensity: 0.66,
   });
 
-  material.customProgramCacheKey = () => 'avatar-studio-skin-v6';
+  material.customProgramCacheKey = () => 'avatar-studio-skin-v7';
 
   material.onBeforeCompile = (shader) => {
     Object.assign(shader.uniforms, uniforms);
@@ -200,6 +203,8 @@ export function createSkinMaterial(textures = {}, opts = {}) {
         uniform sampler2D uBeardMasks;
         uniform sampler2D uPoreNormal;
         uniform sampler2D uHairlineMask;
+        uniform sampler2D uPhotoAlbedo;
+        uniform float uPhotoAlbedoStrength;
         uniform vec3 uSkinBaseColor;
         uniform float uSkinTone;
         uniform float uSkinVariation;
@@ -359,6 +364,20 @@ export function createSkinMaterial(textures = {}, opts = {}) {
            0.54,  0.83, -0.14,
           -0.23,  0.29,  0.93
         );
+
+        // Smooth scalp under-tint factor with pulled-in hairline edge fade and
+        // behind-the-ear profile softening (preserves full crown coverage on shortTextured).
+        float evalScalpUnder(vec4 hMaskIn, vec3 restPos, float mouthMask, float tint) {
+          float rootMask = max(hMaskIn.r, hMaskIn.g * 0.92) * (1.0 - mouthMask);
+          float edgeNoise = (follicle3D(restPos, 520.0, 0.32, 0.24) - 0.5) * 0.28;
+          float noisyRoot = rootMask + edgeNoise * (1.0 - smoothstep(0.65, 0.92, rootMask));
+          float edgeMask = smoothstep(0.18, 0.74, noisyRoot);
+          float earRearY = 1.0 - smoothstep(0.268, 0.312, restPos.y);
+          float earRearZ = 1.0 - smoothstep(-0.045, 0.010, restPos.z);
+          float earRearX = smoothstep(0.048, 0.068, abs(restPos.x));
+          float earRearFade = 1.0 - 0.78 * earRearY * earRearZ * earRearX;
+          return edgeMask * earRearFade * clamp(tint, 0.0, 1.0);
+        }
         `
       )
       // --- Albedo composition: melanin, vascularity, variation, freckles, lips, brows, hairline/buzz, makeup, stubble, AO ---
@@ -449,11 +468,13 @@ export function createSkinMaterial(textures = {}, opts = {}) {
         vec3 grayHairCol = vec3(mix(0.42, 0.78, hairLum));
         vec3 effHairCol = mix(uHairColor, grayHairCol, clamp(uHairGray, 0.0, 1.0));
 
-        float scalpRootMask = max(hMask.r, hMask.g * 0.92) * (1.0 - mouthSockMask);
-        float scalpUnder = smoothstep(0.08, 0.58, scalpRootMask) * clamp(uHairlineTint, 0.0, 1.0);
+        float scalpUnder = evalScalpUnder(hMask, vSkinRestPos, mouthSockMask, uHairlineTint);
         if (scalpUnder > 0.005) {
           float uNoise = 0.84 + 0.28 * follicle3D(vSkinRestPos, 560.0, 0.34, 0.16);
-          vec3 rootCol = effHairCol * 0.26 * uNoise;
+          float earRearColW = (1.0 - smoothstep(0.268, 0.312, vSkinRestPos.y))
+            * (1.0 - smoothstep(-0.045, 0.010, vSkinRestPos.z))
+            * smoothstep(0.048, 0.068, abs(vSkinRestPos.x));
+          vec3 rootCol = effHairCol * mix(0.26, 0.44, earRearColW) * uNoise;
           if (uDebugScalpMagenta > 0.5) {
             rootCol = vec3(1.0, 0.0, 1.0);
           }
@@ -520,8 +541,17 @@ export function createSkinMaterial(textures = {}, opts = {}) {
         baseCol *= 1.0 - clamp(wrinkleDepth * 0.09, 0.0, 0.13);
 
         // 10. Baked AO + whole nostril interior cavity darkness (opaque hairline_mask.b!)
-        baseCol *= mix(1.0, bakedAO, 0.78);
         float nostrilDark = smoothstep(0.06, 0.55, hMask.b);
+
+        // 10a. Optional delighted photo-projected UV albedo overlay (SRGBColorSpace decoded by WebGL2)
+        if (uPhotoAlbedoStrength > 0.001) {
+          vec4 photoCol = texture2D(uPhotoAlbedo, vSkinUv);
+          float photoMask = (1.0 - mouthSockMask) * (1.0 - scalpUnder) * (1.0 - nostrilDark);
+          float photoBlend = clamp(photoCol.a * uPhotoAlbedoStrength * photoMask, 0.0, 1.0);
+          baseCol = mix(baseCol, photoCol.rgb, photoBlend);
+        }
+
+        baseCol *= mix(1.0, bakedAO, 0.78);
         baseCol *= mix(1.0, 0.05, nostrilDark);
 
         // 11. Inner mouth socket (deep warm oral mucosa that opens naturally with jaw_drop)
@@ -557,8 +587,8 @@ export function createSkinMaterial(textures = {}, opts = {}) {
         roughnessFactor += (poreR.a - 0.50) * 0.14 * uPoreStrength;
 
         // Matte velvet hair roughness on Buzz Cut & root-shadowed scalp zone (zero glossy skin shine under hair)
-        float scalpRootMaskR = max(hMaskR.r, hMaskR.g * 0.92) * (1.0 - mouthR);
-        roughnessFactor = mix(roughnessFactor, 0.92, scalpRootMaskR * clamp(uHairlineTint, 0.0, 1.0));
+        float scalpUnderR = evalScalpUnder(hMaskR, vSkinRestPos, mouthR, uHairlineTint);
+        roughnessFactor = mix(roughnessFactor, 0.92, scalpUnderR);
         float buzzR = smoothstep(0.04, 0.88, hMaskR.g * (1.0 - mouthR)) * clamp(uBuzzStrength, 0.0, 1.0);
         roughnessFactor = mix(roughnessFactor, 0.82, buzzR);
 
@@ -585,7 +615,7 @@ export function createSkinMaterial(textures = {}, opts = {}) {
           float mouthCc = smoothstep(0.12, 0.78, vMouthSock);
           vec4 hMaskCc = texture2D(uHairlineMask, vSkinUv);
           float nostrilCc = smoothstep(0.06, 0.55, hMaskCc.b);
-          float scalpUnderCc = smoothstep(0.08, 0.58, max(hMaskCc.r, hMaskCc.g * 0.92) * (1.0 - mouthCc)) * clamp(uHairlineTint, 0.0, 1.0);
+          float scalpUnderCc = evalScalpUnder(hMaskCc, vSkinRestPos, mouthCc, uHairlineTint);
           float lipGlossMask = texture2D(uSkinMasks, vSkinUv).r * (1.0 - mouthCc);
           float buzzCc = smoothstep(0.08, 0.85, hMaskCc.g * (1.0 - mouthCc)) * clamp(uBuzzStrength, 0.0, 1.0);
           float skinCc = mix(0.012, 0.006, uSkinTone) * (1.0 - buzzCc * 0.90) * (1.0 - nostrilCc) * (1.0 - scalpUnderCc);
@@ -597,7 +627,7 @@ export function createSkinMaterial(textures = {}, opts = {}) {
           {
             float mouthSh = smoothstep(0.12, 0.78, vMouthSock);
             vec4 hMaskSh = texture2D(uHairlineMask, vSkinUv);
-            float scalpUnderSh = smoothstep(0.08, 0.58, max(hMaskSh.r, hMaskSh.g * 0.92) * (1.0 - mouthSh)) * clamp(uHairlineTint, 0.0, 1.0);
+            float scalpUnderSh = evalScalpUnder(hMaskSh, vSkinRestPos, mouthSh, uHairlineTint);
             material.sheenColor *= (1.0 - scalpUnderSh);
           }
         #endif
@@ -649,7 +679,7 @@ export function createSkinMaterial(textures = {}, opts = {}) {
           vec4 hMaskS = texture2D(uHairlineMask, vSkinUv);
           float nostrilS = smoothstep(0.06, 0.55, hMaskS.b);
           float mouthS = smoothstep(0.2, 0.85, vMouthSock);
-          float scalpUnderS = smoothstep(0.08, 0.58, max(hMaskS.r, hMaskS.g * 0.92) * (1.0 - mouthS)) * clamp(uHairlineTint, 0.0, 1.0);
+          float scalpUnderS = evalScalpUnder(hMaskS, vSkinRestPos, mouthS, uHairlineTint);
           float headSssGate = smoothstep(0.198, 0.228, vSkinRestPos.y);
           float sssScale = uSSS * (1.0 - mouthS) * headSssGate * (1.0 - nostrilS) * (1.0 - scalpUnderS);
           reflectedLight.directSpecular *= (1.0 - nostrilS) * (1.0 - scalpUnderS * 0.90);
@@ -784,6 +814,17 @@ export function createSkinMaterial(textures = {}, opts = {}) {
     if (appearanceState.wrinkles !== undefined) {
       uniforms.uWrinkleBase.value = THREE.MathUtils.clamp(appearanceState.wrinkles, 0, 1);
     }
+    if (appearanceState.photoAlbedo !== undefined) {
+      if (appearanceState.photoAlbedo) {
+        appearanceState.photoAlbedo.colorSpace = THREE.SRGBColorSpace;
+        uniforms.uPhotoAlbedo.value = appearanceState.photoAlbedo;
+      } else {
+        uniforms.uPhotoAlbedo.value = photoAlbedoFallback;
+      }
+    }
+    if (appearanceState.photoAlbedoStrength !== undefined) {
+      uniforms.uPhotoAlbedoStrength.value = THREE.MathUtils.clamp(appearanceState.photoAlbedoStrength, 0, 1);
+    }
 
     // Dynamic OpenXR expression wrinkles & mouth socket lighting
     if (exprState) {
@@ -812,7 +853,33 @@ export function createSkinMaterial(textures = {}, opts = {}) {
     }
   }
 
-  return { material, update };
+  function setPhotoAlbedo(texture, strength = 1.0) {
+    if (texture) {
+      texture.colorSpace = THREE.SRGBColorSpace;
+      texture.needsUpdate = true;
+      uniforms.uPhotoAlbedo.value = texture;
+      uniforms.uPhotoAlbedoStrength.value = THREE.MathUtils.clamp(strength, 0, 1);
+    } else {
+      uniforms.uPhotoAlbedo.value = photoAlbedoFallback;
+      uniforms.uPhotoAlbedoStrength.value = 0.0;
+    }
+  }
+
+  function clearPhotoAlbedo() {
+    uniforms.uPhotoAlbedo.value = photoAlbedoFallback;
+    uniforms.uPhotoAlbedoStrength.value = 0.0;
+  }
+
+  function getPhotoAlbedoState() {
+    const tex = uniforms.uPhotoAlbedo.value;
+    return {
+      active: tex !== photoAlbedoFallback && uniforms.uPhotoAlbedoStrength.value > 0,
+      texture: tex !== photoAlbedoFallback ? tex : null,
+      strength: uniforms.uPhotoAlbedoStrength.value,
+    };
+  }
+
+  return { material, update, setPhotoAlbedo, clearPhotoAlbedo, getPhotoAlbedoState };
 }
 
 /**
@@ -886,5 +953,31 @@ export function createBustPedestalMaterial(initialColor = '#2d333e') {
     material.sheenColor.setHSL(hsl.h, Math.min(0.32, hsl.s), Math.min(0.72, hsl.l + 0.24));
   }
 
-  return { material, update };
+  function setPhotoAlbedo(texture, strength = 1.0) {
+    if (texture) {
+      texture.colorSpace = THREE.SRGBColorSpace;
+      texture.needsUpdate = true;
+      uniforms.uPhotoAlbedo.value = texture;
+      uniforms.uPhotoAlbedoStrength.value = THREE.MathUtils.clamp(strength, 0, 1);
+    } else {
+      uniforms.uPhotoAlbedo.value = photoAlbedoFallback;
+      uniforms.uPhotoAlbedoStrength.value = 0.0;
+    }
+  }
+
+  function clearPhotoAlbedo() {
+    uniforms.uPhotoAlbedo.value = photoAlbedoFallback;
+    uniforms.uPhotoAlbedoStrength.value = 0.0;
+  }
+
+  function getPhotoAlbedoState() {
+    const tex = uniforms.uPhotoAlbedo.value;
+    return {
+      active: tex !== photoAlbedoFallback && uniforms.uPhotoAlbedoStrength.value > 0,
+      texture: tex !== photoAlbedoFallback ? tex : null,
+      strength: uniforms.uPhotoAlbedoStrength.value,
+    };
+  }
+
+  return { material, update, setPhotoAlbedo, clearPhotoAlbedo, getPhotoAlbedoState };
 }

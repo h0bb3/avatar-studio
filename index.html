@@ -33,6 +33,10 @@
           <span class="hud-speaking-dot"></span>
           <span id="hud-speaking-label">LIVE</span>
         </span>
+        <span class="hud-mcp" id="hud-mcp" hidden>
+          <span class="hud-mcp-dot"></span>
+          <span id="hud-mcp-label">MCP</span>
+        </span>
       </header>
 
       <!-- Bottom-center floating camera pill bar -->
@@ -43,6 +47,7 @@
         <button type="button" class="cam-pill" data-camera-key="mouth">Mouth</button>
         <button type="button" class="cam-pill" data-camera-key="threeQuarter">3/4</button>
         <button type="button" class="cam-pill" data-camera-key="profile">Profile</button>
+        <button type="button" class="cam-pill" data-camera-key="back">Back</button>
       </nav>
 
       <!-- Loading overlay -->
@@ -96,6 +101,10 @@
           <span class="tab-label-long">Expressions</span>
           <span class="tab-label-short">Expr</span>
         </button>
+        <button type="button" class="tab-btn" role="tab" aria-selected="false" aria-controls="panel-photo" data-tab="photo">
+          <span class="tab-label-long">Photo</span>
+          <span class="tab-label-short">Photo</span>
+        </button>
         <button type="button" class="tab-btn" role="tab" aria-selected="false" aria-controls="panel-studio" data-tab="studio">
           <span class="tab-label-long">Studio</span>
           <span class="tab-label-short">Studio</span>
@@ -107,6 +116,7 @@
         <section class="tab-panel" id="panel-appearance" role="tabpanel" data-panel="appearance" hidden></section>
         <section class="tab-panel" id="panel-hair" role="tabpanel" data-panel="hair" hidden></section>
         <section class="tab-panel" id="panel-expressions" role="tabpanel" data-panel="expressions" hidden></section>
+        <section class="tab-panel" id="panel-photo" role="tabpanel" data-panel="photo" hidden></section>
         <section class="tab-panel" id="panel-studio" role="tabpanel" data-panel="studio" hidden></section>
       </div>
     </aside>

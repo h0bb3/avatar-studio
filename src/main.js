@@ -25,6 +25,12 @@ import { createPerformanceController } from './anim/performance.js';
 import { createLipSyncEngine } from './anim/lipsync.js';
 import { createExpressionStore } from './anim/expressionStore.js';
 import { createStudioUI } from './ui/controls.js';
+import { loadImageData, detectFace } from './photo/faceDetector.js';
+import { fitPhotos } from './photo/photoFitter.js';
+import { projectPhotosToAlbedo } from './photo/albedoProjector.js';
+import { createBridge } from './api/bridge.js';
+import { createToolRunner } from './api/runner.js';
+import { INSTRUCTIONS, TOOLS } from './api/schema.js';
 
 const TEXTURE_MANIFEST = [
   { key: 'skinMasks', file: 'skin_masks.png', repeat: false },
@@ -44,6 +50,7 @@ const CAMERA_KEY_ALIASES = {
   mouth: ['mouth', 'lips', 'jaw'],
   threeQuarter: ['threeQuarter', 'threeQuarterL', 'threeQuarterR', 'three_quarter', '3/4'],
   profile: ['profile', 'profileL', 'profileR', 'side'],
+  back: ['back', 'rear'],
 };
 
 const runtimeErrors = [];
@@ -833,6 +840,373 @@ async function init() {
     return canvas.toDataURL('image/png');
   }
 
+  function renderImageWithSize({ camera, width, height } = {}) {
+    const prevPreset = state.cameraPreset;
+    if (camera) setCameraPreset(camera, true);
+    const rect = viewportPane.getBoundingClientRect();
+    const origW = Math.max(1, Math.floor(rect.width));
+    const origH = Math.max(1, Math.floor(rect.height));
+    const needResize =
+      Number.isFinite(width) &&
+      Number.isFinite(height) &&
+      width > 0 &&
+      height > 0 &&
+      (width !== origW || height !== origH);
+    if (needResize) {
+      studioScene.resize(width, height);
+      studioCam.resize(width, height);
+    }
+    renderFrameNow(0);
+    const png = canvas.toDataURL('image/png');
+    if (needResize) {
+      studioScene.resize(origW, origH);
+      studioCam.resize(origW, origH);
+      renderFrameNow(0);
+    }
+    if (camera && prevPreset !== state.cameraPreset) {
+      // Keep the requested camera preset active for intuitive visual inspection
+    }
+    return png;
+  }
+
+  // M2: Multi-photo fitting & delighted UV albedo state (in memory only!)
+  let nextPhotoId = 1;
+  let activePhotoAlbedo = null;
+  const photoState = {
+    photos: [],
+    fitting: false,
+    hasAlbedo: false,
+    albedoStrength: 0,
+    lastFit: null,
+    statusMessage: '',
+  };
+
+  function getPublicPhotoState() {
+    return {
+      photos: photoState.photos.map((p) => ({
+        id: p.id,
+        name: p.name,
+        mimeType: p.mimeType,
+        viewHint: p.viewHint,
+        width: p.imageData?.width ?? 0,
+        height: p.imageData?.height ?? 0,
+        confidence: p.detected?.confidence ?? 0,
+        yawEst: p.detected?.yawEst ?? 0,
+        dataUrl: p.dataUrl,
+      })),
+      photoCount: photoState.photos.length,
+      fitting: photoState.fitting,
+      hasAlbedo: photoState.hasAlbedo,
+      albedoStrength: photoState.albedoStrength,
+      lastFit: photoState.lastFit ? { ...photoState.lastFit } : null,
+      statusMessage: photoState.statusMessage,
+    };
+  }
+
+  function getPhotoFitSummary() {
+    return {
+      photoCount: photoState.photos.length,
+      fitting: photoState.fitting,
+      hasAlbedo: photoState.hasAlbedo,
+      albedoStrength: photoState.albedoStrength,
+      lastFit: photoState.lastFit ? { ...photoState.lastFit } : null,
+      statusMessage: photoState.statusMessage,
+    };
+  }
+
+  function syncPhotoUI() {
+    ui?.syncPhoto(getPublicPhotoState());
+  }
+
+  async function uploadPhotos(entries = [], { clearExisting = false } = {}) {
+    if (clearExisting) photoState.photos = [];
+    const remaining = Math.max(0, 10 - photoState.photos.length);
+    const slice = entries.slice(0, remaining);
+    for (const entry of slice) {
+      const dataUrl = String(entry.dataUrl || '');
+      if (!dataUrl) continue;
+      const imageData = await loadImageData(dataUrl);
+      const detectOpts = {};
+      if (Array.isArray(entry.landmarks2D) && entry.landmarks2D.length) {
+        detectOpts.landmarks2D = entry.landmarks2D;
+      }
+      if (Number.isFinite(entry.yawEst)) {
+        detectOpts.yawEst = entry.yawEst;
+      }
+      const detected = await detectFace(imageData, detectOpts);
+      photoState.photos.push({
+        id: nextPhotoId++,
+        name: entry.name || `photo-${nextPhotoId - 1}`,
+        dataUrl,
+        mimeType: entry.mimeType || 'image/jpeg',
+        viewHint: entry.viewHint || 'auto',
+        imageData,
+        detected,
+      });
+    }
+    photoState.statusMessage =
+      photoState.photos.length > 0
+        ? `${photoState.photos.length} photo(s) staged locally. Click Fit Avatar to optimize.`
+        : '';
+    syncPhotoUI();
+    return getPhotoFitSummary();
+  }
+
+  function removePhoto(id) {
+    photoState.photos = photoState.photos.filter((p) => p.id !== id);
+    syncPhotoUI();
+  }
+
+  function clearPhotos() {
+    photoState.photos = [];
+    photoState.statusMessage = '';
+    syncPhotoUI();
+  }
+
+  function setPhotoAlbedoStrength(strength) {
+    const s = clamp01(Number(strength) || 0);
+    photoState.albedoStrength = s;
+    if (activePhotoAlbedo?.texture) {
+      gnmModel.setPhotoAlbedo(activePhotoAlbedo.texture, s, activePhotoAlbedo.canvas);
+    }
+    syncPhotoUI();
+    return {
+      hasAlbedo: photoState.hasAlbedo,
+      albedoStrength: photoState.albedoStrength,
+    };
+  }
+
+  function clearPhotoAlbedo() {
+    if (activePhotoAlbedo?.dispose) activePhotoAlbedo.dispose();
+    activePhotoAlbedo = null;
+    gnmModel.clearPhotoAlbedo();
+    photoState.hasAlbedo = false;
+    photoState.albedoStrength = 0;
+    syncPhotoUI();
+    return { hasAlbedo: false, albedoStrength: 0 };
+  }
+
+  async function fitAvatarFromPhotos(opts = {}) {
+    if (photoState.photos.length === 0) {
+      throw new Error('Upload at least 1 reference photo before fitting.');
+    }
+    photoState.fitting = true;
+    photoState.statusMessage = 'Optimizing multi-view shape & projecting albedo…';
+    syncPhotoUI();
+    try {
+      const gnmData = gnmModel.getPhotoFitData();
+      const prepared = photoState.photos.map((p) => ({
+        name: p.name,
+        imageData: p.imageData,
+        landmarks2D: p.detected.landmarks2D,
+        yawEst: p.detected.yawEst,
+        bbox: p.detected.bbox,
+        confidence: p.detected.confidence,
+        weight: p.detected.confidence || 1.0,
+      }));
+      const fit = fitPhotos(prepared, gnmData, {
+        iterations: opts.iterations,
+        lambdaPrior: opts.regularization !== undefined ? Number(opts.regularization) * 1e-4 : undefined,
+      });
+
+      // Apply fitted identity sliders
+      applySemanticSliders(fit.sliders, true);
+
+      // Apply calibrated appearance estimates
+      if (fit.appearance) {
+        const apPatch = {};
+        if (Number.isFinite(fit.appearance.skinTone)) apPatch.skinTone = fit.appearance.skinTone;
+        if (fit.appearance.skinUndertone) apPatch.undertone = fit.appearance.skinUndertone;
+        if (fit.appearance.eyeColor) apPatch.eyeColor = fit.appearance.eyeColor;
+        if (fit.appearance.lipColor) apPatch.lipColor = fit.appearance.lipColor;
+        applyAppearanceState(apPatch);
+      }
+
+      let coverage = 0;
+      let albedoStats = null;
+      if (opts.applyAlbedo !== false) {
+        const proj = projectPhotosToAlbedo(prepared, fit.poses, gnmData, {
+          size: 1024,
+          sliders: fit.sliders,
+          delight: true,
+        });
+        if (activePhotoAlbedo?.dispose) activePhotoAlbedo.dispose();
+        activePhotoAlbedo = proj;
+        const initStrength = 0.85;
+        gnmModel.setPhotoAlbedo(proj.texture, initStrength, proj.canvas);
+        photoState.hasAlbedo = true;
+        photoState.albedoStrength = initStrength;
+        coverage = proj.coverage;
+        albedoStats = proj.stats;
+      }
+
+      photoState.lastFit = {
+        normalizedError: Number(fit.normalizedError.toFixed(6)),
+        perPhotoErrors: fit.perPhotoErrors.map((e) => Number(e.toFixed(6))),
+        landmarksUsed: fit.landmarksUsed,
+        iterations: fit.iterations,
+        photoCount: prepared.length,
+        coverage: Number(coverage.toFixed(4)),
+        albedoStats,
+        sliders: fit.sliders,
+        appearance: fit.appearance,
+      };
+      photoState.statusMessage = '';
+      renderFrameNow(0);
+      return getPhotoFitSummary();
+    } catch (err) {
+      photoState.statusMessage = `Fit failed: ${err.message}`;
+      throw err;
+    } finally {
+      photoState.fitting = false;
+      syncPhotoUI();
+    }
+  }
+
+  async function readFileAsDataUrl(file) {
+    return new Promise((resolve, reject) => {
+      const reader = new FileReader();
+      reader.onload = () => resolve(String(reader.result));
+      reader.onerror = () => reject(new Error(`Failed to read ${file.name}`));
+      reader.readAsDataURL(file);
+    });
+  }
+
+  async function exportGLBBytesInternal() {
+    renderFrameNow(0);
+    const shaderAppearance = buildShaderAppearance();
+    const result = await gnmModel.exportGLB?.(hairSystem?.group, shaderAppearance, state.hair);
+    let buf;
+    if (result instanceof Blob) {
+      buf = await result.arrayBuffer();
+    } else if (result instanceof ArrayBuffer) {
+      buf = result;
+    } else if (ArrayBuffer.isView(result)) {
+      buf = result.buffer.slice(result.byteOffset, result.byteOffset + result.byteLength);
+    } else {
+      throw new Error('exportGLB did not return a Blob or ArrayBuffer');
+    }
+    const bytes = new Uint8Array(buf);
+    let binary = '';
+    const chunk = 0x8000;
+    for (let i = 0; i < bytes.length; i += chunk) {
+      binary += String.fromCharCode(...bytes.subarray(i, i + chunk));
+    }
+    const view = new DataView(buf);
+    const magic = view.getUint32(0, true);
+    const version = view.getUint32(4, true);
+    const length = view.getUint32(8, true);
+    const jsonChunkLen = view.getUint32(12, true);
+    const jsonChunkType = view.getUint32(16, true);
+    const jsonBytes = new Uint8Array(buf, 20, jsonChunkLen);
+    const json = JSON.parse(new TextDecoder().decode(jsonBytes));
+    const skinMesh = json.meshes?.find((m) => m.name?.toLowerCase?.().includes('skin')) || json.meshes?.[0];
+    const morphTargetCount = skinMesh?.primitives?.[0]?.targets?.length ?? 0;
+    return {
+      byteLength: bytes.length,
+      magic,
+      version,
+      length,
+      jsonChunkType,
+      json,
+      morphTargetCount,
+      hasProjectedPhotoSkin: Boolean(photoState.hasAlbedo && photoState.albedoStrength > 0),
+      base64: btoa(binary),
+    };
+  }
+
+  // M3: MCP bridge client + 14-tool runner
+  const mcpStudioController = {
+    getFullState: () => ({
+      presetId: state.presetId,
+      identity: { ...state.identity },
+      appearance: { ...state.appearance },
+      hair: { ...state.hair },
+      studio: { ...state.studio },
+      camera: getCameraState(),
+      expressionPresetId: state.expressionPresetId,
+      expressions: { ...mergedExpr },
+      animation: { ...state.animation },
+      photo: getPhotoFitSummary(),
+      stats: {
+        ...getMeshStats(),
+        fps: Number(lastFps.toFixed(1)),
+      },
+    }),
+    listPresets: () => ({
+      avatars: (AVATAR_PRESETS || []).map((p) => ({ id: p.id, name: p.name, tagline: p.tagline })),
+      expressions: (Array.isArray(EXPRESSION_PRESETS) ? EXPRESSION_PRESETS : Object.values(EXPRESSION_PRESETS || {})).map(
+        (p) => ({ id: p.id || p.name, name: p.label || p.name || p.id }),
+      ),
+      lighting: Object.keys(LIGHTING_PRESETS || {}),
+      cameras: Object.keys(CAMERA_PRESETS || {}),
+      hairStyles: Object.keys(HAIR_STYLES || {}),
+      browStyles: Object.keys(BROW_STYLES || {}),
+      beardStyles: Object.keys(BEARD_STYLES || {}),
+      identitySliders: (gnmModel.sliders || []).map((s) => s.id),
+      expressionNames: [...(gnmModel.expressionNames || [])],
+    }),
+    getSliderDefs: () => gnmModel.sliders || [],
+    getPresetId: () => state.presetId,
+    getIdentityState: () => ({ ...state.identity }),
+    getAppearanceState: () => ({ ...state.appearance }),
+    getHairState: () => ({ ...state.hair }),
+    getStudioState: () => ({ ...state.studio }),
+    getCameraState,
+    getExpressions: () => ({ ...mergedExpr }),
+    applyPreset: (id) => applyPreset(id),
+    setSemanticSliders: (map) => applySemanticSliders(map, true),
+    setAppearance: (partial) => applyAppearanceState(partial),
+    setHair: (partial) => applyHairState(partial),
+    setExpressionPreset: (id) => applyExpressionPreset(id),
+    setExpressions: (map) => applyExpressionsMap(map, true),
+    resetExpressions: () => resetExpressions('neutral'),
+    setGaze: (x, y) => {
+      exprGaze = { x: Number(x) || 0, y: Number(y) || 0 };
+      gnmModel.setEyeGaze?.({ x: exprGaze.x, y: exprGaze.y });
+    },
+    setLiveAnimation: (flag) => setLiveAnimation(flag),
+    speakText: (text, opts) => lipSync.speakText?.(text, opts),
+    stopSpeech: () => {
+      lipSync.stop?.();
+      lipSync.stopMic?.();
+    },
+    uploadPhotos,
+    fitAvatarFromPhotos,
+    setPhotoAlbedoStrength,
+    setStudio: (partial) => {
+      if (partial?.lightingPreset) applyLightingPreset(partial.lightingPreset);
+      applyStudioState(partial);
+    },
+    setCamera: (name, instant) => setCameraPreset(name, instant),
+    setFocalLength: (mm) => {
+      studioCam.setFocalLength?.(mm);
+      ui?.syncStudio(state.studio, getCameraState());
+    },
+    setOrthographic: (flag) => {
+      if (typeof studioCam.setProjection === 'function') {
+        studioCam.setProjection(flag ? 'orthographic' : 'perspective');
+      } else {
+        studioCam.setOrthographic?.(flag);
+      }
+      ui?.syncStudio(state.studio, getCameraState());
+    },
+    renderNow: () => renderFrameNow(0),
+    renderImage: (opts) => renderImageWithSize(opts),
+    exportGLBBytes: () => exportGLBBytesInternal(),
+  };
+
+  const runMcpTool = createToolRunner(mcpStudioController);
+  const mcpBridge = createBridge({
+    run: runMcpTool,
+    tools: TOOLS,
+    instructions: INSTRUCTIONS,
+    onChange: (ms) => ui?.syncMcp(ms),
+    onToolEvent: ({ name, answer }) => {
+      if (!answer?.ok) ui?.toast(`MCP ${name} failed: ${answer?.error}`, 'error');
+    },
+  });
+
   // Apply first preset immediately before showing UI
   setProgress(94, 'Applying default studio preset…');
   const firstPreset = AVATAR_PRESETS?.[0];
@@ -861,6 +1235,8 @@ async function init() {
     initialState: {
       ...state,
       cameraState: getCameraState(),
+      photo: getPublicPhotoState(),
+      mcp: mcpBridge.state(),
     },
     callbacks: {
       onApplyPreset: (id) => {
@@ -998,6 +1374,48 @@ async function init() {
           ui.toast(`Export failed: ${err.message}`, 'error');
         }
       },
+      onAddPhotoFiles: async (files) => {
+        try {
+          const entries = [];
+          for (const file of files) {
+            const dataUrl = await readFileAsDataUrl(file);
+            entries.push({ name: file.name, mimeType: file.type || 'image/jpeg', dataUrl });
+          }
+          await uploadPhotos(entries);
+          ui.toast(`Added ${entries.length} photo(s)`);
+        } catch (err) {
+          ui.toast(`Photo load failed: ${err.message}`, 'error');
+        }
+      },
+      onRemovePhoto: (id) => removePhoto(id),
+      onClearPhotos: () => clearPhotos(),
+      onFitPhotos: async () => {
+        try {
+          const res = await fitAvatarFromPhotos({ applyAlbedo: true });
+          ui.toast(`Fit done · err ${res.lastFit?.normalizedError?.toFixed(4)}`);
+        } catch (err) {
+          ui.toast(`Fit failed: ${err.message}`, 'error');
+        }
+      },
+      onPhotoAlbedoStrength: (val) => setPhotoAlbedoStrength(val),
+      onClearPhotoAlbedo: () => {
+        clearPhotoAlbedo();
+        ui.toast('Photo albedo cleared');
+      },
+      onMcpToggle: () => {
+        const s = mcpBridge.state();
+        if (s.wanted || s.status === 'on' || s.status === 'connecting') {
+          mcpBridge.disconnect();
+          ui.toast('MCP disconnected');
+        } else {
+          mcpBridge.connect();
+          ui.toast('Connecting to MCP relay…');
+        }
+      },
+      onMcpRotate: () => {
+        mcpBridge.rotateCode();
+        ui.toast('Generated new MCP URL');
+      },
     },
   });
 
@@ -1111,44 +1529,22 @@ async function init() {
     },
     getHairState: () => ({ ...state.hair }),
     getAppearanceState: () => ({ ...state.appearance }),
-    exportGLBBytes: async () => {
-      renderFrameNow(0);
-      const shaderAppearance = buildShaderAppearance();
-      const result = await gnmModel.exportGLB?.(hairSystem?.group, shaderAppearance, state.hair);
-      let buf;
-      if (result instanceof Blob) {
-        buf = await result.arrayBuffer();
-      } else if (result instanceof ArrayBuffer) {
-        buf = result;
-      } else if (ArrayBuffer.isView(result)) {
-        buf = result.buffer.slice(result.byteOffset, result.byteOffset + result.byteLength);
-      } else {
-        throw new Error('exportGLB did not return a Blob or ArrayBuffer');
-      }
-      const bytes = new Uint8Array(buf);
-      let binary = '';
-      const chunk = 0x8000;
-      for (let i = 0; i < bytes.length; i += chunk) {
-        binary += String.fromCharCode(...bytes.subarray(i, i + chunk));
-      }
-      const view = new DataView(buf);
-      const magic = view.getUint32(0, true);
-      const version = view.getUint32(4, true);
-      const length = view.getUint32(8, true);
-      const jsonChunkLen = view.getUint32(12, true);
-      const jsonChunkType = view.getUint32(16, true);
-      const jsonBytes = new Uint8Array(buf, 20, jsonChunkLen);
-      const json = JSON.parse(new TextDecoder().decode(jsonBytes));
-      return {
-        byteLength: bytes.length,
-        magic,
-        version,
-        length,
-        jsonChunkType,
-        json,
-        base64: btoa(binary),
-      };
+    uploadPhotos: (entries, opts) => uploadPhotos(entries, opts),
+    fitAvatarFromPhotos: (opts) => fitAvatarFromPhotos(opts),
+    setPhotoAlbedoStrength: (val) => setPhotoAlbedoStrength(val),
+    clearPhotoAlbedo: () => clearPhotoAlbedo(),
+    getPhotoFitState: () => getPhotoFitSummary(),
+    mcpConnect: () => {
+      mcpBridge.connect();
+      return mcpBridge.state();
     },
+    mcpDisconnect: () => {
+      mcpBridge.disconnect();
+      return mcpBridge.state();
+    },
+    getMcpState: () => mcpBridge.state(),
+    getMcpUrl: () => mcpBridge.mcpUrl(),
+    exportGLBBytes: async () => exportGLBBytesInternal(),
     snapshotDataURL: () => snapshotDataURL(),
     getStats: () => {
       const { verts, tris } = getMeshStats();

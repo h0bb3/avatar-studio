@@ -1,0 +1,474 @@
+/**
+ * Avatar Studio — MCP Tool Schema
+ * Defines the 14 browser-tab tools, read-only annotations, and client instructions
+ * advertised through the Avatar Studio MCP relay (bridge/tab-relay.cjs).
+ */
+
+export const INSTRUCTIONS = [
+  'Avatar Studio is a photorealistic parametric 3D avatar bust studio running in the user\'s browser tab (Google GNM OpenXR Head v4).',
+  'Use list_presets and get_state to inspect the current avatar before editing.',
+  'Use apply_preset, set_identity, set_appearance, set_hair, set_expressions, and set_studio to sculpt and style the bust.',
+  'Use speak_text to preview lip-sync speech animation with bilabial closure.',
+  'Use upload_photos, fit_avatar_from_photos, and set_photo_albedo_strength for multi-photo avatar fitting.',
+  'Use render_image to inspect visual results from specific camera presets (default, bust, front, threeQuarterL, threeQuarterR, profileL, profileR, back, eyes, mouth).',
+  'Use export_glb to export the finished avatar bust with optional OpenXR morph targets.',
+].join(' ');
+
+export const READS = new Set([
+  'get_state',
+  'list_presets',
+  'render_image',
+]);
+
+const CAMERA_PRESETS = [
+  'default',
+  'bust',
+  'front',
+  'threeQuarterL',
+  'threeQuarterR',
+  'profileL',
+  'profileR',
+  'back',
+  'eyes',
+  'mouth',
+];
+
+const IDENTITY_SLIDERS = [
+  'gender',
+  'age',
+  'faceFullness',
+  'faceWidth',
+  'faceLength',
+  'foreheadHeight',
+  'jawWidth',
+  'jawAngle',
+  'chinLength',
+  'chinProminence',
+  'cheekbones',
+  'cheekFullness',
+  'browRidge',
+  'eyeSize',
+  'eyeSpacing',
+  'eyeTilt',
+  'eyeDepth',
+  'noseLength',
+  'noseWidth',
+  'noseBridge',
+  'noseTipTilt',
+  'mouthWidth',
+  'lipFullness',
+  'earSize',
+  'earProtrusion',
+];
+
+const HAIR_STYLE_IDS = [
+  'bald',
+  'buzz',
+  'shortTextured',
+  'sweptBack',
+  'sidePart',
+  'mediumWavy',
+  'classicBob',
+  'longLayered',
+  'highBun',
+];
+
+const BROW_STYLE_IDS = ['natural', 'arched', 'thick', 'thin'];
+
+const BEARD_STYLE_IDS = [
+  'none',
+  'stubble',
+  'shortBoxed',
+  'goatee',
+  'fullBeard',
+  'mustache',
+];
+
+const LIGHTING_PRESET_IDS = [
+  'studioSoft',
+  'rembrandt',
+  'windowDaylight',
+  'dramaticRim',
+  'neutralFlat',
+];
+
+const sliderProps = Object.fromEntries(
+  IDENTITY_SLIDERS.map((key) => [
+    key,
+    {
+      type: 'number',
+      minimum: -1,
+      maximum: 1,
+      description: `Semantic identity slider "${key}" in [-1, 1].`,
+    },
+  ]),
+);
+
+export const TOOLS = [
+  {
+    name: 'get_state',
+    description:
+      'Return the complete current Avatar Studio state: active preset, semantic identity sliders, skin/eye appearance, hair/brow/beard settings, active expressions, studio lighting/camera, mesh stats, and photo-fitting status.',
+    inputSchema: {
+      type: 'object',
+      properties: {},
+      additionalProperties: false,
+    },
+  },
+  {
+    name: 'list_presets',
+    description:
+      'List available avatar presets, expression presets, lighting presets, camera presets, hair styles, brow styles, beard styles, identity slider names, and OpenXR expression blendshape names.',
+    inputSchema: {
+      type: 'object',
+      properties: {},
+      additionalProperties: false,
+    },
+  },
+  {
+    name: 'apply_preset',
+    description:
+      'Apply a built-in avatar preset by ID (e.g. "nordicStudio", "warmEditorial"), replacing identity, appearance, hair, and studio settings.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        id: {
+          type: 'string',
+          description: 'Preset ID from list_presets.',
+        },
+      },
+      required: ['id'],
+      additionalProperties: false,
+    },
+  },
+  {
+    name: 'set_identity',
+    description:
+      'Update one or more bilaterally symmetric semantic identity sliders in [-1, 1]. Unspecified sliders keep their current values unless reset is true.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        sliders: {
+          type: 'object',
+          description: 'Map of semantic identity slider names to values in [-1, 1].',
+          properties: sliderProps,
+          additionalProperties: { type: 'number', minimum: -1, maximum: 1 },
+        },
+        reset: {
+          type: 'boolean',
+          description: 'If true, reset unspecified identity sliders to 0 before applying.',
+          default: false,
+        },
+      },
+      required: ['sliders'],
+      additionalProperties: false,
+    },
+  },
+  {
+    name: 'set_appearance',
+    description:
+      'Update PBR skin, lip, eye, makeup, or pedestal appearance parameters. Only supplied fields are changed.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        skinTone: { type: 'string', description: 'Hex skin albedo color (e.g. "#d9b59d").' },
+        skinWarmth: { type: 'number', minimum: -1, maximum: 1 },
+        freckles: { type: 'number', minimum: 0, maximum: 1 },
+        blush: { type: 'number', minimum: 0, maximum: 1 },
+        wrinkles: { type: 'number', minimum: 0, maximum: 1 },
+        poreStrength: { type: 'number', minimum: 0, maximum: 1 },
+        roughness: { type: 'number', minimum: 0, maximum: 1 },
+        sssStrength: { type: 'number', minimum: 0, maximum: 1 },
+        stubble: { type: 'number', minimum: 0, maximum: 1 },
+        lipColor: { type: 'string', description: 'Hex lip tint color (e.g. "#b5746e").' },
+        lipStrength: { type: 'number', minimum: 0, maximum: 1 },
+        lipGloss: { type: 'number', minimum: 0, maximum: 1 },
+        eyeColor: { type: 'string', description: 'Hex iris color (e.g. "#698899").' },
+        eyeHue: { type: 'number', minimum: -1, maximum: 1 },
+        irisDetail: { type: 'number', minimum: 0, maximum: 1 },
+        pupilSize: { type: 'number', minimum: 0, maximum: 1 },
+        scleraBrightness: { type: 'number', minimum: 0, maximum: 1 },
+        browColor: { type: 'string', description: 'Hex eyebrow color (e.g. "#4c4036").' },
+        makeupEye: { type: 'number', minimum: 0, maximum: 1 },
+        pedestalColor: { type: 'string', description: 'Hex bust pedestal color (e.g. "#2c323d").' },
+      },
+      additionalProperties: true,
+    },
+  },
+  {
+    name: 'set_hair',
+    description:
+      'Update hairstyle, hair color, graying, density, eyebrows, or beard/mustache styling. Only supplied fields are changed.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        style: { type: 'string', enum: HAIR_STYLE_IDS, description: 'Scalp hairstyle ID.' },
+        color: { type: 'string', description: 'Hex hair color (e.g. "#5f5246").' },
+        gray: { type: 'number', minimum: 0, maximum: 1, description: 'Graying factor in [0, 1].' },
+        density: { type: 'number', minimum: 0.2, maximum: 2.0, description: 'Strand density multiplier.' },
+        browStyle: { type: 'string', enum: BROW_STYLE_IDS, description: 'Eyebrow style ID.' },
+        browThickness: { type: 'number', minimum: 0.3, maximum: 2.0, description: 'Eyebrow thickness multiplier.' },
+        browColor: { type: 'string', description: 'Hex eyebrow color.' },
+        beardStyle: { type: 'string', enum: BEARD_STYLE_IDS, description: 'Facial hair style ID.' },
+        beardColor: { type: 'string', description: 'Hex beard/mustache color.' },
+        beardDensity: { type: 'number', minimum: 0, maximum: 2.0, description: 'Beard density multiplier.' },
+      },
+      additionalProperties: false,
+    },
+  },
+  {
+    name: 'set_expressions',
+    description:
+      'Set OpenXR facial expression blendshape weights (0..1), optionally starting from a named expression preset, and optionally set eye gaze or toggle autonomous live animation.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        preset: {
+          type: 'string',
+          description: 'Optional expression preset ID to apply first.',
+        },
+        weights: {
+          type: 'object',
+          description: 'Map of OpenXR blendshape names to weights in [0, 1].',
+          additionalProperties: { type: 'number', minimum: 0, maximum: 1 },
+        },
+        reset: {
+          type: 'boolean',
+          description: 'If true, zero all unspecified expression weights.',
+          default: false,
+        },
+        gaze: {
+          type: 'object',
+          description: 'Optional eye gaze target (x > 0 = avatar left, y > 0 = up).',
+          properties: {
+            x: { type: 'number', minimum: -1, maximum: 1 },
+            y: { type: 'number', minimum: -1, maximum: 1 },
+          },
+          additionalProperties: false,
+        },
+        liveAnimation: {
+          type: 'boolean',
+          description: 'Enable or disable autonomous blinking, saccades, and breathing.',
+        },
+      },
+      additionalProperties: false,
+    },
+  },
+  {
+    name: 'speak_text',
+    description:
+      'Synthesize and animate lip-sync speech on the avatar (with proper bilabial p/b/m closure and language-aware number expansion), or stop active speech.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        text: {
+          type: 'string',
+          description: 'Utterance text to speak and lip-sync. Omit or leave empty when stop is true.',
+        },
+        lang: {
+          type: 'string',
+          description: 'Optional BCP-47 language tag (e.g. "en-US", "sv-SE").',
+        },
+        rate: {
+          type: 'number',
+          minimum: 0.5,
+          maximum: 2.0,
+          description: 'Optional speech rate multiplier.',
+        },
+        stop: {
+          type: 'boolean',
+          description: 'If true, stop any active speech/lip-sync playback immediately.',
+          default: false,
+        },
+      },
+      additionalProperties: false,
+    },
+  },
+  {
+    name: 'upload_photos',
+    description:
+      'Upload 1 to 10 reference face photos (base64 data URLs or raw base64 strings) into the browser session for multi-photo identity fitting and albedo projection. Photos remain in browser memory and are not persisted.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        photos: {
+          type: 'array',
+          minItems: 1,
+          maxItems: 10,
+          description: 'Reference photos to stage for fitting.',
+          items: {
+            type: 'object',
+            properties: {
+              name: { type: 'string', description: 'Optional photo label or filename.' },
+              dataUrl: {
+                type: 'string',
+                description: 'Image data URL (e.g. "data:image/jpeg;base64,...") or base64 payload.',
+              },
+              mimeType: {
+                type: 'string',
+                enum: ['image/jpeg', 'image/png', 'image/webp'],
+                description: 'MIME type when dataUrl is raw base64.',
+              },
+              viewHint: {
+                type: 'string',
+                enum: ['auto', 'front', 'threeQuarterL', 'threeQuarterR', 'profileL', 'profileR'],
+                description: 'Optional head pose hint for the photo.',
+                default: 'auto',
+              },
+            },
+            required: ['dataUrl'],
+            additionalProperties: false,
+          },
+        },
+        clearExisting: {
+          type: 'boolean',
+          description: 'If true, replace any previously uploaded photos in the session.',
+          default: false,
+        },
+      },
+      required: ['photos'],
+      additionalProperties: false,
+    },
+  },
+  {
+    name: 'fit_avatar_from_photos',
+    description:
+      'Run multi-photo facial landmarking and identity optimization on the uploaded session photos to fit the GNM avatar shape, tone, and optional projected albedo texture.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        mode: {
+          type: 'string',
+          enum: ['landmarks', 'photometric', 'auto'],
+          description: 'Fitting pipeline mode.',
+          default: 'auto',
+        },
+        iterations: {
+          type: 'integer',
+          minimum: 1,
+          maximum: 500,
+          description: 'Optional optimization iteration budget.',
+        },
+        applyAlbedo: {
+          type: 'boolean',
+          description: 'Whether to bake and apply delighted projected albedo after fitting.',
+          default: true,
+        },
+        regularization: {
+          type: 'number',
+          minimum: 0,
+          maximum: 10,
+          description: 'Optional PCA shape regularization weight.',
+        },
+      },
+      additionalProperties: false,
+    },
+  },
+  {
+    name: 'set_photo_albedo_strength',
+    description:
+      'Adjust the blend strength [0, 1] of the projected photo albedo texture over the procedural PBR skin shader.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        strength: {
+          type: 'number',
+          minimum: 0,
+          maximum: 1,
+          description: 'Blend weight between procedural skin (0) and projected photo albedo (1).',
+        },
+      },
+      required: ['strength'],
+      additionalProperties: false,
+    },
+  },
+  {
+    name: 'set_studio',
+    description:
+      'Update studio lighting preset, light intensities/angles, backdrop color, exposure, camera preset, lens focal length, or projection mode.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        lightingPreset: {
+          type: 'string',
+          enum: LIGHTING_PRESET_IDS,
+          description: 'Studio lighting preset ID.',
+        },
+        keyIntensity: { type: 'number', minimum: 0, maximum: 10 },
+        keyAngle: { type: 'number', minimum: -3.15, maximum: 3.15 },
+        keyElevation: { type: 'number', minimum: -1.5, maximum: 1.5 },
+        fillIntensity: { type: 'number', minimum: 0, maximum: 10 },
+        rimIntensity: { type: 'number', minimum: 0, maximum: 10 },
+        envIntensity: { type: 'number', minimum: 0, maximum: 5 },
+        exposure: { type: 'number', minimum: 0.1, maximum: 4 },
+        bgColor: { type: 'string', description: 'Hex backdrop color (e.g. "#12151c").' },
+        backdropColor: { type: 'string', description: 'Alias for bgColor.' },
+        cameraPreset: {
+          type: 'string',
+          enum: CAMERA_PRESETS,
+          description: 'Optional camera framing preset to activate.',
+        },
+        focalLength: {
+          type: 'number',
+          minimum: 18,
+          maximum: 200,
+          description: 'Lens focal length in mm (on 24 mm sensor height).',
+        },
+        orthographic: {
+          type: 'boolean',
+          description: 'If true, switch to orthographic projection.',
+        },
+      },
+      additionalProperties: false,
+    },
+  },
+  {
+    name: 'render_image',
+    description:
+      'Render a PNG snapshot of the live 3D avatar bust from a chosen camera preset and optional resolution, returned as an MCP image content block.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        camera: {
+          type: 'string',
+          enum: CAMERA_PRESETS,
+          description: 'Camera preset to render from.',
+          default: 'default',
+        },
+        width: {
+          type: 'integer',
+          minimum: 128,
+          maximum: 2048,
+          description: 'Optional output image width in pixels.',
+        },
+        height: {
+          type: 'integer',
+          minimum: 128,
+          maximum: 2048,
+          description: 'Optional output image height in pixels.',
+        },
+      },
+      additionalProperties: false,
+    },
+  },
+  {
+    name: 'export_glb',
+    description:
+      'Export the current avatar bust (with baked sRGB skin/eye/hair textures and optional 68 OpenXR morph targets) as a binary glTF (.glb) asset.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        includeMorphs: {
+          type: 'boolean',
+          description: 'Include the 68 OpenXR blendshape morph targets in the exported GLB.',
+          default: true,
+        },
+        filename: {
+          type: 'string',
+          description: 'Optional suggested filename for the exported GLB (e.g. "avatar.glb").',
+        },
+      },
+      additionalProperties: false,
+    },
+  },
+];

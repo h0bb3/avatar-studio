@@ -98,6 +98,11 @@ function linearToSRGBByte(v) {
   return clamp(Math.round(s * 255), 0, 255);
 }
 
+function srgbByteToLinear(b) {
+  const c = clamp(b / 255, 0, 1);
+  return c <= 0.04045 ? c / 12.92 : Math.pow((c + 0.055) / 1.055, 2.4);
+}
+
 function loadImageIfNeeded(tex, fallbackUrl) {
   const img = tex?.image;
   if (img && img.width > 0 && img.height > 0) return Promise.resolve(img);
@@ -234,6 +239,7 @@ export async function loadGnmModel(textures, onProgress) {
   const headPose = { pitch: 0, yaw: 0, roll: 0 };
   const eyeGaze = { x: 0, y: 0 };
   let lastAppearanceState = {};
+  let photoAlbedoState = { texture: null, canvas: null, strength: 0.0 };
 
   // Scratch evaluation buffers
   const canonicalRest = new Float32Array(numOrig * 3);
@@ -940,6 +946,31 @@ export async function loadGnmModel(textures, onProgress) {
     return headMat.clone();
   }
 
+  function setPhotoAlbedo(texture, strength = 1.0, canvas = null) {
+    if (!texture) {
+      clearPhotoAlbedo();
+      return;
+    }
+    const s = clamp(Number(strength) || 0, 0, 1);
+    texture.colorSpace = THREE.SRGBColorSpace;
+    photoAlbedoState = { texture, canvas: canvas || texture.image || null, strength: s };
+    skinMatCtrl.setPhotoAlbedo(texture, s);
+  }
+
+  function clearPhotoAlbedo() {
+    photoAlbedoState = { texture: null, canvas: null, strength: 0.0 };
+    skinMatCtrl.clearPhotoAlbedo();
+  }
+
+  function getPhotoAlbedoState() {
+    return {
+      active: Boolean(photoAlbedoState.texture && photoAlbedoState.strength > 0),
+      texture: photoAlbedoState.texture,
+      canvas: photoAlbedoState.canvas,
+      strength: photoAlbedoState.strength,
+    };
+  }
+
   async function exportGLB(extraGroup, appearanceOverride, hairOverride) {
     evaluateMesh();
 
@@ -1004,6 +1035,46 @@ export async function loadGnmModel(textures, onProgress) {
       const sPx = readImagePixels(skinMaskImg, W, H);
       const bPx = readImagePixels(beardMaskImg, W, H);
       const hPx = readImagePixels(hairlineMaskImg, W, H);
+      const photoActive = Boolean(photoAlbedoState.texture && photoAlbedoState.strength > 0.001);
+      const photoSrc = photoActive ? (photoAlbedoState.canvas || photoAlbedoState.texture.image) : null;
+      const pPx = photoSrc ? readImagePixels(photoSrc, W, H) : null;
+      const photoStrength = photoActive ? clamp(photoAlbedoState.strength, 0, 1) : 0;
+
+      // Rasterize mouthSock mask onto the 1024x1024 UV canvas when photo albedo compositing is active
+      let mouthSockUv = null;
+      if (pPx && partMeta.skin?.geom?.attributes?.mouthSock) {
+        mouthSockUv = new Float32Array(W * H);
+        const sGeom = partMeta.skin.geom;
+        const uvArr = sGeom.attributes.uv.array;
+        const msArr = sGeom.attributes.mouthSock.array;
+        const idxArr = sGeom.index.array;
+        for (let t = 0; t < idxArr.length; t += 3) {
+          const ia = idxArr[t], ib = idxArr[t + 1], ic = idxArr[t + 2];
+          const msMax = Math.max(msArr[ia], msArr[ib], msArr[ic]);
+          if (msMax < 0.05) continue;
+          const ax = uvArr[ia * 2] * (W - 1), ay = (1 - uvArr[ia * 2 + 1]) * (H - 1);
+          const bx = uvArr[ib * 2] * (W - 1), by = (1 - uvArr[ib * 2 + 1]) * (H - 1);
+          const cx = uvArr[ic * 2] * (W - 1), cy = (1 - uvArr[ic * 2 + 1]) * (H - 1);
+          const denom = (by - cy) * (ax - cx) + (cx - bx) * (ay - cy);
+          if (Math.abs(denom) < 1e-6) continue;
+          const invD = 1 / denom;
+          const minX = Math.max(0, Math.floor(Math.min(ax, bx, cx)));
+          const maxX = Math.min(W - 1, Math.ceil(Math.max(ax, bx, cx)));
+          const minY = Math.max(0, Math.floor(Math.min(ay, by, cy)));
+          const maxY = Math.min(H - 1, Math.ceil(Math.max(ay, by, cy)));
+          for (let y = minY; y <= maxY; y++) {
+            const py = y + 0.5;
+            for (let x = minX; x <= maxX; x++) {
+              const px = x + 0.5;
+              const w0 = ((by - cy) * (px - cx) + (cx - bx) * (py - cy)) * invD;
+              const w1 = ((cy - ay) * (px - cx) + (ax - cx) * (py - cy)) * invD;
+              const w2 = 1 - w0 - w1;
+              if (w0 < -0.002 || w1 < -0.002 || w2 < -0.002) continue;
+              mouthSockUv[y * W + x] = Math.max(mouthSockUv[y * W + x], w0 * msArr[ia] + w1 * msArr[ib] + w2 * msArr[ic]);
+            }
+          }
+        }
+      }
 
       const skinTone = clamp(appState.skinTone ?? skinMatCtrl.material?.userData?.skinTone ?? 0.36, 0, 1);
       const undertone = appState.skinUndertone ?? appState.undertone ?? 'neutral';
@@ -1076,6 +1147,7 @@ export async function loadGnmModel(textures, onProgress) {
         }
 
         // Hairline root shadow & Buzz Cut follicle grain
+        let scalpUnderBake = 0;
         if (isBuzz && hlG > 0.01) {
           const px = i % W;
           const py = (i / W) | 0;
@@ -1085,11 +1157,13 @@ export async function loadGnmModel(textures, onProgress) {
           r += (hairShadeCol.r * mul - r) * buzzW;
           g += (hairShadeCol.g * mul - g) * buzzW;
           b += (hairShadeCol.b * mul - b) * buzzW;
+          scalpUnderBake = buzzW;
         } else if (activeHairStyle !== 'bald' && hlR > 0.01) {
-          const rootW = clamp(hlR * 0.56, 0, 0.62);
+          const rootW = smoothstep(0.18, 0.72, hlR) * 0.56;
           r += (hairShadeCol.r * 0.45 - r) * rootW;
           g += (hairShadeCol.g * 0.45 - g) * rootW;
           b += (hairShadeCol.b * 0.45 - b) * rootW;
+          scalpUnderBake = smoothstep(0.18, 0.72, hlR);
         }
 
         // Lip vermilion blended with lipColor / lipOpacity
@@ -1105,10 +1179,28 @@ export async function loadGnmModel(textures, onProgress) {
           b += (tb - b) * sR;
         }
 
+        // Composite projected photo albedo in linear RGB (masked out of mouthSock, scalpUnder, nostrils)
+        const nosDark = 1 - 0.92 * clamp((nostrilB - 0.06) / 0.49, 0, 1);
+        if (pPx && photoStrength > 0.001) {
+          const pAlpha = pPx[p + 3] / 255;
+          if (pAlpha > 0.002) {
+            const msVal = mouthSockUv ? smoothstep(0.12, 0.78, mouthSockUv[i]) : 0;
+            const nosMask = smoothstep(0.06, 0.55, nostrilB);
+            const blend = clamp(pAlpha * photoStrength * (1 - msVal) * (1 - scalpUnderBake) * (1 - nosMask), 0, 1);
+            if (blend > 0.001) {
+              const pr = srgbByteToLinear(pPx[p]);
+              const pg = srgbByteToLinear(pPx[p + 1]);
+              const pb = srgbByteToLinear(pPx[p + 2]);
+              r += (pr - r) * blend;
+              g += (pg - g) * blend;
+              b += (pb - b) * blend;
+            }
+          }
+        }
+
         // Baked AO + deep nostril interior cavity darkness (opaque hairline_mask.b)
         const ao = 0.28 + 0.72 * sA;
         const aoMix = 1 + (ao - 1) * 0.78;
-        const nosDark = 1 - 0.92 * clamp((nostrilB - 0.06) / 0.49, 0, 1);
         out[p] = linearToSRGBByte(r * aoMix * nosDark);
         out[p + 1] = linearToSRGBByte(g * aoMix * nosDark);
         out[p + 2] = linearToSRGBByte(b * aoMix * nosDark);
@@ -1549,6 +1641,27 @@ export async function loadGnmModel(textures, onProgress) {
     }
   }
 
+  function getPhotoFitData() {
+    const skinPM = partMeta.skin;
+    const hairlineImg = textures?.hairlineMask?.image || null;
+    const hw = hairlineImg?.width || 512;
+    const hh = hairlineImg?.height || 512;
+    const hlPixels = hairlineImg ? readImagePixels(hairlineImg, hw, hh) : null;
+    const hairlineMaskData = hlPixels ? { data: hlPixels, width: hw, height: hh } : null;
+    return {
+      basePos,
+      idQ,
+      idScales,
+      sliderDefs,
+      sliderVectors,
+      skinRenderToOrig: skinPM?.renderToOrig || null,
+      skinUvs: skinPM?.geom?.attributes?.uv?.array || null,
+      skinIndices: skinPM?.indices || null,
+      mouthSock: skinPM?.geom?.attributes?.mouthSock?.array || null,
+      hairlineMaskData,
+    };
+  }
+
   function dispose() {
     for (const mesh of Object.values(parts)) {
       if (mesh.geometry) mesh.geometry.dispose();
@@ -1591,6 +1704,10 @@ export async function loadGnmModel(textures, onProgress) {
     getLandmarksWorld,
     getHeadMatrix,
     getDeformVersion: () => deformVersion,
+    setPhotoAlbedo,
+    clearPhotoAlbedo,
+    getPhotoAlbedoState,
+    getPhotoFitData,
     exportGLB,
     dispose,
   };

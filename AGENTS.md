@@ -4,9 +4,9 @@ Photorealistic parametric 3D avatar bust studio in the browser (`https://h0bb3.g
 
 ## Milestones
 
-- **M1 (Current):** Parametric Google GNM OpenXR Head v4 bust, seamless studio shoulders, 25+ symmetric semantic sliders, PBR skin/eye/mouth shaders, anchored hair/brow/lash/beard cards, expression editor + 68 OpenXR blendshapes, autonomous blinking/saccades/breathing + text/audio/mic lip-sync, PNG snapshot & GLB export, live GitHub Pages deploy, Opus review (`m150`).
-- **M2 (Planned):** Multi-photo fitting (3–10 photos) with open landmarking + photometric optimization (using Apache-2.0 GNM Head Prediction / MediaPipe + ROCm backend on `mira-ai` if needed) + delighted projected albedo blending.
-- **M3 (Planned):** CoreCAD/Vesper-style MCP server & `vibedit.app` Connect relay so an AI agent can tune sliders, upload photos, run fitting, build expressions, render screenshots, and export GLB.
+- **M1 (COMPLETE — Opus M1.5 PASS):** Parametric Google GNM OpenXR Head v4 bust, seamless studio shoulders, 25 symmetric semantic sliders, PBR skin/eye/mouth shaders, anchored hair/brow/lash/beard cards, expression editor + 68 OpenXR blendshapes, autonomous blinking/saccades/breathing + text/audio/mic lip-sync (sv+en numbers, `p/b/m` closure), PNG snapshot & 68-morph GLB export, live GitHub Pages deploy.
+- **M2 (COMPLETE — Verified):** Browser-first multi-photo fitting (1–10 photos, 30 canonical + 10 extended GNM landmarks, offline YCbCr/HSV skin/feature detector + explicit override, alternating damped Gauss-Newton/LM 25-slider + weak-perspective pose fitter, calibrated appearance sampling, 1st-order `a + b·N` delighted 1024×1024 sRGB UV albedo projection + linear RGB GLB baking). All uploaded photos stay strictly in browser memory.
+- **M3 (COMPLETE — Verified):** Hardened MCP server & `vibedit.app/AvatarStudio` browser-tab WebSocket relay modeled after BoardLab (`src/api/{schema,bridge,runner}.js`, `bridge/{tab-relay.cjs,server.js}`), exposing 14 Studio tools + `avatar_status` over Streamable HTTP MCP with zero `fs`/`child_process` inside the relay.
 
 ## Open Parametric Head Model License Audit
 
@@ -54,9 +54,24 @@ avatar-studio/
 │   │   ├── performance.js
 │   │   ├── lipsync.js
 │   │   └── expressionStore.js
-│   └── ui/                   # Tabbed inspector UI, slider builders, HUD
+│   ├── photo/                # M2: offline detector, landmark map, fitter, UV projector
+│   │   ├── landmarkMap.js
+│   │   ├── faceDetector.js
+│   │   ├── photoFitter.js
+│   │   └── albedoProjector.js
+│   ├── api/                  # M3: MCP tool schema, WS tab bridge, 14-tool runner
+│   │   ├── schema.js
+│   │   ├── bridge.js
+│   │   └── runner.js
+│   └── ui/                   # 6-tab inspector UI (Identity, Appearance, Hair, Expr, Photo, Studio)
+├── bridge/                   # M3: Streamable HTTP MCP <-> WS tab relay (BoardLab pattern)
+│   ├── package.json
+│   ├── tab-relay.cjs         # Hardened CJS relay (zero fs/child_process)
+│   ├── server.js             # Standalone ESM server (PORT=8791, /AvatarStudio)
+│   └── test/relay.test.js    # 7-test MCP SDK + WS security/payload suite
 └── tools/
-    └── verify.mjs            # Headless Chromium WebGL2 screenshot & error verifier
+    ├── verify.mjs            # M1 headless Chromium WebGL2 verifier (20 assertions)
+    └── verify-m2-m3.mjs      # M2+M3 synthetic 5-view + real MCP SDK end-to-end verifier
 ```
 
 ## Runtime & Asset Design
@@ -125,6 +140,32 @@ avatar-studio/
     - **Opaque Hair-Matched Matte Scalp Underlay (`src/render/skinShader.js`, `src/main.js`):** Set `uHairlineTint = 1.0` for all card styles with opaque follicle-textured `rootCol = effHairCol * 0.26 * uNoise`, zeroing `clearcoat`, `sheenColor`, `sssScale`, and suppressing 90% specular on hair-covered scalp (`scalpUnder`). Added `setDebugScalpMagenta(enabled)` debug hook.
     - **Coherent Crown Sweep & Non-Grey Temples (`src/rig/hairSystem.js`):** Replaced diverging radial `shortTextured` crown flow with coherent forward-and-down sweep + 200 whorl cards overlapping backward (`-0.006 * flowDir`) to close the star-shaped gap; warmed hair specular toward `albedo` (68%), gated vertical temple specular (`crownSpecGate`), lowered `rimLight` (`0.08`) and `hairMatSoft` (`0.58`).
     - **Verification (`tools/verify.mjs`):** **20/20 assertions PASS**, 0 errors, `verts: 73955`, `tris: 85346`, native-res magenta-scalp crown audit (`bust`: `2.02%`, luma `40.45`; `profileL`: `4.87%`, luma `29.72`; `back`: `3.19%`, luma `15.02` — all dark matte roots, zero tan scalp), 3×3 `desktop-beards-grid.png` with profile row.
+  - **M1.5 Opus Verdict:** **PASS** (no blockers). Two minor non-blocking underlay side effects logged by Opus M1.5 were immediately fixed inside M2's `skinShader.js` (`v7`): follicle-noised breakup along the hairline fade (`smoothstep(0.18, 0.74, noisyRoot)`) and softened/lighter `rootCol` (`mix(0.26, 0.44, earRearColW)`, `earRearFade 0.78`) behind the ear in profile.
+
+## M2 Photo-to-Avatar Facts (Verified 2026-12-25)
+
+- **Canonical Landmark Set (`src/photo/landmarkMap.js`):** 30 bilaterally symmetric canonical GNM landmarks (`maxErrorMm = 0.1960 mm`) + 10 extended ear/jaw/lip/temple landmarks (`ALL_LANDMARKS = 40`, `maxErrorMm = 0.2397 mm`).
+- **Offline Browser Detector (`src/photo/faceDetector.js`):** Zero external models or CDN downloads. Supports explicit `landmarks2D` passthrough for deterministic/future overrides, plus offline YCbCr/HSV skin-mask + connected-region bbox + luminance/edge/Cr-Cb landmark estimation.
+- **Multi-View Optimizer (`src/photo/photoFitter.js`):** Alternating damped Gauss-Newton / Levenberg-Marquardt solver over per-photo weak-perspective pose (`scale`, `yaw`, `pitch`, `roll`, `tx`, `ty`) and the 25 symmetric GNM semantic identity sliders (Huber loss + L2 prior), plus white-balanced appearance sampling (`skinTone`, `skinUndertone`, `eyeColor`, `lipColor`, `hairColor`).
+  - **Camera Guidance:** Because the fitter and UV projector share a weak-perspective camera model, telephoto portrait photos (**85 mm+**, `~1 m+` distance) minimize foreshortening vs wide/close selfies (50 mm at 0.53 m showed ~16% nose foreshortening).
+- **Delighted UV Albedo Projector (`src/photo/albedoProjector.js`):** Software z-buffer visibility culling, `pow(max(0, dot(N, V)), 3)` weighting, 1st-order `a + b·N` linear least-squares delighting + cross-view exposure harmonization, feathered anatomical UV alpha mask (excluding mouth interior, nostrils, hairline/scalp, rear ears, lower neck, back of head), 3px RGB gutter dilation, `SRGBColorSpace` `1024×1024` `CanvasTexture`.
+- **Shader & GLB Integration (`skinShader.js` v7, `gnmModel.js`):** `uPhotoAlbedo` + `uPhotoAlbedoStrength` blend over `baseCol` masked out of `mouthSock`/`scalpUnder`/nostrils. `exportGLB()` composites active photo albedo in linear RGB onto the baked opaque (`A=255`) skin texture.
+- **Privacy Guarantee:** All uploaded photos and projected textures live strictly in browser memory — never persisted to `localStorage`, never sent to any backend server, and never committed to git. Verification uses exclusively synthetic GNM renders.
+- **UI:** 6th inspector tab **Photo** (3–10 photo upload dropzone/thumbnails, Fit Avatar, Albedo Blend slider, Clear Photo/Albedo, fit error/coverage/views/landmarks readout) + **Back** camera pill (`Bust | Face | Eyes | Mouth | 3/4 | Profile | Back`), zero overflow at `390px`.
+
+## M3 MCP Relay & Browser Bridge Facts (Verified 2026-12-25)
+
+- **Architecture (BoardLab Pattern):**
+  - `src/api/schema.js`: 14 MCP tools (`get_state`, `list_presets`, `apply_preset`, `set_identity`, `set_appearance`, `set_hair`, `set_expressions`, `speak_text`, `upload_photos`, `fit_avatar_from_photos`, `set_photo_albedo_strength`, `set_studio`, `render_image`, `export_glb`).
+  - `src/api/bridge.js`: Browser WebSocket client connecting to `wss://vibedit.app/AvatarStudio/ws` (localhost auto-detect + `?bridge=` localhost-only override), 144-bit random room code (24 base64url chars), **never persisted to storage on shared origins (`*.github.io`)**, `toContent()` converts PNG data URLs to MCP `{ type: 'image', data, mimeType: 'image/png' }`.
+  - `src/api/runner.js`: Executes all 14 tools against the live studio controller (normalizes hex skin tones, radians/degrees, offscreen-resized `render_image`, GLB metadata + base64).
+  - `bridge/tab-relay.cjs`: Hardened CommonJS relay mountable at `/AvatarStudio` (`status` tool: `avatar_status`), **zero `fs` / `child_process` usage**, strict Origin allowlist (`https://avatar-studio.vibedit.app`, `https://h0bb3.github.io`, plus localhost only when `allowLocal: true`), 32 MB message/body limits (supports multi-photo uploads & GLB exports), request timeouts, aborted-HTTP cleanup.
+  - `bridge/server.js`: Standalone ESM host (`PORT=8791`, `ALLOW_LOCAL=1`, `SERVE_STATIC=1`, `/healthz`, `/AvatarStudio/health`, `WS /AvatarStudio/ws`, `POST /AvatarStudio/mcp/:code`).
+- **UI:** **Connect AI (MCP)** card inside the **Studio** tab (Connect/Disconnect, read-only URL, Copy, New URL rotate, live status dot & last tool readout) + teal `• MCP` HUD badge when connected.
+- **Verification Results (2026-12-25):**
+  - `npm --prefix bridge test`: **7/7 PASS** (`node:test`, real `ws` + MCP SDK `Client`/`StreamableHTTPClientTransport`, 4 MB round-trip, Origin rejection, 404/400/405 checks, timeout handling).
+  - `node tools/verify.mjs`: **20/20 PASS**, 0 console/page/network/runtime errors, `mobile_390_no_overflow: 390===390`, improved `short_textured_crown_coverage` (`bust`: `1.87%` / luma `37.66`, `profileL`: `4.72%` / luma `28.28`, `back`: `3.19%` / luma `15.02`).
+  - `node tools/verify-m2-m3.mjs`: **PASS** — 15 advertised MCP tools (`avatar_status` + 14 studio), `get_state` (`73955` verts), `render_image` (`415 KB` PNG), `export_glb` (68 morphs), synthetic 5-view orthographic held-out GNM fit (`normalizedError = 0.006948`, 3D landmark RMS `2.676 mm` vs neutral `5.656 mm` = **`-52.7%`**, `pearson = 0.5673`, `albedoCoverage = 98.5%`, `hasProjectedPhotoSkin = true`, `GLB` differs from neutral, 0 console/page errors).
 
 ## Hard Rules
 

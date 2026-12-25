@@ -78,6 +78,7 @@ const CAMERA_LABELS = [
   { key: 'mouth', label: 'Mouth' },
   { key: 'threeQuarter', label: '3/4' },
   { key: 'profile', label: 'Profile' },
+  { key: 'back', label: 'Back' },
 ];
 
 function el(tag, attrs = {}, ...children) {
@@ -348,12 +349,15 @@ export function createStudioUI({
     appearance: document.getElementById('panel-appearance'),
     hair: document.getElementById('panel-hair'),
     expressions: document.getElementById('panel-expressions'),
+    photo: document.getElementById('panel-photo'),
     studio: document.getElementById('panel-studio'),
   };
   const camPills = Array.from(document.querySelectorAll('.cam-pill'));
   const fpsBadge = document.getElementById('fps-badge');
   const hudSpeaking = document.getElementById('hud-speaking');
   const hudSpeakingLabel = document.getElementById('hud-speaking-label');
+  const hudMcp = document.getElementById('hud-mcp');
+  const hudMcpLabel = document.getElementById('hud-mcp-label');
   const toastContainer = document.getElementById('toast-container');
 
   // Registries for live state sync
@@ -367,6 +371,8 @@ export function createStudioUI({
   const studioControls = {};
   const studioCameraChips = new Map();
   const focalButtons = new Map();
+  const photoUI = {};
+  const mcpUI = {};
 
   let activeTab = 'identity';
   let currentHairHex = normalizeHex(initialState?.hair?.color, '#2e221b');
@@ -1257,7 +1263,160 @@ export function createStudioUI({
   }
 
   // =========================================================================
-  // TAB 5: STUDIO
+  // TAB 5: PHOTO (M2 Multi-Photo Fitting & Albedo Projection)
+  // =========================================================================
+  function buildPhotoPanel() {
+    const panel = panels.photo;
+    if (!panel) return;
+
+    const fileInput = el('input', {
+      type: 'file',
+      accept: 'image/jpeg,image/png,image/webp,image/*',
+      multiple: true,
+      hidden: true,
+    });
+
+    const handleFiles = (fileList) => {
+      const files = Array.from(fileList || []).filter((f) => f && f.type.startsWith('image/'));
+      if (!files.length) return;
+      callbacks.onAddPhotoFiles?.(files);
+    };
+
+    fileInput.addEventListener('change', () => {
+      handleFiles(fileInput.files);
+      fileInput.value = '';
+    });
+
+    const dropzone = el(
+      'div',
+      {
+        class: 'photo-dropzone',
+        role: 'button',
+        tabindex: '0',
+        onClick: () => fileInput.click(),
+        onKeydown: (e) => {
+          if (e.key === 'Enter' || e.key === ' ') {
+            e.preventDefault();
+            fileInput.click();
+          }
+        },
+      },
+      el('strong', {}, 'Upload 3–10 Face Photos'),
+      el('span', {}, 'Front, 3/4, and profile views · processed locally in browser'),
+    );
+
+    dropzone.addEventListener('dragover', (e) => {
+      e.preventDefault();
+      dropzone.classList.add('is-dragover');
+    });
+    dropzone.addEventListener('dragleave', () => {
+      dropzone.classList.remove('is-dragover');
+    });
+    dropzone.addEventListener('drop', (e) => {
+      e.preventDefault();
+      dropzone.classList.remove('is-dragover');
+      handleFiles(e.dataTransfer?.files);
+    });
+
+    const thumbGrid = el('div', { class: 'photo-thumb-grid', hidden: true });
+    const countLabel = el('span', { class: 'hud-meta' }, '0 / 10');
+
+    const fitBtn = el(
+      'button',
+      {
+        type: 'button',
+        class: 'btn btn--primary',
+        disabled: true,
+        onClick: () => callbacks.onFitPhotos?.(),
+      },
+      'Fit Avatar',
+    );
+    const clearPhotosBtn = el(
+      'button',
+      {
+        type: 'button',
+        class: 'btn btn--sm',
+        disabled: true,
+        onClick: () => callbacks.onClearPhotos?.(),
+      },
+      'Clear Photos',
+    );
+
+    panel.appendChild(
+      createSection(
+        'Reference Photos',
+        countLabel,
+        dropzone,
+        fileInput,
+        thumbGrid,
+        el('div', { class: 'btn-row' }, fitBtn, clearPhotosBtn),
+      ),
+    );
+
+    const blendCtrl = createSliderControl({
+      label: 'Photo Albedo Blend',
+      min: 0,
+      max: 1,
+      step: 0.01,
+      value: 0,
+      defaultValue: 0.85,
+      onInput: (val) => callbacks.onPhotoAlbedoStrength?.(val),
+    });
+
+    const clearAlbedoBtn = el(
+      'button',
+      {
+        type: 'button',
+        class: 'btn btn--sm',
+        disabled: true,
+        onClick: () => callbacks.onClearPhotoAlbedo?.(),
+      },
+      'Clear Albedo',
+    );
+
+    const statusText = el('p', { class: 'section-subtitle' }, 'Add 3–10 photos and click Fit Avatar. Photos stay in browser memory only.');
+    const metricsGrid = el(
+      'div',
+      { class: 'fit-metrics', hidden: true },
+      el('div', { class: 'fit-metric' }, el('span', { class: 'fit-metric-label' }, 'Error'), el('span', { class: 'fit-metric-val', id: 'fit-m-err' }, '—')),
+      el('div', { class: 'fit-metric' }, el('span', { class: 'fit-metric-label' }, 'Coverage'), el('span', { class: 'fit-metric-val', id: 'fit-m-cov' }, '—')),
+      el('div', { class: 'fit-metric' }, el('span', { class: 'fit-metric-label' }, 'Views'), el('span', { class: 'fit-metric-val', id: 'fit-m-views' }, '—')),
+      el('div', { class: 'fit-metric' }, el('span', { class: 'fit-metric-label' }, 'Landmarks'), el('span', { class: 'fit-metric-val', id: 'fit-m-lms' }, '—')),
+    );
+
+    panel.appendChild(
+      createSection(
+        'Projected Skin Albedo',
+        null,
+        blendCtrl.root,
+        el('div', { class: 'btn-row' }, clearAlbedoBtn),
+        metricsGrid,
+        statusText,
+      ),
+    );
+
+    panel.appendChild(
+      el(
+        'div',
+        { class: 'license-note' },
+        el('strong', {}, 'Privacy-First Local Fitting'),
+        document.createElement('br'),
+        'Landmark detection, shape optimization, and delighted UV texture projection run entirely in your browser. Uploaded photos are never saved or sent to any server.',
+      ),
+    );
+
+    photoUI.thumbGrid = thumbGrid;
+    photoUI.countLabel = countLabel;
+    photoUI.fitBtn = fitBtn;
+    photoUI.clearPhotosBtn = clearPhotosBtn;
+    photoUI.blendCtrl = blendCtrl;
+    photoUI.clearAlbedoBtn = clearAlbedoBtn;
+    photoUI.statusText = statusText;
+    photoUI.metricsGrid = metricsGrid;
+  }
+
+  // =========================================================================
+  // TAB 6: STUDIO
   // =========================================================================
   function buildStudioPanel() {
     const panel = panels.studio;
@@ -1413,6 +1572,72 @@ export function createStudioUI({
         el('p', { class: 'section-subtitle' }, 'GLB exports the sculpted bust mesh together with active hair, brows, lashes, and beard.'),
       ),
     );
+
+    // Connect AI (MCP)
+    const mcpDot = el('span', { class: 'mcp-status-dot' });
+    const mcpStatusText = el('span', {}, 'Disconnected');
+    const mcpToggleBtn = el(
+      'button',
+      {
+        type: 'button',
+        class: 'btn btn--primary btn--sm',
+        onClick: () => callbacks.onMcpToggle?.(),
+      },
+      'Connect',
+    );
+    const mcpUrlInput = el('input', {
+      type: 'text',
+      class: 'mcp-url-input',
+      readonly: true,
+      value: '',
+      'aria-label': 'MCP endpoint URL',
+    });
+    const mcpCopyBtn = el(
+      'button',
+      {
+        type: 'button',
+        class: 'btn btn--sm',
+        onClick: async () => {
+          const val = mcpUrlInput.value;
+          if (!val) return;
+          try {
+            await navigator.clipboard.writeText(val);
+            toast('Copied MCP URL');
+          } catch {
+            mcpUrlInput.select();
+            toast('Select URL to copy', 'warn');
+          }
+        },
+      },
+      'Copy',
+    );
+    const mcpRotateBtn = el(
+      'button',
+      {
+        type: 'button',
+        class: 'btn btn--ghost btn--sm',
+        onClick: () => callbacks.onMcpRotate?.(),
+      },
+      'New URL',
+    );
+    const mcpLastTool = el('div', { class: 'mcp-meta' }, 'No tool calls yet.');
+
+    panel.appendChild(
+      createSection(
+        'Connect AI (MCP)',
+        el('div', { style: { display: 'flex', alignItems: 'center', gap: '6px' } }, mcpDot, mcpStatusText),
+        el('div', { class: 'mcp-url-row' }, mcpUrlInput, mcpCopyBtn),
+        el('div', { class: 'btn-row' }, mcpToggleBtn, mcpRotateBtn),
+        mcpLastTool,
+        el('p', { class: 'section-subtitle' }, 'Gives an MCP client direct control of this browser tab via wss://vibedit.app/AvatarStudio/ws. Room code stays in memory only on shared origins.'),
+      ),
+    );
+
+    mcpUI.dot = mcpDot;
+    mcpUI.statusText = mcpStatusText;
+    mcpUI.toggleBtn = mcpToggleBtn;
+    mcpUI.urlInput = mcpUrlInput;
+    mcpUI.lastTool = mcpLastTool;
 
     // License Note
     panel.appendChild(
@@ -1614,15 +1839,105 @@ export function createStudioUI({
     }
   }
 
+  function syncPhoto(ps = {}) {
+    if (!photoUI.thumbGrid) return;
+    const photos = ps.photos || [];
+    photoUI.countLabel.textContent = `${photos.length} / 10`;
+    photoUI.fitBtn.disabled = photos.length === 0 || Boolean(ps.fitting);
+    photoUI.fitBtn.textContent = ps.fitting ? 'Fitting…' : 'Fit Avatar';
+    photoUI.clearPhotosBtn.disabled = photos.length === 0 || Boolean(ps.fitting);
+
+    photoUI.thumbGrid.innerHTML = '';
+    photoUI.thumbGrid.hidden = photos.length === 0;
+    photos.forEach((p, idx) => {
+      const thumb = el(
+        'div',
+        { class: 'photo-thumb' },
+        el('img', { src: p.dataUrl, alt: p.name || `Photo ${idx + 1}` }),
+        el(
+          'button',
+          {
+            type: 'button',
+            class: 'photo-thumb-remove',
+            title: 'Remove photo',
+            'aria-label': `Remove ${p.name || `photo ${idx + 1}`}`,
+            onClick: () => callbacks.onRemovePhoto?.(p.id ?? idx),
+          },
+          '×',
+        ),
+        el('span', { class: 'photo-thumb-label' }, p.name || `#${idx + 1}`),
+      );
+      photoUI.thumbGrid.appendChild(thumb);
+    });
+
+    const hasAlbedo = Boolean(ps.hasAlbedo);
+    photoUI.clearAlbedoBtn.disabled = !hasAlbedo;
+    if (ps.albedoStrength !== undefined) {
+      photoUI.blendCtrl.setValue(ps.albedoStrength);
+    }
+
+    if (ps.lastFit) {
+      const f = ps.lastFit;
+      photoUI.metricsGrid.hidden = false;
+      const errEl = document.getElementById('fit-m-err');
+      const covEl = document.getElementById('fit-m-cov');
+      const viewsEl = document.getElementById('fit-m-views');
+      const lmsEl = document.getElementById('fit-m-lms');
+      if (errEl) errEl.textContent = Number.isFinite(f.normalizedError) ? f.normalizedError.toFixed(4) : '—';
+      if (covEl) covEl.textContent = Number.isFinite(f.coverage) ? `${Math.round(f.coverage * 100)}%` : '—';
+      if (viewsEl) viewsEl.textContent = String(f.photoCount ?? photos.length);
+      if (lmsEl) lmsEl.textContent = String(f.landmarksUsed ?? '—');
+      photoUI.statusText.textContent = `Fit complete (${f.iterations ?? '?'} iters).`;
+    } else if (ps.statusMessage) {
+      photoUI.metricsGrid.hidden = true;
+      photoUI.statusText.textContent = ps.statusMessage;
+    } else {
+      photoUI.metricsGrid.hidden = true;
+      photoUI.statusText.textContent = 'Add 3–10 photos and click Fit Avatar. Photos stay in browser memory only.';
+    }
+  }
+
+  function syncMcp(ms = {}) {
+    if (!mcpUI.dot) return;
+    const status = ms.status || 'off';
+    mcpUI.dot.classList.remove('is-on', 'is-connecting', 'is-error');
+    if (status === 'on') mcpUI.dot.classList.add('is-on');
+    else if (status === 'connecting') mcpUI.dot.classList.add('is-connecting');
+    else if (status === 'error') mcpUI.dot.classList.add('is-error');
+
+    const labels = {
+      off: 'Disconnected',
+      connecting: 'Connecting…',
+      on: ms.busy > 0 ? `Running ${ms.running || 'tool'}…` : 'Connected',
+      error: 'Retrying…',
+    };
+    mcpUI.statusText.textContent = labels[status] || status;
+    mcpUI.toggleBtn.textContent = ms.wanted || status === 'on' || status === 'connecting' ? 'Disconnect' : 'Connect';
+    mcpUI.urlInput.value = ms.address || '';
+    if (ms.last) {
+      mcpUI.lastTool.textContent = `Last: ${ms.last.name} (${ms.last.ok ? 'ok' : 'error'}, ${ms.last.ms} ms) · ${ms.calls} total`;
+    } else {
+      mcpUI.lastTool.textContent = ms.note || 'No tool calls yet.';
+    }
+    if (hudMcp) {
+      hudMcp.hidden = status !== 'on';
+      hudMcp.classList.toggle('is-busy', (ms.busy || 0) > 0);
+      if (hudMcpLabel) {
+        hudMcpLabel.textContent = ms.busy > 0 ? 'MCP•' : 'MCP';
+      }
+    }
+  }
+
   function setFps(fps) {
     if (fpsBadge) fpsBadge.textContent = `${Math.round(fps)} FPS`;
   }
 
-  // Build all 5 tabs
+  // Build all 6 tabs
   buildIdentityPanel();
   buildAppearancePanel();
   buildHairPanel();
   buildExpressionsPanel();
+  buildPhotoPanel();
   buildStudioPanel();
 
   if (initialState) {
@@ -1632,6 +1947,8 @@ export function createStudioUI({
     syncExpressions(initialState.expressions, initialState.expressionPresetId);
     syncStudio(initialState.studio, initialState.cameraState);
     syncAnimationOptions(initialState.animation);
+    if (initialState.photo) syncPhoto(initialState.photo);
+    if (initialState.mcp) syncMcp(initialState.mcp);
   }
 
   return {
@@ -1644,6 +1961,8 @@ export function createStudioUI({
     syncStudio,
     syncCameraPreset,
     syncAnimationOptions,
+    syncPhoto,
+    syncMcp,
     refreshSavedExpressions: renderSavedExpressions,
     updateLipSyncStatus,
     setFps,
