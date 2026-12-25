@@ -1,0 +1,33 @@
+# Dependencies & builds
+node_modules/
+dist/
+.vite/
+
+# Python virtualenvs & caches
+.venv/
+__pycache__/
+*.pyc
+
+# Raw downloaded ML/3D models & large binaries
+raw_models/
+*.npz
+*.tflite
+*.onnx
+*.pt
+*.pth
+*.ckpt
+
+# Scratch / verification outputs / caches
+tmp/
+.cache/
+
+# Privacy boundary — never commit personal photos, voice, or exports
+private/
+*.wav
+*.mp3
+*.mp4
+*.mov
+*.m4a
+*.webm
+.env
+.env.*

@@ -1,0 +1,117 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+  <title>Avatar Studio — Parametric 3D Bust</title>
+  <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='8' fill='%230e1015'/%3E%3Ccircle cx='16' cy='13' r='6' fill='%236ea8fe'/%3E%3Cpath d='M7 27c1.5-5 5.2-8 9-8s7.5 3 9 8' fill='%236ea8fe' opacity='.85'/%3E%3C/svg%3E" />
+  <meta name="description" content="Photorealistic parametric 3D avatar bust studio powered by Google GNM OpenXR Head v4 (Apache 2.0)." />
+  <style>
+    html, body {
+      margin: 0;
+      padding: 0;
+      background: #0e1015;
+      color: #f0f2f5;
+      overflow: hidden;
+    }
+  </style>
+  <link rel="stylesheet" href="./style.css" />
+</head>
+<body>
+  <div class="app-shell" id="app-shell">
+    <!-- Dominant 3D Viewport -->
+    <main class="viewport-pane" id="viewport-pane">
+      <canvas id="studio-canvas" aria-label="3D Avatar Viewport"></canvas>
+
+      <!-- Top-left floating studio wordmark & live status -->
+      <header class="hud-brand" aria-label="Studio status">
+        <span class="brand-mark" aria-hidden="true"></span>
+        <span class="brand-title">AVATAR STUDIO</span>
+        <span class="hud-divider" aria-hidden="true"></span>
+        <span class="hud-meta" id="fps-badge">-- FPS</span>
+        <span class="hud-speaking" id="hud-speaking" hidden>
+          <span class="hud-speaking-dot"></span>
+          <span id="hud-speaking-label">LIVE</span>
+        </span>
+      </header>
+
+      <!-- Bottom-center floating camera pill bar -->
+      <nav class="camera-bar" id="camera-bar" aria-label="Camera presets">
+        <button type="button" class="cam-pill is-active" data-camera-key="bust">Bust</button>
+        <button type="button" class="cam-pill" data-camera-key="face">Face</button>
+        <button type="button" class="cam-pill" data-camera-key="eyes">Eyes</button>
+        <button type="button" class="cam-pill" data-camera-key="mouth">Mouth</button>
+        <button type="button" class="cam-pill" data-camera-key="threeQuarter">3/4</button>
+        <button type="button" class="cam-pill" data-camera-key="profile">Profile</button>
+      </nav>
+
+      <!-- Loading overlay -->
+      <div class="loading-overlay" id="loading-overlay" role="status" aria-live="polite">
+        <div class="loading-card">
+          <div class="loading-brand">
+            <span class="brand-mark brand-mark--lg" aria-hidden="true"></span>
+            <span>AVATAR STUDIO</span>
+          </div>
+          <p class="loading-subtitle" id="loading-status">Initializing studio runtime…</p>
+          <div class="loading-track">
+            <div class="loading-fill" id="loading-bar-fill"></div>
+          </div>
+          <div class="loading-footer">
+            <span>Google GNM OpenXR Head v4</span>
+            <span class="tabular" id="loading-pct">0%</span>
+          </div>
+        </div>
+      </div>
+
+      <!-- Fatal error banner -->
+      <div class="error-banner" id="error-banner" role="alert" hidden>
+        <strong>Studio Error</strong>
+        <p id="error-banner-text"></p>
+      </div>
+
+      <!-- Transient toast notifications -->
+      <div class="toast-container" id="toast-container" aria-live="polite"></div>
+    </main>
+
+    <!-- Docked Desktop Inspector / Mobile Bottom Sheet -->
+    <aside class="inspector-pane" id="inspector-pane" aria-label="Avatar Controls">
+      <button type="button" class="sheet-handle" id="sheet-handle" aria-label="Toggle panel height" aria-expanded="false">
+        <span class="sheet-handle-bar"></span>
+      </button>
+
+      <nav class="inspector-tabs" role="tablist" aria-label="Inspector sections">
+        <button type="button" class="tab-btn is-active" role="tab" aria-selected="true" aria-controls="panel-identity" data-tab="identity">
+          <span class="tab-label-long">Identity</span>
+          <span class="tab-label-short">Identity</span>
+        </button>
+        <button type="button" class="tab-btn" role="tab" aria-selected="false" aria-controls="panel-appearance" data-tab="appearance">
+          <span class="tab-label-long">Appearance</span>
+          <span class="tab-label-short">Look</span>
+        </button>
+        <button type="button" class="tab-btn" role="tab" aria-selected="false" aria-controls="panel-hair" data-tab="hair">
+          <span class="tab-label-long">Hair</span>
+          <span class="tab-label-short">Hair</span>
+        </button>
+        <button type="button" class="tab-btn" role="tab" aria-selected="false" aria-controls="panel-expressions" data-tab="expressions">
+          <span class="tab-label-long">Expressions</span>
+          <span class="tab-label-short">Expr</span>
+        </button>
+        <button type="button" class="tab-btn" role="tab" aria-selected="false" aria-controls="panel-studio" data-tab="studio">
+          <span class="tab-label-long">Studio</span>
+          <span class="tab-label-short">Studio</span>
+        </button>
+      </nav>
+
+      <div class="inspector-scroll" id="inspector-scroll">
+        <section class="tab-panel is-active" id="panel-identity" role="tabpanel" data-panel="identity"></section>
+        <section class="tab-panel" id="panel-appearance" role="tabpanel" data-panel="appearance" hidden></section>
+        <section class="tab-panel" id="panel-hair" role="tabpanel" data-panel="hair" hidden></section>
+        <section class="tab-panel" id="panel-expressions" role="tabpanel" data-panel="expressions" hidden></section>
+        <section class="tab-panel" id="panel-studio" role="tabpanel" data-panel="studio" hidden></section>
+      </div>
+    </aside>
+  </div>
+
+  <script type="module" src="./src/main.js"></script>
+</body>
+</html>
