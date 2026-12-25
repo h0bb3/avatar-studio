@@ -705,7 +705,17 @@ async function init() {
     });
 
     syncKeyLightDir();
-    gnmModel.update(state.appearance, keyLightDir);
+    // Ensure 3D beards sit seamlessly over matching shaded skin under-shadow
+    const bs = state.hair?.beardStyle;
+    const isCardBeard = bs === 'shortBoxed' || bs === 'fullBeard' || bs === 'goatee' || bs === 'mustache';
+    const effectiveAppearance = isCardBeard
+      ? {
+          ...state.appearance,
+          stubble: Math.max(state.appearance.stubble ?? 0, bs === 'fullBeard' ? 0.85 : bs === 'shortBoxed' ? 0.72 : 0.45),
+          stubbleColor: state.hair.beardColor || state.hair.color || state.appearance.stubbleColor,
+        }
+      : state.appearance;
+    gnmModel.update(effectiveAppearance, keyLightDir);
     hairSystem?.update?.(state.hair, gnmModel, keyLightDir);
 
     if (lipActive) {

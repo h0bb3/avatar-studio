@@ -877,30 +877,32 @@ def build_uv_textures(
         u0 = strip * 0.25
         u_loc = (hx - u0) / 0.25
         in_strip = (u_loc >= 0.0) & (u_loc < 1.0)
-        # 52 individual strands per strip
-        n_strands = 54 + strip * 4
+        # Soft lateral card envelope so side edges NEVER cut harshly against the UV boundary
+        lat_env = smoothstep(0.0, 0.14, u_loc) * smoothstep(1.0, 0.86, u_loc)
+        # 115 ultra-fine individual tapered hair fibers per strip
+        n_strands = 115 + strip * 6
         for si in range(n_strands):
-            su = 0.08 + 0.84 * (si / max(n_strands - 1, 1)) + rng.normal(0, 0.012)
-            freq = rng.uniform(1.0, 3.0)
+            su = 0.07 + 0.86 * (si / max(n_strands - 1, 1)) + rng.normal(0, 0.009)
+            freq = rng.uniform(1.0, 3.2)
             phase = rng.uniform(0, 6.28)
-            amp = rng.uniform(0.012, 0.036) * (0.35 + 0.65 * (strip % 2))
+            amp = rng.uniform(0.010, 0.032) * (0.35 + 0.65 * (strip % 2))
             # Strands pinch slightly together near root and fan slightly toward tip
-            center_u = su + amp * np.sin(hy * freq * math.pi + phase) * (0.25 + 0.75 * hy)
-            width = rng.uniform(0.008, 0.022) * (1.0 - 0.55 * hy ** 1.3)
-            tip_len = rng.uniform(0.68, 1.0)
-            tip_fade = smoothstep(tip_len, tip_len - 0.22, hy)
-            root_fade = smoothstep(0.0, 0.06, hy)
+            center_u = su + amp * np.sin(hy * freq * math.pi + phase) * (0.20 + 0.80 * hy)
+            width = rng.uniform(0.0045, 0.0110) * (1.0 - 0.58 * hy ** 1.25)
+            tip_len = rng.uniform(0.52, 1.0)
+            tip_fade = smoothstep(tip_len, tip_len - 0.30, hy)
+            root_fade = smoothstep(0.0, 0.14, hy)
             d = np.abs(u_loc - center_u)
-            s_prof = np.exp(-((d / np.maximum(width, 1e-4)) ** 2.2)) * tip_fade * root_fade
+            s_prof = np.exp(-((d / np.maximum(width, 1e-4)) ** 2.0)) * tip_fade * root_fade * lat_env
             s_bright = rng.uniform(0.55, 1.15)
             mask = in_strip & (s_prof > alpha)
             alpha = np.where(in_strip, np.maximum(alpha, s_prof), alpha)
-            height_h = np.where(in_strip, np.maximum(height_h, s_prof * rng.uniform(0.7, 1.0)), height_h)
-            lum = np.where(mask, s_bright * (0.42 + 0.58 * np.sqrt(hy + 0.02)), lum)
+            height_h = np.where(in_strip, np.maximum(height_h, s_prof * rng.uniform(0.65, 1.0)), height_h)
+            lum = np.where(mask, s_bright * (0.46 + 0.54 * np.sqrt(hy + 0.02)), lum)
 
-    # Slight soft blur for crisp anti-aliased hair strands
-    alpha_c = np.clip(alpha * 1.12, 0.0, 1.0)
-    lum_c = np.clip(lum, 0.15, 1.0)
+    # Slight soft anti-aliasing blur for silky feathered fibers
+    alpha_c = np.clip(gaussian_filter(alpha, sigma=0.45) * 1.18, 0.0, 1.0)
+    lum_c = np.clip(lum, 0.18, 1.0)
     # R = luminance variation, G = height/depth, B = root-to-tip gradient (0=root, 1=tip), A = alpha
     hair_rgba = np.stack([
         lum_c * 255.0,

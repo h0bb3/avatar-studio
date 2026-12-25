@@ -76,15 +76,21 @@ function mulberry32(seed) {
 function makeHairCardMaterial(textures, opts = {}) {
   const atlas = textures?.hairAtlas ?? null;
   const normalMap = textures?.hairNormal ?? null;
-  const alphaTest = opts.alphaTest ?? 0.3;
+  const blendPass = opts.blendPass ?? 'cutout'; // 'cutout' | 'soft'
+  const isSoft = blendPass === 'soft';
+  const alphaTest = opts.alphaTest ?? (isSoft ? 0.02 : 0.48);
+  const opacity = opts.opacity ?? (isSoft ? 0.78 : 1.0);
   const rootDarken = opts.rootDarken ?? 0.4;
   const sheen = opts.sheen ?? 0.42;
 
   return new THREE.ShaderMaterial({
-    name: opts.name ?? 'hairCardMaterial',
+    name: opts.name ?? `hairCard_${blendPass}`,
     side: THREE.DoubleSide,
-    transparent: false,
-    depthWrite: true,
+    transparent: isSoft,
+    depthWrite: !isSoft,
+    polygonOffset: Boolean(opts.polygonOffset),
+    polygonOffsetFactor: opts.polygonOffset ? -1 : 0,
+    polygonOffsetUnits: opts.polygonOffset ? -1 : 0,
     uniforms: {
       uAtlas: { value: atlas },
       uNormalMap: { value: normalMap },
@@ -93,6 +99,8 @@ function makeHairCardMaterial(textures, opts = {}) {
       uGray: { value: 0.0 },
       uKeyDir: { value: new THREE.Vector3(0.55, 0.52, 0.65).normalize() },
       uAlphaTest: { value: alphaTest },
+      uOpacity: { value: opacity },
+      uIsSoft: { value: isSoft ? 1.0 : 0.0 },
       uRootDarken: { value: rootDarken },
       uSheen: { value: sheen },
       uFlipY: { value: atlas && atlas.flipY === false ? 0.0 : 1.0 },
@@ -129,6 +137,8 @@ function makeHairCardMaterial(textures, opts = {}) {
       uniform float uGray;
       uniform vec3 uKeyDir;
       uniform float uAlphaTest;
+      uniform float uOpacity;
+      uniform float uIsSoft;
       uniform float uRootDarken;
       uniform float uSheen;
       uniform float uFlipY;
@@ -151,11 +161,12 @@ function makeHairCardMaterial(textures, opts = {}) {
 
       void main() {
         vec4 tex = uHasAtlas > 0.5 ? texture2D(uAtlas, vUv) : vec4(0.65, 0.5, vRootToTip, 1.0);
-        float alpha = tex.a;
-        // Soft natural taper at both root & tip edges so cards never read as blunt rectangles
-        float tipMask = 1.0 - smoothstep(0.76, 1.0, vRootToTip) * 0.55;
+        // Smooth lateral/root/tip feathering so card edges vanish naturally into wisps
+        float tipMask = 1.0 - smoothstep(0.66, 1.0, vRootToTip) * 0.65;
         float rootSoft = smoothstep(0.0, 0.08, vRootToTip);
-        if (alpha * tipMask * mix(0.65, 1.0, rootSoft) < uAlphaTest) discard;
+        float alpha = tex.a * tipMask * mix(0.55, 1.0, rootSoft);
+        if (alpha < uAlphaTest) discard;
+        float outAlpha = uIsSoft > 0.5 ? clamp(alpha * uOpacity, 0.0, 1.0) : 1.0;
 
         float lum = mix(0.72, 1.18, tex.r);
         float strandGrad = mix(uRootDarken, 1.06, smoothstep(0.0, 0.72, vRootToTip));
@@ -208,7 +219,7 @@ function makeHairCardMaterial(textures, opts = {}) {
         // Soft shoulder compression so blonde/silver never blows out
         color = color / (1.0 + color * 0.28);
 
-        gl_FragColor = vec4(color, 1.0);
+        gl_FragColor = vec4(color, outAlpha);
         #include <tonemapping_fragment>
         #include <colorspace_fragment>
       }
@@ -220,7 +231,7 @@ function makeScalpShellMaterial() {
   return new THREE.ShaderMaterial({
     name: 'scalpShellMaterial',
     side: THREE.FrontSide,
-    transparent: false,
+    transparent: true,
     depthWrite: true,
     uniforms: {
       uColor: { value: new THREE.Color('#281d18') },
@@ -261,19 +272,24 @@ function makeScalpShellMaterial() {
         float wrap = clamp((dot(N, L) + 0.55) / 1.55, 0.0, 1.0);
         float hemi = 0.5 + 0.5 * N.y;
 
-        vec3 base = mix(uColor, vec3(0.58, 0.60, 0.63), uGray * 0.78);
+        // Keep full root-base coverage all the way to the hairline, fading only at the very front edge
+        float frontFade = smoothstep(0.120, 0.104, vLocalPos.z);
+        float alpha = uBuzzMode > 0.5 ? mix(0.45, 0.96, frontFade) : mix(0.0, 0.96, frontFade);
+        if (alpha < 0.02) discard;
+
+        vec3 base = mix(uColor, vec3(0.52, 0.54, 0.57), uGray * 0.72);
         if (uBuzzMode > 0.5) {
           float g1 = hash31(floor(vLocalPos * 520.0));
           float g2 = hash31(floor(vLocalPos * 1050.0) + 17.3);
           float grain = mix(0.76, 1.24, g1 * 0.6 + g2 * 0.4);
-          base *= grain * 0.92;
+          base *= grain * 0.90;
         } else {
-          // Dark shadowed hair-root base so zero bald patches show between hair cards
-          base *= 0.46;
+          // Deep shadowed hair-root base beneath cards
+          base *= 0.42;
         }
 
-        vec3 col = base * (mix(0.28, 0.52, hemi) + wrap * 0.68);
-        gl_FragColor = vec4(col, 1.0);
+        vec3 col = base * (mix(0.24, 0.48, hemi) + wrap * 0.64);
+        gl_FragColor = vec4(col, alpha);
         #include <tonemapping_fragment>
         #include <colorspace_fragment>
       }
@@ -510,10 +526,12 @@ export function createHairSystem(argA, argB) {
   const flipY = textures?.hairAtlas ? textures.hairAtlas.flipY !== false : true;
 
   const scalpMat = makeScalpShellMaterial();
-  const hairMat = makeHairCardMaterial(textures, { name: 'hairCards', alphaTest: 0.20, rootDarken: 0.38, sheen: 0.26 });
-  const browMat = makeHairCardMaterial(textures, { name: 'browCards', alphaTest: 0.20, rootDarken: 0.56, sheen: 0.12 });
-  const lashMat = makeHairCardMaterial(textures, { name: 'lashCards', alphaTest: 0.16, rootDarken: 0.80, sheen: 0.14 });
-  const beardMat = makeHairCardMaterial(textures, { name: 'beardCards', alphaTest: 0.22, rootDarken: 0.44, sheen: 0.16 });
+  const hairMat = makeHairCardMaterial(textures, { name: 'hairCardsCore', blendPass: 'cutout', alphaTest: 0.28, rootDarken: 0.42, sheen: 0.28 });
+  const hairMatSoft = makeHairCardMaterial(textures, { name: 'hairCardsSoft', blendPass: 'soft', alphaTest: 0.02, opacity: 0.82, rootDarken: 0.42, sheen: 0.26 });
+  const browMat = makeHairCardMaterial(textures, { name: 'browCardsSoft', blendPass: 'soft', alphaTest: 0.02, opacity: 0.72, rootDarken: 0.68, sheen: 0.10, polygonOffset: true });
+  const lashMat = makeHairCardMaterial(textures, { name: 'lashCardsSoft', blendPass: 'soft', alphaTest: 0.02, opacity: 0.92, rootDarken: 0.82, sheen: 0.14, polygonOffset: true });
+  const beardMat = makeHairCardMaterial(textures, { name: 'beardCardsCore', blendPass: 'cutout', alphaTest: 0.26, rootDarken: 0.46, sheen: 0.16 });
+  const beardMatSoft = makeHairCardMaterial(textures, { name: 'beardCardsSoft', blendPass: 'soft', alphaTest: 0.02, opacity: 0.78, rootDarken: 0.46, sheen: 0.16 });
 
   // Build scalp under-cap mesh directly from anchors.scalpTris
   const scalpTris = anchors?.scalpTris || [];
@@ -542,9 +560,11 @@ export function createHairSystem(argA, argB) {
   scalpMesh.name = 'scalpShell';
   scalpMesh.castShadow = false;
   scalpMesh.receiveShadow = true;
+  scalpMesh.renderOrder = 1;
   group.add(scalpMesh);
 
   let hairMesh = null;
+  let hairMeshSoft = null;
   let hairCards = [];
   let currentStyle = null;
   let currentHairDensity = -1;
@@ -557,6 +577,7 @@ export function createHairSystem(argA, argB) {
   const lashCards = [];
 
   let beardMesh = null;
+  let beardMeshSoft = null;
   let beardCards = [];
   let currentBeardKey = '';
 
@@ -631,6 +652,10 @@ export function createHairSystem(argA, argB) {
   }
 
   function rebuildHairCards(style, density, origPos) {
+    if (hairMeshSoft) {
+      group.remove(hairMeshSoft);
+      hairMeshSoft = null;
+    }
     if (hairMesh) {
       hairMesh.geometry.dispose();
       group.remove(hairMesh);
@@ -645,15 +670,16 @@ export function createHairSystem(argA, argB) {
     const dMul = clamp(density ?? 1.0, 0.35, 1.5);
     const addBun = style === 'highBun';
 
-    let baseCount = 260;
-    if (style === 'buzz') baseCount = 120;
-    else if (style === 'shortTextured') baseCount = 250;
-    else if (style === 'sweptBack') baseCount = 270;
-    else if (style === 'sidePart') baseCount = 260;
-    else if (style === 'mediumWavy') baseCount = 310;
-    else if (style === 'classicBob') baseCount = 310;
-    else if (style === 'longLayered') baseCount = 340;
-    else if (style === 'highBun') baseCount = 220;
+    // 1.3x denser layering paired with narrower feathered locks
+    let baseCount = 320;
+    if (style === 'buzz') baseCount = 150;
+    else if (style === 'shortTextured') baseCount = 325;
+    else if (style === 'sweptBack') baseCount = 350;
+    else if (style === 'sidePart') baseCount = 340;
+    else if (style === 'mediumWavy') baseCount = 400;
+    else if (style === 'classicBob') baseCount = 400;
+    else if (style === 'longLayered') baseCount = 440;
+    else if (style === 'highBun') baseCount = 285;
 
     const count = Math.round(baseCount * dMul);
     const bunCount = addBun ? Math.round(85 * dMul) : 0;
@@ -664,9 +690,9 @@ export function createHairSystem(argA, argB) {
       count,
       1001 + currentHairSeed,
       (mx, my, mz) => {
-        if (style === 'buzz') return my > 0.27 && mz < 0.11;
-        if (style === 'shortTextured') return my > 0.258 && mz < 0.118;
-        return my > 0.245 && mz < 0.119;
+        if (style === 'buzz') return my > 0.27 && mz < 0.115;
+        if (style === 'shortTextured') return my > 0.258 && mz < 0.124;
+        return my > 0.245 && mz < 0.125;
       }
     );
 
@@ -723,11 +749,18 @@ export function createHairSystem(argA, argB) {
     }
 
     hairMesh = new THREE.Mesh(geom, hairMat);
-    hairMesh.name = 'hairCards';
-    // Disable opaque quad shadow casting so forehead never gets blocky sawtooth shadows
+    hairMesh.name = 'hairCardsCore';
     hairMesh.castShadow = false;
     hairMesh.receiveShadow = true;
+    hairMesh.renderOrder = 2;
     group.add(hairMesh);
+
+    hairMeshSoft = new THREE.Mesh(geom, hairMatSoft);
+    hairMeshSoft.name = 'hairCardsSoft';
+    hairMeshSoft.castShadow = false;
+    hairMeshSoft.receiveShadow = false;
+    hairMeshSoft.renderOrder = 4;
+    group.add(hairMeshSoft);
   }
 
   function updateHairGeometry(origPos, origNorm, style, headMatrix) {
@@ -825,9 +858,9 @@ export function createHairSystem(argA, argB) {
         loft = 0.006;
         flowDir.copy(nRoot).transformDirection(headMatInv).multiplyScalar(0.55).addScaledVector(upVec, 0.2).addScaledVector(fwdVec, 0.25);
       } else if (style === 'shortTextured') {
-        length = mixNum(0.032, 0.056, isTop) + card.r3 * 0.016 - isSide * 0.014 - isBack * 0.008;
-        width = 0.022 + card.r4 * 0.01;
-        rootOffset = 0.0012;
+        length = mixNum(0.036, 0.058, isTop) + card.r3 * 0.016 - isSide * 0.014 - isBack * 0.008;
+        width = 0.022 + card.r4 * 0.009;
+        rootOffset = 0.0030;
         gravWeight = 0.32 + isSide * 0.36 + isBack * 0.34;
         loft = mixNum(0.003, 0.010, isTop) + card.r2 * 0.004;
         flowDir.set(
@@ -836,9 +869,9 @@ export function createHairSystem(argA, argB) {
           isTop * 0.52 + isFront * 0.32 - isBack * 0.72
         );
       } else if (style === 'sweptBack') {
-        length = mixNum(0.052, 0.088, isTop) + card.r3 * 0.02 - isSide * 0.014;
-        width = 0.024 + card.r4 * 0.009;
-        rootOffset = 0.0013;
+        length = mixNum(0.054, 0.088, isTop) + card.r3 * 0.02 - isSide * 0.014;
+        width = 0.022 + card.r4 * 0.008;
+        rootOffset = 0.0021;
         gravWeight = 0.28 + isBack * 0.36;
         loft = mixNum(0.005, 0.015, isTop);
         flowDir.set(
@@ -850,7 +883,7 @@ export function createHairSystem(argA, argB) {
         const partX = 0.03;
         const sideSign = lx >= partX ? 1 : -1;
         length = mixNum(0.052, 0.088, isTop) + card.r3 * 0.022 - isSide * 0.015;
-        width = 0.022 + card.r4 * 0.01;
+        width = 0.016 + card.r4 * 0.007;
         rootOffset = 0.0017;
         gravWeight = 0.25 + isSide * 0.25;
         loft = mixNum(0.006, 0.019, isTop) * (1 - Math.exp(-Math.pow((lx - partX) * 28, 2)) * 0.45);
@@ -862,7 +895,7 @@ export function createHairSystem(argA, argB) {
       } else if (style === 'mediumWavy') {
         const sideSign = lx >= -0.006 ? 1 : -1;
         length = mixNum(0.15, 0.22, smoothstep(0.27, 0.40, ly)) + card.r3 * 0.04;
-        width = 0.027 + card.r4 * 0.013;
+        width = 0.019 + card.r4 * 0.009;
         rootOffset = 0.0022;
         gravWeight = 0.72;
         loft = mixNum(0.012, 0.024, isTop);
@@ -876,8 +909,8 @@ export function createHairSystem(argA, argB) {
       } else if (style === 'classicBob') {
         const sideSign = lx >= 0.0 ? 1 : -1;
         length = mixNum(0.115, 0.165, smoothstep(0.26, 0.40, ly)) + card.r3 * 0.018;
-        width = 0.028 + card.r4 * 0.012;
-        rootOffset = 0.0016;
+        width = 0.026 + card.r4 * 0.010;
+        rootOffset = 0.0034;
         gravWeight = 0.84;
         loft = mixNum(0.006, 0.014, isTop);
         curlIn = 0.022;
@@ -891,7 +924,7 @@ export function createHairSystem(argA, argB) {
       } else if (style === 'longLayered') {
         const sideSign = lx >= 0.004 ? 1 : -1;
         length = mixNum(0.23, 0.33, smoothstep(0.26, 0.40, ly)) + card.r3 * 0.055;
-        width = 0.03 + card.r4 * 0.014;
+        width = 0.022 + card.r4 * 0.009;
         rootOffset = 0.0023;
         gravWeight = 0.85;
         loft = mixNum(0.012, 0.024, isTop);
@@ -1085,6 +1118,7 @@ export function createHairSystem(argA, argB) {
     browMesh.name = 'eyebrows';
     browMesh.castShadow = false;
     browMesh.receiveShadow = false;
+    browMesh.renderOrder = 3;
     group.add(browMesh);
     currentBrowKey = `${style}_${thickness.toFixed(2)}`;
   }
@@ -1201,6 +1235,7 @@ export function createHairSystem(argA, argB) {
     lashMesh.name = 'eyelashes';
     lashMesh.castShadow = false;
     lashMesh.receiveShadow = false;
+    lashMesh.renderOrder = 3;
     group.add(lashMesh);
   }
   initLashes();
@@ -1271,6 +1306,10 @@ export function createHairSystem(argA, argB) {
 
   // Beard & mustache anchored directly to anchors.beard.*
   function rebuildBeard(style, density, origPos) {
+    if (beardMeshSoft) {
+      group.remove(beardMeshSoft);
+      beardMeshSoft = null;
+    }
     if (beardMesh) {
       beardMesh.geometry.dispose();
       group.remove(beardMesh);
@@ -1284,22 +1323,21 @@ export function createHairSystem(argA, argB) {
     const list = [];
 
     if (style === 'stubble') {
-      // Shader-rendered fine follicle stubble is already active on skinShader.js —
-      // spawning flat 3D cards here looked like blunt shingles!
+      // Shader-rendered fine follicle stubble is already active on skinShader.js
       return;
     } else if (style === 'mustache') {
-      list.push(...sampleFromAnchors(anchors.beard.mustache, origPos, Math.round(72 * dMul), 3201));
+      list.push(...sampleFromAnchors(anchors.beard.mustache, origPos, Math.round(98 * dMul), 3201));
     } else if (style === 'goatee') {
-      list.push(...sampleFromAnchors(anchors.beard.goatee, origPos, Math.round(88 * dMul), 3301));
-      list.push(...sampleFromAnchors(anchors.beard.mustache, origPos, Math.round(52 * dMul), 3302));
+      list.push(...sampleFromAnchors(anchors.beard.goatee, origPos, Math.round(120 * dMul), 3301));
+      list.push(...sampleFromAnchors(anchors.beard.mustache, origPos, Math.round(70 * dMul), 3302));
     } else if (style === 'shortBoxed') {
-      list.push(...sampleFromAnchors(anchors.beard.full, origPos, Math.round(165 * dMul), 3401));
-      list.push(...sampleFromAnchors(anchors.beard.goatee, origPos, Math.round(50 * dMul), 3402));
-      list.push(...sampleFromAnchors(anchors.beard.mustache, origPos, Math.round(56 * dMul), 3403));
+      list.push(...sampleFromAnchors(anchors.beard.full, origPos, Math.round(225 * dMul), 3401));
+      list.push(...sampleFromAnchors(anchors.beard.goatee, origPos, Math.round(70 * dMul), 3402));
+      list.push(...sampleFromAnchors(anchors.beard.mustache, origPos, Math.round(76 * dMul), 3403));
     } else if (style === 'fullBeard') {
-      list.push(...sampleFromAnchors(anchors.beard.full, origPos, Math.round(220 * dMul), 3501));
-      list.push(...sampleFromAnchors(anchors.beard.goatee, origPos, Math.round(70 * dMul), 3502));
-      list.push(...sampleFromAnchors(anchors.beard.mustache, origPos, Math.round(64 * dMul), 3503));
+      list.push(...sampleFromAnchors(anchors.beard.full, origPos, Math.round(295 * dMul), 3501));
+      list.push(...sampleFromAnchors(anchors.beard.goatee, origPos, Math.round(95 * dMul), 3502));
+      list.push(...sampleFromAnchors(anchors.beard.mustache, origPos, Math.round(86 * dMul), 3503));
     }
 
     if (list.length === 0) return;
@@ -1310,10 +1348,18 @@ export function createHairSystem(argA, argB) {
       beardCards.push({ ...s, zone: s.my > 0.233 && Math.abs(s.mx) < 0.036 ? 'mustache' : s.my < 0.215 && Math.abs(s.mx) < 0.034 ? 'chin' : 'jaw' });
     }
     beardMesh = new THREE.Mesh(geom, beardMat);
-    beardMesh.name = 'beardCards';
+    beardMesh.name = 'beardCardsCore';
     beardMesh.castShadow = false;
     beardMesh.receiveShadow = true;
+    beardMesh.renderOrder = 2;
     group.add(beardMesh);
+
+    beardMeshSoft = new THREE.Mesh(geom, beardMatSoft);
+    beardMeshSoft.name = 'beardCardsSoft';
+    beardMeshSoft.castShadow = false;
+    beardMeshSoft.receiveShadow = false;
+    beardMeshSoft.renderOrder = 4;
+    group.add(beardMeshSoft);
   }
 
   function updateBeardGeometry(origPos, origNorm, style, headMatrix) {
@@ -1345,24 +1391,24 @@ export function createHairSystem(argA, argB) {
         outLift = 0.16;
       } else if (style === 'mustache') {
         len = 0.010 + bc.rand3 * 0.004;
-        wid = 0.0085 + bc.rand4 * 0.003;
-        rootOff = 0.0005;
-        outLift = 0.07;
+        wid = 0.0062 + bc.rand4 * 0.0022;
+        rootOff = 0.0003;
+        outLift = 0.05;
       } else if (style === 'goatee') {
         len = isStache ? 0.010 + bc.rand3 * 0.004 : 0.018 + bc.rand3 * 0.008;
-        wid = 0.009 + bc.rand4 * 0.004;
-        rootOff = 0.0005;
-        outLift = 0.08;
+        wid = 0.0066 + bc.rand4 * 0.0025;
+        rootOff = 0.0003;
+        outLift = 0.05;
       } else if (style === 'shortBoxed') {
         len = isStache ? 0.010 + bc.rand3 * 0.004 : (isChin ? 0.018 : 0.013) + bc.rand3 * 0.005;
-        wid = 0.0095 + bc.rand4 * 0.0035;
-        rootOff = 0.0004;
-        outLift = 0.07;
+        wid = 0.0065 + bc.rand4 * 0.0025;
+        rootOff = 0.0003;
+        outLift = 0.05;
       } else if (style === 'fullBeard') {
         len = isStache ? 0.014 + bc.rand3 * 0.005 : (isChin ? 0.036 : 0.024) + bc.rand3 * 0.012;
-        wid = 0.011 + bc.rand4 * 0.004;
-        rootOff = 0.0006;
-        outLift = 0.10;
+        wid = 0.0074 + bc.rand4 * 0.0026;
+        rootOff = 0.0004;
+        outLift = 0.07;
       }
 
       const sideSign = bc.mx >= 0 ? 1 : -1;
@@ -1433,6 +1479,8 @@ export function createHairSystem(argA, argB) {
     // Fast uniform updates every frame (zero allocation)
     hairMat.uniforms.uColor.value.set(hairColorHex);
     hairMat.uniforms.uGray.value = gray;
+    hairMatSoft.uniforms.uColor.value.set(hairColorHex);
+    hairMatSoft.uniforms.uGray.value = gray;
     scalpMat.uniforms.uColor.value.set(hairColorHex);
     scalpMat.uniforms.uGray.value = gray;
     browMat.uniforms.uColor.value.set(browColorHex).multiplyScalar(0.82);
@@ -1441,6 +1489,8 @@ export function createHairSystem(argA, argB) {
     lashMat.uniforms.uGray.value = 0.0;
     beardMat.uniforms.uColor.value.set(beardColorHex);
     beardMat.uniforms.uGray.value = Math.min(1, gray * 1.1);
+    beardMatSoft.uniforms.uColor.value.set(beardColorHex);
+    beardMatSoft.uniforms.uGray.value = Math.min(1, gray * 1.1);
 
     if (keyLightDir) {
       if (Array.isArray(keyLightDir)) {
@@ -1450,7 +1500,7 @@ export function createHairSystem(argA, argB) {
       }
       if (tmpKeyDir.lengthSq() > 1e-8) {
         tmpKeyDir.normalize();
-        for (const m of [hairMat, scalpMat, browMat, lashMat, beardMat]) {
+        for (const m of [hairMat, hairMatSoft, scalpMat, browMat, lashMat, beardMat, beardMatSoft]) {
           m.uniforms.uKeyDir.value.copy(tmpKeyDir);
         }
       }
@@ -1495,9 +1545,11 @@ export function createHairSystem(argA, argB) {
     if (beardMesh) beardMesh.geometry.dispose();
     scalpMat.dispose();
     hairMat.dispose();
+    hairMatSoft.dispose();
     browMat.dispose();
     lashMat.dispose();
     beardMat.dispose();
+    beardMatSoft.dispose();
   }
 
   return {

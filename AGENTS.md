@@ -85,7 +85,8 @@ avatar-studio/
   - Stubble uses distance-antialiased procedural follicles in `skinShader.js` (`540/820` freq) rather than 3D shingle cards.
   - Headless Chromium verification (`node tools/verify.mjs`) runs against `dist/` with SwiftShader WebGL2 and verifies 0 console/page/network errors, non-blank renders, mobile 390px overflow (`false`), and saves 8 diagnostic PNGs to `tmp/verify/`.
   - `createHairSystem` accepts either `(textures, modelOrAnchors)` or `(modelOrAnchors, textures)` defensively.
-  - **Known M1 visual polish opportunities for M1.1 / Opus review:** layered hair-card silhouette & beard card realism can be pushed further toward MetaHuman strand grooming (finer cards, smoother hairline feathering, softer `sweptBack` crown coverage, richer `bustCap` drapery shading).
+  - **M1.1 Hair/Beard Pass:** Upgraded `hair_strand_atlas.png` to 115 ultra-fine tapered fibers per strip with soft lateral envelopes; `src/rig/hairSystem.js` now uses two-pass rendering (`cutout` core + `soft` alpha-blended wispy overlay) for hair & beard cards and soft alpha-blended eyebrows/eyelashes. Deployed live via `gh-pages` branch (`https://h0bb3.github.io/avatar-studio/`).
+  - **Known visual polish items for Opus review / M1.2:** forehead hairline clipping on `Angry` / `Warm Editorial` center part (due to world-Z `frontFade` instead of head-local Z), beard card density/feathered jaw contour, and pushing hair silhouette closer to MetaHuman strand grooming.
 
 ## Hard Rules
 
