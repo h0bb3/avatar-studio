@@ -34,18 +34,24 @@ const SKIN_SHADER_STOPS = [
   { t: 1.0, r: 0x45, g: 0x29, b: 0x1c },
 ];
 
-function sampleSkinShaderBaseLinear(tone) {
+function sampleSkinShaderBaseLinear(tone, undertone = 'neutral') {
   const t = clamp(tone ?? 0.36, 0, 1);
   let i = 0;
   while (i < SKIN_SHADER_STOPS.length - 2 && t > SKIN_SHADER_STOPS[i + 1].t) i++;
   const a = SKIN_SHADER_STOPS[i];
   const b = SKIN_SHADER_STOPS[i + 1];
   const f = clamp((t - a.t) / (b.t - a.t), 0, 1);
-  return [
-    srgbToLinear(a.r) * (1 - f) + srgbToLinear(b.r) * f,
-    srgbToLinear(a.g) * (1 - f) + srgbToLinear(b.g) * f,
-    srgbToLinear(a.b) * (1 - f) + srgbToLinear(b.b) * f,
-  ];
+  let r = srgbToLinear(a.r) * (1 - f) + srgbToLinear(b.r) * f;
+  let g = srgbToLinear(a.g) * (1 - f) + srgbToLinear(b.g) * f;
+  let bl = srgbToLinear(a.b) * (1 - f) + srgbToLinear(b.b) * f;
+  if (undertone === 'warm') {
+    r *= 1.055; g *= 1.01; bl *= 0.89;
+  } else if (undertone === 'cool') {
+    r *= 1.01; g *= 0.965; bl *= 1.07;
+  } else if (undertone === 'olive') {
+    r *= 0.96; g *= 1.035; bl *= 0.885;
+  }
+  return [clamp(r, 0.01, 1), clamp(g, 0.01, 1), clamp(bl, 0.01, 1)];
 }
 
 function linearToSrgbByte(v) {
@@ -282,6 +288,7 @@ export function projectPhotosToBuffer(photos, poses, gnmData, options = {}) {
   // so light-tan skin is never crushed to dark brown when re-lit by PBR + ACES.
   const explicitGain = Number.isFinite(options.albedoGain) ? options.albedoGain : null;
   const targetSkinTone = Number.isFinite(options.skinTone) ? clamp(options.skinTone, 0, 1) : null;
+  const targetUndertone = options.undertone || 'neutral';
   const hasExplicitGain = explicitGain !== null;
   const defaultGain = hasExplicitGain ? explicitGain : 0.68;
 
@@ -552,10 +559,10 @@ export function projectPhotosToBuffer(photos, poses, gnmData, options = {}) {
   let gainR = defaultGain;
   let gainG = defaultGain;
   let gainB = defaultGain;
+  const baseRgb = sampleSkinShaderBaseLinear(targetSkinTone !== null ? targetSkinTone : 0.36, targetUndertone);
   if (!hasExplicitGain && validPhotos[0]?.targetMean) {
     const tm = validPhotos[0].targetMean;
     const tLum = Math.max(0.03, 0.2126 * tm[0] + 0.7152 * tm[1] + 0.0722 * tm[2]);
-    const baseRgb = sampleSkinShaderBaseLinear(targetSkinTone !== null ? targetSkinTone : 0.36);
     const bLum = Math.max(0.04, 0.2126 * baseRgb[0] + 0.7152 * baseRgb[1] + 0.0722 * baseRgb[2]);
     const lumRatio = bLum / tLum;
     const lumGain = clamp(1.0 + 0.85 * (lumRatio - 1.0), 0.62, 1.35);
@@ -682,6 +689,121 @@ export function projectPhotosToBuffer(photos, poses, gnmData, options = {}) {
       const mouthMask = rawWSum > 1e-5 ? mouthAlphaSum / rawWSum : 1;
       accumW[ti] = maskA * mouthMask * Math.min(angleFade, confFade);
       if (texFaceEligible[ti] && accumW[ti] >= 0.35) coveredFaceTexels++;
+    }
+  }
+
+  // Pass 3.5: Frequency-separated reflectance equalization in UV space.
+  // Removes uneven flash/shadow low-frequency gradients while retaining crisp photo micro-detail
+  // (pores, skin texture, creases, brows/stubble) anchored to skinShader's fitted base tone.
+  if (delight && !hasExplicitGain) {
+    const lfSize = 64;
+    const lfTotal = lfSize * lfSize;
+    const lfR = new Float32Array(lfTotal);
+    const lfG = new Float32Array(lfTotal);
+    const lfB = new Float32Array(lfTotal);
+    const lfW = new Float32Array(lfTotal);
+    const scaleDown = lfSize / size;
+
+    for (let y = 0; y < size; y++) {
+      const ly = Math.min(lfSize - 1, Math.floor(y * scaleDown));
+      const row = y * size;
+      const lRow = ly * lfSize;
+      for (let x = 0; x < size; x++) {
+        const ti = row + x;
+        const w = accumW[ti];
+        if (w <= 0.001) continue;
+        const li = lRow + Math.min(lfSize - 1, Math.floor(x * scaleDown));
+        lfR[li] += accumR[ti] * w;
+        lfG[li] += accumG[ti] * w;
+        lfB[li] += accumB[ti] * w;
+        lfW[li] += w;
+      }
+    }
+    for (let i = 0; i < lfTotal; i++) {
+      if (lfW[i] > 1e-4) {
+        lfR[i] /= lfW[i];
+        lfG[i] /= lfW[i];
+        lfB[i] /= lfW[i];
+      }
+    }
+
+    // 4 passes of weighted 3x3 blur over populated cells only (ignores empty UV background)
+    const tmpR = new Float32Array(lfTotal);
+    const tmpG = new Float32Array(lfTotal);
+    const tmpB = new Float32Array(lfTotal);
+    const tmpW = new Float32Array(lfTotal);
+    for (let pass = 0; pass < 4; pass++) {
+      tmpR.fill(0); tmpG.fill(0); tmpB.fill(0); tmpW.fill(0);
+      for (let ly = 0; ly < lfSize; ly++) {
+        const y0 = Math.max(0, ly - 1);
+        const y1 = Math.min(lfSize - 1, ly + 1);
+        for (let lx = 0; lx < lfSize; lx++) {
+          const x0 = Math.max(0, lx - 1);
+          const x1 = Math.min(lfSize - 1, lx + 1);
+          let sr = 0, sg = 0, sb = 0, sw = 0;
+          for (let ny = y0; ny <= y1; ny++) {
+            const nr = ny * lfSize;
+            for (let nx = x0; nx <= x1; nx++) {
+              const ni = nr + nx;
+              const cw = lfW[ni];
+              if (cw <= 1e-4) continue;
+              sr += lfR[ni] * cw;
+              sg += lfG[ni] * cw;
+              sb += lfB[ni] * cw;
+              sw += cw;
+            }
+          }
+          const di = ly * lfSize + lx;
+          if (sw > 1e-4) {
+            tmpR[di] = sr / sw;
+            tmpG[di] = sg / sw;
+            tmpB[di] = sb / sw;
+            tmpW[di] = Math.min(1, sw / 3.0);
+          }
+        }
+      }
+      lfR.set(tmpR); lfG.set(tmpG); lfB.set(tmpB); lfW.set(tmpW);
+    }
+
+    const lowFreqBlend = validPhotos.length <= 1 ? 0.88 : 0.62;
+    const toGrid = lfSize / size;
+    for (let y = 0; y < size; y++) {
+      const gy = clamp((y + 0.5) * toGrid - 0.5, 0, lfSize - 1);
+      const y0 = Math.floor(gy);
+      const y1 = Math.min(lfSize - 1, y0 + 1);
+      const fy = gy - y0;
+      const row = y * size;
+      for (let x = 0; x < size; x++) {
+        const ti = row + x;
+        if (accumW[ti] <= 0.001) continue;
+        const gx = clamp((x + 0.5) * toGrid - 0.5, 0, lfSize - 1);
+        const x0 = Math.floor(gx);
+        const x1 = Math.min(lfSize - 1, x0 + 1);
+        const fx = gx - x0;
+
+        const i00 = y0 * lfSize + x0;
+        const i10 = y0 * lfSize + x1;
+        const i01 = y1 * lfSize + x0;
+        const i11 = y1 * lfSize + x1;
+        const w00 = (1 - fx) * (1 - fy) * lfW[i00];
+        const w10 = fx * (1 - fy) * lfW[i10];
+        const w01 = (1 - fx) * fy * lfW[i01];
+        const w11 = fx * fy * lfW[i11];
+        const ws = w00 + w10 + w01 + w11;
+        if (ws <= 1e-4) continue;
+
+        const lowR = Math.max(0.03, (lfR[i00] * w00 + lfR[i10] * w10 + lfR[i01] * w01 + lfR[i11] * w11) / ws);
+        const lowG = Math.max(0.03, (lfG[i00] * w00 + lfG[i10] * w10 + lfG[i01] * w01 + lfG[i11] * w11) / ws);
+        const lowB = Math.max(0.03, (lfB[i00] * w00 + lfB[i10] * w10 + lfB[i01] * w01 + lfB[i11] * w11) / ws);
+
+        const rRatio = clamp(accumR[ti] / lowR, 0.62, 1.38);
+        const gRatio = clamp(accumG[ti] / lowG, 0.62, 1.38);
+        const bRatio = clamp(accumB[ti] / lowB, 0.62, 1.38);
+
+        accumR[ti] = clamp((lowR * (1 - lowFreqBlend) + baseRgb[0] * lowFreqBlend) * rRatio, 0, 1);
+        accumG[ti] = clamp((lowG * (1 - lowFreqBlend) + baseRgb[1] * lowFreqBlend) * gRatio, 0, 1);
+        accumB[ti] = clamp((lowB * (1 - lowFreqBlend) + baseRgb[2] * lowFreqBlend) * bRatio, 0, 1);
+      }
     }
   }
 

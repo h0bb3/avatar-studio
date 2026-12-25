@@ -1093,6 +1093,7 @@ async function init() {
           size: 1024,
           sliders: fit.sliders,
           skinTone: fit.appearance?.skinTone,
+          undertone: fit.appearance?.skinUndertone,
           acceptedPhotoIndices: fit.acceptedPhotoIndices,
           perPhotoErrors: fit.perPhotoErrors,
           delight: true,
@@ -1100,7 +1101,8 @@ async function init() {
         if (proj.photoCount > 0) {
           if (activePhotoAlbedo?.dispose) activePhotoAlbedo.dispose();
           activePhotoAlbedo = proj;
-          const initStrength = 0.85;
+          // Lower initial blend on single-view or warned fits so uneven photo lighting never dominates base PBR skin
+          const initStrength = (fit.quality?.status === 'warn' || fit.acceptedPhotoIndices.length <= 1) ? 0.55 : 0.85;
           gnmModel.setPhotoAlbedo(proj.texture, initStrength, proj.canvas);
           photoState.hasAlbedo = true;
           photoState.albedoStrength = initStrength;

@@ -499,7 +499,7 @@ async function run() {
       assert((lfReal.quality?.warnings || []).some((w) => /smile|expression/i.test(w)), 'm2_real_pd_smile_warning_present', JSON.stringify(lfReal.quality?.warnings));
       assert((lfReal.coverage || 0) > 0.35, 'm2_real_pd_photo_coverage_gt_35pct', `${((lfReal.coverage || 0) * 100).toFixed(1)}%`);
 
-      // Compare fitted cheek RGB against sampled photo cheek skin color (prevents dark-brown crush!)
+      // Compare 6 face patches (matching Opus review) WITH and WITHOUT photo albedo against sampled photo cheek RGB
       const photoCheekRgb = await page.evaluate(async () => {
         const s = window.__avatarStudio;
         const p = s.getPhotoFitState();
@@ -507,12 +507,74 @@ async function run() {
         if (!hex) return null;
         return [parseInt(hex.slice(1, 3), 16), parseInt(hex.slice(3, 5), 16), parseInt(hex.slice(5, 7), 16)];
       });
-      const realFitFront = await sampleCurrentCheekRgb();
+      const patchDefs = [
+        { name: 'verifierPatch', x: 285, y: 270 },
+        { name: 'mirrorPatch', x: 203, y: 270 },
+        { name: 'outerCheekL', x: 160, y: 296 },
+        { name: 'outerCheekR', x: 320, y: 296 },
+        { name: 'chin', x: 244, y: 400 },
+        { name: 'forehead', x: 244, y: 150 },
+      ];
+      async function sample6Patches() {
+        return page.evaluate(async (defs) => {
+          const s = window.__avatarStudio;
+          s.setCamera('face', true);
+          s.renderFrames(2);
+          const url = s.snapshotDataURL();
+          const img = new Image();
+          img.src = url;
+          await new Promise((r) => { img.onload = r; });
+          const sq = Math.min(img.width, img.height);
+          const c = document.createElement('canvas');
+          c.width = 512; c.height = 512;
+          const ctx = c.getContext('2d');
+          ctx.drawImage(img, (img.width - sq) * 0.5, (img.height - sq) * 0.5, sq, sq, 0, 0, 512, 512);
+          const patches = defs.map((d) => {
+            const px = ctx.getImageData(d.x, d.y, 24, 24).data;
+            let rs = 0, gs = 0, bs = 0, cnt = 0;
+            for (let i = 0; i < px.length; i += 4) { rs += px[i]; gs += px[i + 1]; bs += px[i + 2]; cnt++; }
+            return { ...d, rgb: [rs / cnt, gs / cnt, bs / cnt] };
+          });
+          return { dataUrl: c.toDataURL('image/png'), patches };
+        }, patchDefs);
+      }
+
+      const appliedStrength = fitReal.albedoStrength ?? 0.55;
+      const realFitFront = await sample6Patches();
+      await mcpClient.callTool({ name: 'set_photo_albedo_strength', arguments: { strength: 0 } });
+      const realNoAlbedo = await sample6Patches();
+      await mcpClient.callTool({ name: 'set_photo_albedo_strength', arguments: { strength: appliedStrength } });
+
       assert(Array.isArray(photoCheekRgb), 'm2_real_pd_sampled_cheek_color_available');
+      const patchReport = [];
+      let maxPatchDist = 0;
+      let sumPatchDist = 0;
+      let outerCheekMaxDist = 0;
       if (photoCheekRgb) {
-        const cheekDelta = rgbDist(realFitFront.cheekRgb, photoCheekRgb);
-        console.log(`  INFO  realFace cheek RGB: photo=${photoCheekRgb.map(Math.round).join(',')} fitted=${realFitFront.cheekRgb.map(Math.round).join(',')} dist=${cheekDelta.toFixed(1)}`);
-        assert(cheekDelta <= 35, 'm2_real_pd_cheek_rgb_not_crushed_dark', `dist=${cheekDelta.toFixed(1)} (<=35), photo=${photoCheekRgb.map(Math.round)} fitted=${realFitFront.cheekRgb.map(Math.round)}`);
+        console.log(`  INFO  realFace 6-patch vs photo cheek (${photoCheekRgb.map(Math.round).join(',')}) [strength=${appliedStrength}]:`);
+        for (let i = 0; i < realFitFront.patches.length; i++) {
+          const pw = realFitFront.patches[i];
+          const p0 = realNoAlbedo.patches[i];
+          const dw = rgbDist(pw.rgb, photoCheekRgb);
+          const d0 = rgbDist(p0.rgb, photoCheekRgb);
+          if (dw > maxPatchDist) maxPatchDist = dw;
+          sumPatchDist += dw;
+          if (pw.name === 'outerCheekL' || pw.name === 'outerCheekR') {
+            if (dw > outerCheekMaxDist) outerCheekMaxDist = dw;
+          }
+          patchReport.push({
+            patch: pw.name,
+            xy: [pw.x, pw.y],
+            withAlbedoRgb: pw.rgb.map((v) => Math.round(v)),
+            withAlbedoDist: Number(dw.toFixed(1)),
+            withoutAlbedoDist: Number(d0.toFixed(1)),
+          });
+          console.log(`    ${pw.name.padEnd(14)} (${pw.x},${pw.y})  with=${dw.toFixed(1).padStart(4)}  without=${d0.toFixed(1).padStart(4)}  rgb=[${pw.rgb.map(Math.round).join(',')}]`);
+        }
+        const meanPatchDist = sumPatchDist / realFitFront.patches.length;
+        assert(maxPatchDist <= 42, 'm2_real_pd_6patch_max_le_42', `max=${maxPatchDist.toFixed(1)} (<=42)`);
+        assert(meanPatchDist <= 32, 'm2_real_pd_6patch_mean_le_32', `mean=${meanPatchDist.toFixed(1)} (<=32)`);
+        assert(outerCheekMaxDist <= 38, 'm2_real_pd_outer_cheeks_no_flash_stripe', `outerMax=${outerCheekMaxDist.toFixed(1)} (<=38)`);
       }
       const realFit3q = await page.evaluate(async () => {
         const s = window.__avatarStudio;
@@ -535,17 +597,18 @@ async function run() {
         neutralUrl: neutRealCap.dataUrl,
         fit1Url: realFitFront.dataUrl,
         fit3Url: realFit3q,
-        labels: ['Real Photo (NASA PD)', 'Neutral Reset', 'Fit (Front)', 'Fit (3/4 L)'],
-        stats: `status ${lfReal.quality?.status} | err ${(lfReal.normalizedError || 0).toFixed(4)} | sat ${lfReal.saturatedCount} | cov ${((lfReal.coverage || 0) * 100).toFixed(1)}% | lm ${lfReal.landmarksUsed}`,
+        labels: ['Real Photo (NASA PD)', 'Neutral Reset', `Fit Front (s=${appliedStrength})`, 'Fit (3/4 L)'],
+        stats: `status ${lfReal.quality?.status} | err ${(lfReal.normalizedError || 0).toFixed(4)} | cov ${((lfReal.coverage || 0) * 100).toFixed(1)}% | 6-patch max ${maxPatchDist.toFixed(1)} mean ${(sumPatchDist / 6).toFixed(1)}`,
       };
       realFaceSummary = {
         status: lfReal.quality?.status,
+        appliedStrength,
         normalizedError: lfReal.normalizedError,
         saturatedCount: lfReal.saturatedCount,
         coverage: lfReal.coverage,
         landmarksUsed: lfReal.landmarksUsed,
         photoCheekRgb,
-        fittedCheekRgb: realFitFront.cheekRgb.map((v) => Math.round(v)),
+        patches: patchReport,
       };
     } catch (err) {
       console.warn(`  WARN  Skipping real PD portrait check (download/runtime issue): ${err.message}`);
