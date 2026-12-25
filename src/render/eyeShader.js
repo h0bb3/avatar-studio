@@ -185,13 +185,19 @@ export function createEyeInnerMaterial(textures = {}, side = 'left') {
         float vein = pow(eyeNoise(vec2(ang * 9.0, length(eyeDir.xy) * 14.0)), 3.2);
         float vein2 = pow(eyeNoise(vec2(ang * 17.0 + 3.1, length(eyeDir.xy) * 22.0)), 4.0);
         float vessel = clamp((vein + vein2 * 0.7) * cornerMask, 0.0, 1.0);
+        // Subtle warm pink lacrimal caruncle tint at inner nasal corner & delicate wet lower tear line
+        float caruncleMask = smoothstep(-0.42, -0.78, eyeDir.x * uSideSign) * smoothstep(0.32, 0.0, abs(eyeDir.y));
         scleraCol = mix(scleraCol, vec3(0.68, 0.25, 0.23), vessel * 0.38 + nasalMask * 0.14);
+        scleraCol = mix(scleraCol, vec3(0.76, 0.30, 0.28), caruncleMask * 0.34);
 
         // Subtle soft shadow collar where sclera transitions into limbal edge
         float limbalBleed = smoothstep(1.22, 0.96, r) * (1.0 - irisMask) * front;
         scleraCol = mix(scleraCol, vec3(0.50, 0.46, 0.45), limbalBleed * 0.32);
 
         vec3 finalCol = mix(scleraCol, irisCol, irisMask);
+        // Delicate wet lower eyelid meniscus tear-line shimmer
+        float tearLine = exp(-pow((eyeDir.y + 0.33) / 0.032, 2.0)) * smoothstep(0.78, 0.18, abs(eyeDir.x)) * front * (1.0 - clamp(uBlink, 0.0, 1.0));
+        finalCol += vec3(0.14, 0.15, 0.17) * tearLine * 0.32;
 
         // Soft upper/lower eyelid ambient occlusion shadow (tracks blinkAmount dynamically!)
         float lidTopEdge = mix(0.28, -0.35, clamp(uBlink, 0.0, 1.0));
@@ -203,7 +209,7 @@ export function createEyeInnerMaterial(textures = {}, side = 'left') {
         diffuseColor.rgb = finalCol;
         `
       )
-      // Keep inner pupil completely matte so no inner reflection greys it out
+      // Keep iris stroma & pupil matte so outer cornea dome owns specular (prevents up-gaze iris washout!)
       .replace(
         '#include <roughnessmap_fragment>',
         /* glsl */ `
@@ -211,13 +217,16 @@ export function createEyeInnerMaterial(textures = {}, side = 'left') {
         {
           vec3 eDirR = normalize(vEyeLocalPos);
           float rPup = length(eDirR.xy) / 0.405;
+          float frontR = smoothstep(-0.05, 0.12, eDirR.z);
+          float irisMaskR = frontR * (1.0 - smoothstep(0.95, 1.06, rPup));
           float pRad = mix(0.22, 0.52, clamp(uPupilSize, 0.0, 1.0));
-          float pMaskR = (1.0 - smoothstep(pRad - 0.035, pRad + 0.025, rPup)) * smoothstep(-0.05, 0.12, eDirR.z);
+          float pMaskR = (1.0 - smoothstep(pRad - 0.035, pRad + 0.025, rPup)) * frontR;
+          roughnessFactor = mix(roughnessFactor, 0.68, irisMaskR);
           roughnessFactor = mix(roughnessFactor, 0.96, pMaskR);
         }
         `
       )
-      // Give the iris subtle caustic bounce opposite the key light (classic cinematic eye life!)
+      // Give the iris subtle caustic bounce opposite the key light (clamped so up-gaze never washes out!)
       .replace(
         '#include <lights_fragment_end>',
         /* glsl */ `
@@ -226,11 +235,12 @@ export function createEyeInnerMaterial(textures = {}, side = 'left') {
           vec3 eyeDirL = normalize(vEyeLocalPos);
           float irisR = length(eyeDirL.xy) / 0.405;
           float irisRing = smoothstep(0.24, 0.42, irisR) * (1.0 - smoothstep(0.84, 1.0, irisR)) * step(0.0, eyeDirL.z);
-          // Opposite side of iris catches bright internal caustic reflection from the cornea!
           vec3 kDir = normalize(vKeyLocalDir);
           float caustic = smoothstep(-0.15, 0.65, -dot(normalize(vec2(eyeDirL.x, eyeDirL.y) + 1e-4), normalize(kDir.xy + 1e-4)));
           float lift = (1.0 - clamp(uBlink, 0.0, 1.0)) * irisRing;
-          reflectedLight.directDiffuse += uEyeColor * uKeyLightColor * caustic * lift * 0.45;
+          reflectedLight.directDiffuse += min(uEyeColor * uKeyLightColor * caustic * lift * 0.22, uEyeColor * 0.35);
+          // Suppress inner iris specular sheet so cornea catchlights stay crisp over deep iris color
+          reflectedLight.directSpecular *= mix(1.0, 0.28, irisRing);
         }
         `
       );

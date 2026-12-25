@@ -699,6 +699,8 @@ async function init() {
     }
   }
 
+  let speechAttenBlend = 0;
+
   function updateRig(dt) {
     // Evaluate lip-sync
     const lipPose = lipSync.update?.(dt) || lipSync.getPose?.() || null;
@@ -710,9 +712,25 @@ async function init() {
       emphasis: lipPose?.emphasis ?? 0,
     };
 
+    // Smooth ~100 ms fade in/out for lower-face expression attenuation (zero start/stop pop!)
+    const stepDt = Math.max(0.0, Number.isFinite(dt) ? dt : 0);
+    const targetAtten = lipActive ? 1.0 : 0.0;
+    if (stepDt === 0) {
+      speechAttenBlend = targetAtten;
+    } else {
+      const ramp = Math.min(1.0, stepDt * 10.0);
+      speechAttenBlend += (targetAtten - speechAttenBlend) * ramp;
+    }
+    const lowerAtten = 1.0 - 0.92 * speechAttenBlend;
+
     // Evaluate autonomous life performance
     const perfPose = performance.update?.(dt, speechSignal) || performance.getPose?.() || {};
     const perfExpr = perfPose.expressions || {};
+
+    // Combine gaze BEFORE expressions so eyelids ALWAYS follow setGaze() & preset gaze!
+    const pGaze = state.animation.enabled ? (perfPose.gaze || {}) : {};
+    const finalGazeX = Math.max(-1, Math.min(1, (exprGaze.x || 0) + (pGaze.x || 0)));
+    const finalGazeY = Math.max(-1, Math.min(1, (exprGaze.y || 0) + (pGaze.y || 0)));
 
     // Merge manual expressions + performance + lip-sync cleanly to [0, 1]
     const allNames = gnmModel.expressionNames || [];
@@ -722,18 +740,30 @@ async function init() {
       if (state.animation.enabled && perfExpr[name]) {
         v += perfExpr[name];
       }
-      if (lipActive) {
-        if (isLowerFaceSpeechKey(name)) {
-          v *= 0.08;
-        }
-        if (lipExpr && typeof lipExpr[name] === 'number') {
-          v = isLowerFaceSpeechKey(name)
-            ? Math.max(v, lipExpr[name])
-            : v + lipExpr[name];
-        }
+      if (speechAttenBlend > 0.001 && isLowerFaceSpeechKey(name)) {
+        v *= lowerAtten;
+      }
+      if (lipActive && lipExpr && typeof lipExpr[name] === 'number') {
+        v = isLowerFaceSpeechKey(name)
+          ? Math.max(v, lipExpr[name])
+          : v + lipExpr[name];
       }
       mergedExpr[name] = clamp01(v);
     }
+
+    // Drive OpenXR eyelid look morphs from unified gaze (eyelids track setGaze/presets/saccades!)
+    const lookL = Math.max(0, finalGazeX) * 0.72;
+    const lookR = Math.max(0, -finalGazeX) * 0.72;
+    const lookU = Math.max(0, finalGazeY) * 0.68;
+    const lookD = Math.max(0, -finalGazeY) * 0.72;
+    if ('eyes_look_left_l' in mergedExpr) mergedExpr.eyes_look_left_l = Math.max(mergedExpr.eyes_look_left_l, lookL);
+    if ('eyes_look_left_r' in mergedExpr) mergedExpr.eyes_look_left_r = Math.max(mergedExpr.eyes_look_left_r, lookL);
+    if ('eyes_look_right_l' in mergedExpr) mergedExpr.eyes_look_right_l = Math.max(mergedExpr.eyes_look_right_l, lookR);
+    if ('eyes_look_right_r' in mergedExpr) mergedExpr.eyes_look_right_r = Math.max(mergedExpr.eyes_look_right_r, lookR);
+    if ('eyes_look_up_l' in mergedExpr) mergedExpr.eyes_look_up_l = Math.max(mergedExpr.eyes_look_up_l, lookU);
+    if ('eyes_look_up_r' in mergedExpr) mergedExpr.eyes_look_up_r = Math.max(mergedExpr.eyes_look_up_r, lookU);
+    if ('eyes_look_down_l' in mergedExpr) mergedExpr.eyes_look_down_l = Math.max(mergedExpr.eyes_look_down_l, lookD);
+    if ('eyes_look_down_r' in mergedExpr) mergedExpr.eyes_look_down_r = Math.max(mergedExpr.eyes_look_down_r, lookD);
 
     // Enforce GNM lips_toward invariant so sealed lips never push through an open jaw
     if (mergedExpr.lips_toward > 0) {
@@ -766,10 +796,9 @@ async function init() {
       roll: (exprHeadPose.roll || 0) + (pHead.roll || 0),
     });
 
-    const pGaze = state.animation.enabled ? (perfPose.gaze || {}) : {};
     gnmModel.setEyeGaze?.({
-      x: (exprGaze.x || 0) + (pGaze.x || 0),
-      y: (exprGaze.y || 0) + (pGaze.y || 0),
+      x: finalGazeX,
+      y: finalGazeY,
     });
 
     syncKeyLightDir();
@@ -883,9 +912,9 @@ async function init() {
       onBlinkNow: () => {
         performance.triggerBlink?.();
       },
-      onSpeakText: (text) => {
+      onSpeakText: (text, lang) => {
         try {
-          lipSync.speakText?.(text);
+          lipSync.speakText?.(text, lang ? { lang } : undefined);
         } catch (err) {
           ui.toast(`Speech error: ${err.message}`, 'error');
         }
@@ -1062,7 +1091,8 @@ async function init() {
       renderFrameNow(0);
       return pose;
     },
-    getLipSyncTimeline: (text, rate) => lipSync.buildVisemeTimeline?.(text, rate),
+    getLipSyncTimeline: (text, rate, lang) => lipSync.buildVisemeTimeline?.(text, rate, lang),
+    getExpressions: () => ({ ...mergedExpr }),
     setGaze: (x, y) => {
       exprGaze = { x: Number(x) || 0, y: Number(y) || 0 };
       gnmModel.setEyeGaze?.({ x: exprGaze.x, y: exprGaze.y });

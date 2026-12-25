@@ -48,6 +48,11 @@ export const CAMERA_PRESETS = {
     pos: [-0.76, 0.282, 0.05],
     target: [0.0, 0.270, 0.03],
   },
+  back: {
+    label: 'Back',
+    pos: [0.0, 0.300, -0.78],
+    target: [0.0, 0.285, 0.02],
+  },
 };
 
 // Minimum horizontal framing widths (meters) enforced on portrait viewports (aspect < 1.0)
@@ -60,6 +65,7 @@ const PRESET_MIN_WIDTH = {
   threeQuarterR: 0.275,
   profileL: 0.275,
   profileR: 0.275,
+  back: 0.275,
 };
 
 function focalLengthToFov(mm) {

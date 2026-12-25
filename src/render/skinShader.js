@@ -149,18 +149,18 @@ export function createSkinMaterial(textures = {}, opts = {}) {
 
   const material = new THREE.MeshPhysicalMaterial({
     color: 0xffffff,
-    roughness: 0.59,
+    roughness: 0.63,
     metalness: 0.0,
-    sheen: 0.16,
-    sheenRoughness: 0.78,
+    sheen: 0.12,
+    sheenRoughness: 0.80,
     sheenColor: new THREE.Color('#f7d8cc'),
-    clearcoat: 0.024,
-    clearcoatRoughness: 0.52,
+    clearcoat: 0.012,
+    clearcoatRoughness: 0.58,
     ior: 1.4,
-    envMapIntensity: 0.72,
+    envMapIntensity: 0.66,
   });
 
-  material.customProgramCacheKey = () => 'avatar-studio-skin-v4';
+  material.customProgramCacheKey = () => 'avatar-studio-skin-v5';
 
   material.onBeforeCompile = (shader) => {
     Object.assign(shader.uniforms, uniforms);
@@ -324,34 +324,31 @@ export function createSkinMaterial(textures = {}, opts = {}) {
           return vec4(fh, crow, nl, gl);
         }
 
-        // Distance-antialiased procedural beard follicle dots (zero shimmer on orbit/zoom)
-        float stubbleLayer(vec2 uv, float freq, float radius) {
-          vec2 p = uv * freq;
-          vec2 cell = floor(p);
-          vec2 f = fract(p) - 0.5;
-          vec2 jitter = vec2(hash21(cell), hash21(cell + 17.3)) - 0.5;
-          float d = length(f - jitter * 0.58);
-          float fw = fwidth(p.x);
-          float aa = max(fw, 0.025);
-          float present = step(0.18, hash21(cell + 91.7));
-          float dotVal = present * (1.0 - smoothstep(radius - aa * 0.5, radius + aa * 0.75, d));
-          float avgCov = 0.82 * clamp(radius * radius * 3.14159, 0.0, 0.45);
-          return mix(dotVal, avgCov, smoothstep(0.35, 0.95, fw));
+        // 3D rest-space hash for distortion-free scalp/beard follicle fields (no UV stretching!)
+        float hash31(vec3 p) {
+          p = fract(p * 0.1031);
+          p += dot(p, p.yzx + 33.33);
+          return fract((p.x + p.y) * p.z);
         }
 
-        // Dual-scale fwidth-antialiased buzz cut follicle grain
-        float buzzLayer(vec2 uv, float freq, float radius) {
-          vec2 p = uv * freq;
-          vec2 cell = floor(p);
-          vec2 f = fract(p) - 0.5;
-          vec2 jitter = vec2(hash21(cell + 3.1), hash21(cell + 29.7)) - 0.5;
-          float d = length(f - jitter * 0.56);
-          float fw = fwidth(p.x);
-          float aa = max(fw, 0.03);
-          float present = step(0.14, hash21(cell + 67.3));
+        // Uniform 3D rest-position follicle dots (~spacing in meters, fwidth-antialiased)
+        float follicle3D(vec3 restPos, float freq, float radius, float sparsity) {
+          vec3 p = restPos * freq;
+          vec3 cell = floor(p);
+          vec3 f = fract(p) - 0.5;
+          vec3 j = vec3(
+            hash31(cell),
+            hash31(cell + 17.3),
+            hash31(cell + 43.7)
+          ) - 0.5;
+          float d = length(f - j * 0.52);
+          float fw = max(length(fwidth(p.x)), length(fwidth(p.y)));
+          fw = max(fw, length(fwidth(p.z)));
+          float aa = max(fw * 0.65, 0.06);
+          float present = step(sparsity, hash31(cell + 91.7));
           float dotVal = present * (1.0 - smoothstep(radius - aa * 0.5, radius + aa * 0.85, d));
-          float avgCov = 0.86 * clamp(radius * radius * 3.14159, 0.0, 0.65);
-          return mix(dotVal, avgCov, smoothstep(0.32, 0.95, fw));
+          float avgCov = (1.0 - sparsity) * clamp(radius * radius * 2.2, 0.0, 0.68);
+          return mix(dotVal, avgCov, smoothstep(0.55, 1.35, fw));
         }
         `
       )
@@ -451,32 +448,33 @@ export function createSkinMaterial(textures = {}, opts = {}) {
 
         float buzzMask = hMask.g * (1.0 - mouthSockMask);
         if (uBuzzStrength > 0.005) {
-          float f1 = buzzLayer(vSkinUv, 620.0, 0.24);
-          float f2 = buzzLayer(vSkinUv + vec2(0.41, 0.73), 980.0, 0.22);
+          // Uniform 3D rest-space follicles across crown, temples, sides & nape (zero UV stretch/noise!)
+          float f1 = follicle3D(vSkinRestPos, 540.0, 0.34, 0.14);
+          float f2 = follicle3D(vSkinRestPos + vec3(0.011, 0.023, 0.037), 820.0, 0.30, 0.22);
           if (buzzMask > 0.005) {
-            float scalpVar = 0.88 + 0.24 * fbm2(vSkinUv * 26.0);
+            float scalpVar = 0.90 + 0.20 * fbm2(vSkinUv * 18.0);
             float buzzDensity = smoothstep(0.04, 0.92, buzzMask) * clamp(uBuzzStrength, 0.0, 1.0);
-            float follicles = clamp(f1 * 0.78 + f2 * 0.58, 0.0, 1.0);
-            vec3 scalpUnder = mix(baseCol * 0.74, effHairCol * 0.44, 0.62);
-            vec3 hairTip = effHairCol * mix(0.68, 1.06, follicles) * scalpVar;
-            vec3 buzzCol = mix(scalpUnder, hairTip, clamp(0.28 + follicles * 0.72, 0.0, 1.0));
+            float follicles = clamp(f1 * 0.82 + f2 * 0.54, 0.0, 1.0);
+            vec3 scalpUnder = mix(baseCol * 0.62, effHairCol * 0.38, 0.58);
+            vec3 hairTip = effHairCol * mix(0.62, 1.05, follicles) * scalpVar;
+            vec3 buzzCol = mix(scalpUnder, hairTip, clamp(0.34 + follicles * 0.66, 0.0, 1.0));
             baseCol = mix(baseCol, buzzCol, buzzDensity * 0.92);
           }
         }
 
-        // 7. Targeted distance-antialiased facial stubble (uBeardMaskWeights: x=full, y=mustache, z=goatee, w=sideburns)
-        float rawBeardMask = clamp(dot(bMask, uBeardMaskWeights), 0.0, 1.0);
+        // 7. Targeted 3D rest-space beard follicle bed & clearly visible stubble (opaque bMask.rgb!)
+        float rawBeardMask = clamp(dot(bMask.rgb, uBeardMaskWeights.xyz), 0.0, 1.0);
         float stubbleMask = rawBeardMask * (1.0 - lipMask) * (1.0 - mouthSockMask);
         if (uStubble > 0.005) {
-          float dots = max(
-            stubbleLayer(vSkinUv, 540.0, 0.13),
-            stubbleLayer(vSkinUv + vec2(0.37, 0.61), 820.0, 0.12) * 0.80
-          );
+          float d1 = follicle3D(vSkinRestPos, 880.0, 0.31, 0.16);
+          float d2 = follicle3D(vSkinRestPos + vec3(0.017, 0.009, 0.029), 1300.0, 0.28, 0.22);
+          float dots = clamp(d1 * 0.85 + d2 * 0.62, 0.0, 1.0);
           if (stubbleMask > 0.01) {
-            float beardToneDrop = mix(0.84, 0.92, uSkinTone);
-            vec3 shadowTint = mix(uStubbleColor * vec3(0.86, 0.92, 1.04), uStubbleColor, 0.56);
-            baseCol = mix(baseCol, mix(baseCol * beardToneDrop, shadowTint, 0.38), stubbleMask * uStubble * 0.62);
-            baseCol = mix(baseCol, uStubbleColor * 0.52, dots * stubbleMask * uStubble * 0.52);
+            float beardToneDrop = mix(0.76, 0.88, uSkinTone);
+            vec3 shadowTint = mix(uStubbleColor * vec3(0.84, 0.90, 1.02), uStubbleColor, 0.62);
+            float bedMix = clamp(stubbleMask * uStubble * 0.72, 0.0, 0.82);
+            baseCol = mix(baseCol, mix(baseCol * beardToneDrop, shadowTint, 0.48), bedMix);
+            baseCol = mix(baseCol, uStubbleColor * 0.48, dots * stubbleMask * uStubble * 0.68);
           }
         }
 
@@ -506,9 +504,10 @@ export function createSkinMaterial(textures = {}, opts = {}) {
         float wrinkleDepth = dot(wSmooth, wWeights);
         baseCol *= 1.0 - clamp(wrinkleDepth * 0.09, 0.0, 0.13);
 
-        // 10. Baked AO + deep nostril interior cavity darkness (hairline_mask.a)
-        baseCol *= mix(1.0, bakedAO, 0.72);
-        baseCol *= mix(1.0, 0.14, hMask.a);
+        // 10. Baked AO + whole nostril interior cavity darkness (opaque hairline_mask.b!)
+        baseCol *= mix(1.0, bakedAO, 0.78);
+        float nostrilDark = smoothstep(0.06, 0.55, hMask.b);
+        baseCol *= mix(1.0, 0.05, nostrilDark);
 
         // 11. Inner mouth socket (deep warm oral mucosa that opens naturally with jaw_drop)
         if (mouthSockMask > 0.005) {
@@ -532,12 +531,12 @@ export function createSkinMaterial(textures = {}, opts = {}) {
         float mouthR = smoothstep(0.12, 0.78, vMouthSock);
         float lipR = sMaskR.r * (1.0 - mouthR * 0.85);
 
-        // Subtle oilier sheen on nose tip/bridge & forehead T-zone (baseline 0.59 -> T-zone 0.48)
+        // Subtle oilier sheen on nose tip/bridge & forehead T-zone (baseline 0.63 -> T-zone 0.51)
         float tZone = smoothstep(0.028, 0.0, abs(vSkinRestPos.x))
           * smoothstep(0.255, 0.278, vSkinRestPos.y)
           * smoothstep(0.365, 0.335, vSkinRestPos.y)
           * smoothstep(0.095, 0.135, vSkinRestPos.z);
-        roughnessFactor -= tZone * 0.11;
+        roughnessFactor -= tZone * 0.12;
 
         // Micro roughness variation from pore_normal alpha channel
         roughnessFactor += (poreR.a - 0.50) * 0.14 * uPoreStrength;
@@ -546,7 +545,11 @@ export function createSkinMaterial(textures = {}, opts = {}) {
         float scalpRootMaskR = max(hMaskR.r, hMaskR.g * 0.92) * (1.0 - mouthR);
         roughnessFactor = mix(roughnessFactor, 0.92, scalpRootMaskR * clamp(uHairlineTint, 0.0, 1.0));
         float buzzR = smoothstep(0.04, 0.88, hMaskR.g * (1.0 - mouthR)) * clamp(uBuzzStrength, 0.0, 1.0);
-        roughnessFactor = mix(roughnessFactor, 0.78, buzzR);
+        roughnessFactor = mix(roughnessFactor, 0.82, buzzR);
+
+        // Matte dark interior nostril cavity (zero shiny nostril skin!)
+        float nostrilR = smoothstep(0.06, 0.55, hMaskR.b);
+        roughnessFactor = mix(roughnessFactor, 0.98, nostrilR);
 
         // Smooth wet lower/upper lips driven by uLipGloss
         float targetLipRough = mix(0.46, 0.12, uLipGloss);
@@ -555,7 +558,7 @@ export function createSkinMaterial(textures = {}, opts = {}) {
         // Moist inner mouth cavity
         roughnessFactor = mix(roughnessFactor, 0.24, smoothstep(0.15, 0.8, vMouthSock));
 
-        roughnessFactor = clamp(roughnessFactor, 0.10, 0.92);
+        roughnessFactor = clamp(roughnessFactor, 0.10, 0.98);
         `
       )
       // --- Clearcoat roughness boost on glossy lips (MUST run after lights_physical_fragment declares `material`) ---
@@ -565,11 +568,13 @@ export function createSkinMaterial(textures = {}, opts = {}) {
         #include <lights_physical_fragment>
         #ifdef USE_CLEARCOAT
           float mouthCc = smoothstep(0.12, 0.78, vMouthSock);
+          vec4 hMaskCc = texture2D(uHairlineMask, vSkinUv);
+          float nostrilCc = smoothstep(0.06, 0.55, hMaskCc.b);
           float lipGlossMask = texture2D(uSkinMasks, vSkinUv).r * (1.0 - mouthCc);
-          float buzzCc = smoothstep(0.08, 0.85, texture2D(uHairlineMask, vSkinUv).g * (1.0 - mouthCc)) * clamp(uBuzzStrength, 0.0, 1.0);
-          float skinCc = mix(0.024, 0.012, uSkinTone) * (1.0 - buzzCc * 0.88);
+          float buzzCc = smoothstep(0.08, 0.85, hMaskCc.g * (1.0 - mouthCc)) * clamp(uBuzzStrength, 0.0, 1.0);
+          float skinCc = mix(0.012, 0.006, uSkinTone) * (1.0 - buzzCc * 0.90) * (1.0 - nostrilCc);
           material.clearcoat = mix(skinCc, mix(0.12, 0.85, uLipGloss), lipGlossMask);
-          float targetCcRough = mix(0.52, mix(0.38, 0.09, uLipGloss), lipGlossMask);
+          float targetCcRough = mix(0.58, mix(0.38, 0.09, uLipGloss), lipGlossMask);
           material.clearcoatRoughness = clamp(targetCcRough + geometryRoughness, 0.0525, 1.0);
         #endif
         `
@@ -603,22 +608,27 @@ export function createSkinMaterial(textures = {}, opts = {}) {
           );
           float wH = -dot(wSmoothN, wWeightsN);
           if (uBuzzStrength > 0.005) {
-            float bGrain = (buzzLayer(vSkinUv, 620.0, 0.24) * 0.6 + buzzLayer(vSkinUv + vec2(0.41, 0.73), 980.0, 0.22) * 0.4);
-            wH += bGrain * buzzN * 0.22;
+            float bGrain = follicle3D(vSkinRestPos, 540.0, 0.34, 0.14) * 0.65 + follicle3D(vSkinRestPos + vec3(0.011, 0.023, 0.037), 820.0, 0.30, 0.22) * 0.35;
+            wH += bGrain * buzzN * 0.18;
           }
           normal = perturbByHeight(normal, -vViewPosition, dFdx(wH), dFdy(wH), 0.014 * (1.0 - mouthM));
         }
         `
       )
-      // --- Pre-integrated wrap SSS + warm backlit ear/nose translucency (gated above neck) ---
+      // --- Pre-integrated wrap SSS + warm backlit ear/nose translucency (gated above neck & out of nostrils) ---
       .replace(
         '#include <lights_fragment_end>',
         /* glsl */ `
         #include <lights_fragment_end>
         {
           vec4 sMaskS = texture2D(uSkinMasks, vSkinUv);
+          float nostrilS = smoothstep(0.06, 0.55, texture2D(uHairlineMask, vSkinUv).b);
           float headSssGate = smoothstep(0.198, 0.228, vSkinRestPos.y);
-          float sssScale = uSSS * (1.0 - smoothstep(0.2, 0.85, vMouthSock)) * headSssGate;
+          float sssScale = uSSS * (1.0 - smoothstep(0.2, 0.85, vMouthSock)) * headSssGate * (1.0 - nostrilS);
+          reflectedLight.directSpecular *= (1.0 - nostrilS);
+          reflectedLight.indirectSpecular *= (1.0 - nostrilS);
+          reflectedLight.directDiffuse *= mix(1.0, 0.18, nostrilS);
+          reflectedLight.indirectDiffuse *= mix(1.0, 0.18, nostrilS);
           float thickness = clamp(0.28 + sMaskS.b * 0.95, 0.0, 1.35);
 
           // View-space key light direction

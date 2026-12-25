@@ -1018,6 +1018,11 @@ export async function loadGnmModel(textures, onProgress) {
       const vascTintG = 0.28 + (0.18 - 0.28) * skinTone;
       const vascTintB = 0.24 + (0.14 - 0.24) * skinTone;
 
+      const isCardBeard = activeBeardStyle === 'shortBoxed' || activeBeardStyle === 'fullBeard' || activeBeardStyle === 'goatee' || activeBeardStyle === 'mustache';
+      const beardWFull = activeBeardStyle === 'mustache' || activeBeardStyle === 'goatee' ? 0.0 : 1.0;
+      const beardWMust = activeBeardStyle === 'mustache' ? 1.0 : 0.0;
+      const beardWGoatee = activeBeardStyle === 'goatee' ? 1.0 : 0.0;
+
       const count = W * H;
       for (let i = 0; i < count; i++) {
         const p = i * 4;
@@ -1025,9 +1030,15 @@ export async function loadGnmModel(textures, onProgress) {
         const sG = sPx ? sPx[p + 1] / 255 : 0;  // brow/lash mask
         const sB = sPx ? sPx[p + 2] / 255 : 0.28; // vascularity
         const sA = sPx ? sPx[p + 3] / 255 : 1;  // baked AO
+        // Opaque beard_masks.png (A=255): R=full, G=mustache, B=goatee
         const beardR = bPx ? bPx[p] / 255 : 0;
-        const hlR = hPx ? hPx[p] / 255 : 0;     // scalp root shadow
-        const hlG = hPx ? hPx[p + 1] / 255 : 0; // buzz cut mask
+        const beardG = bPx ? bPx[p + 1] / 255 : 0;
+        const beardB = bPx ? bPx[p + 2] / 255 : 0;
+        const beardZone = Math.min(1, beardR * beardWFull + beardG * beardWMust + beardB * beardWGoatee);
+        // Opaque hairline_mask.png (A=255): R=scalp root shadow, G=buzz density, B=nostril interior cavity
+        const hlR = hPx ? hPx[p] / 255 : 0;
+        const hlG = hPx ? hPx[p + 1] / 255 : 0;
+        const nostrilB = hPx ? hPx[p + 2] / 255 : 0;
 
         let r = baseCol.r;
         let g = baseCol.g;
@@ -1052,16 +1063,16 @@ export async function loadGnmModel(textures, onProgress) {
           b += (activeBrowColor.b * 0.82 - b) * bAmt;
         }
 
-        // Beard / stubble under-shadow
-        const stM = beardR * (1 - sR) * stubbleAmt;
+        // Beard / stubble under-shadow (targeted by activeBeardStyle)
+        const stM = beardZone * (1 - sR) * (isCardBeard ? Math.max(stubbleAmt, 0.56) : stubbleAmt);
         if (stM > 0.005) {
           const px = i % W;
           const py = (i / W) | 0;
           const grain = (((px * 374761393 + py * 668265263) ^ (px * 1274126177)) >>> 0) / 4294967296;
-          const shadowW = clamp(stM * (0.36 + (grain > 0.62 ? 0.22 : 0)), 0, 0.68);
-          r += (activeBeardColor.r * 0.75 - r) * shadowW;
-          g += (activeBeardColor.g * 0.75 - g) * shadowW;
-          b += (activeBeardColor.b * 0.75 - b) * shadowW;
+          const shadowW = clamp(stM * (0.44 + (grain > 0.58 ? 0.24 : 0)), 0, 0.78);
+          r += (activeBeardColor.r * 0.68 - r) * shadowW;
+          g += (activeBeardColor.g * 0.68 - g) * shadowW;
+          b += (activeBeardColor.b * 0.68 - b) * shadowW;
         }
 
         // Hairline root shadow & Buzz Cut follicle grain
@@ -1094,12 +1105,13 @@ export async function loadGnmModel(textures, onProgress) {
           b += (tb - b) * sR;
         }
 
-        // Baked AO (covers nostrils, eye sockets, mouth crevices)
+        // Baked AO + deep nostril interior cavity darkness (opaque hairline_mask.b)
         const ao = 0.28 + 0.72 * sA;
         const aoMix = 1 + (ao - 1) * 0.78;
-        out[p] = linearToSRGBByte(r * aoMix);
-        out[p + 1] = linearToSRGBByte(g * aoMix);
-        out[p + 2] = linearToSRGBByte(b * aoMix);
+        const nosDark = 1 - 0.92 * clamp((nostrilB - 0.06) / 0.49, 0, 1);
+        out[p] = linearToSRGBByte(r * aoMix * nosDark);
+        out[p + 1] = linearToSRGBByte(g * aoMix * nosDark);
+        out[p + 2] = linearToSRGBByte(b * aoMix * nosDark);
         out[p + 3] = 255;
       }
 

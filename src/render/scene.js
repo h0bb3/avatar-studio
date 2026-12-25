@@ -9,9 +9,9 @@ export const LIGHTING_PRESETS = {
     label: 'Studio Soft',
     keyAzimuth: 32,
     keyElevation: 24,
-    keyIntensity: 2.48,
+    keyIntensity: 2.38,
     keyColor: '#fff4e6',
-    fillIntensity: 0.90,
+    fillIntensity: 1.02,
     fillColor: '#d4e3ff',
     rimIntensity: 1.55,
     rimColor: '#e2ecff',
@@ -321,7 +321,7 @@ export function createStudioScene(canvas, opts = {}) {
   keyLight.shadow.camera.bottom = -0.26;
   keyLight.shadow.bias = -0.00025;
   keyLight.shadow.normalBias = 0.0032;
-  keyLight.shadow.radius = 5.0;
+  keyLight.shadow.radius = 7.0;
   keyLight.target.position.copy(BUST_CENTER);
   scene.add(keyLight);
   scene.add(keyLight.target);

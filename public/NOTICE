@@ -1,0 +1,50 @@
+Avatar Studio
+Copyright 2026 h0bb3
+
+This repository contains software and derived 3D assets licensed under the Apache License, Version 2.0 (see LICENSE).
+
+Third-Party Attributions & Modifications
+========================================
+
+1. Google GNM (Generative aNthropometric Model) — OpenXR Head v4.0
+   Source: https://github.com/google/GNM
+   Weights: https://huggingface.co/google/gnm-v4 (v4_0/gnm_openxr_head.npz)
+   SHA-256: 92b12b276fa9612c529ff58ff68847691ba31ec3551f498f8f7e32a5dc544229
+   Copyright 2026 Google LLC
+   License: Apache License, Version 2.0
+
+   Modifications made by Avatar Studio (scripts/build_gnm_assets.py):
+   - Split per-corner triangle UVs into indexed render meshes partitioned by anatomical part
+     (`skin`, `eye_left_inner`, `eye_left_outer`, `eye_right_inner`, `eye_right_outer`,
+     `upper_teeth`, `lower_teeth`, `tongue`) in `public/assets/gnm_mesh.bin`.
+   - Added a procedural studio lower-bust pedestal cap closing the bottom neck ring.
+   - Selected and int16-quantized the top 64 head identity PCA modes plus float32
+     `joint_identity_basis` in `public/assets/gnm_identity.bin`.
+   - Sparsely encoded and int16-quantized all 68 OpenXR expression blendshapes in
+     `public/assets/gnm_expressions.bin`.
+   - Derived 25 bilaterally symmetric ridge-regressed semantic slider vectors in
+     `public/assets/semantic_sliders.json` and anatomical hair/beard/brow/lash anchor maps
+     in `public/assets/anchors.json`.
+   - Baked procedural anatomical UV mask textures under `public/assets/textures/`.
+
+2. GNM Tongue Animation Blendshapes (included within GNM OpenXR Head v4.0)
+   Copyright 2022 Salvador Medina
+   License: MIT License
+
+   Permission is hereby granted, free of charge, to any person obtaining a copy
+   of this software and associated documentation files (the "Software"), to deal
+   in the Software without restriction, including without limitation the rights
+   to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+   copies of the Software, and to permit persons to whom the Software is
+   furnished to do so, subject to the following conditions:
+
+   The above copyright notice and this permission notice shall be included in all
+   copies or substantial portions of the Software.
+
+   THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+   IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+   FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+   AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+   LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+   OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+   SOFTWARE.

@@ -105,6 +105,7 @@ function makeHairCardMaterial(textures, opts = {}) {
   const rootDarken = opts.rootDarken ?? 0.42;
   const sheen = opts.sheen ?? 0.34;
   const microStrand = opts.microStrand ?? 0.0; // 1.0 = smooth procedural tapered hair fiber (brows/lashes)
+  const rootFade = opts.rootFade ?? 0.0; // >0 softens tuft root edge to 0 (eliminates flat beard tops!)
 
   return new THREE.ShaderMaterial({
     name: opts.name ?? `hairCard_${blendPass}`,
@@ -128,6 +129,7 @@ function makeHairCardMaterial(textures, opts = {}) {
       uSheen: { value: sheen },
       uRoughness: { value: 0.46 },
       uMicroStrand: { value: microStrand },
+      uRootFade: { value: rootFade },
     },
     vertexShader: /* glsl */ `
       attribute vec3 aTangent;
@@ -169,6 +171,7 @@ function makeHairCardMaterial(textures, opts = {}) {
       uniform float uSheen;
       uniform float uRoughness;
       uniform float uMicroStrand;
+      uniform float uRootFade;
 
       varying vec2 vUv;
       varying vec3 vNormalW;
@@ -190,7 +193,8 @@ function makeHairCardMaterial(textures, opts = {}) {
 
         // Atlas already encodes staggered organic roots & wispy tips (zero flat horizontal erasure!)
         float tipMask = 1.0 - smoothstep(0.76, 1.0, vRootToTip) * 0.55;
-        float atlasAlpha = tex.a * tipMask;
+        float rSoft = uRootFade > 0.001 ? smoothstep(0.0, uRootFade, vRootToTip) : 1.0;
+        float atlasAlpha = tex.a * tipMask * rSoft;
 
         // Smooth tapered fiber alpha for ultra-fine individual strokes (brows, lashes, whiskers)
         float edgeDist = abs(vAcross * 2.0 - 1.0);
@@ -338,6 +342,118 @@ function sampleTriPool(triPool, count, seed, filterFn, zoneTag) {
       atlasCol: Math.floor(rng() * ATLAS_COLS.length),
       zone: zoneTag,
     });
+  }
+  return out;
+}
+
+// Deterministic grid-hashed Poisson-disc (blue-noise) sampler over triangle pools for uniform
+// crown/temple/side/back & beard coverage with zero random clumping holes!
+function sampleTriPoolPoisson(triPool, targetCount, minDist, seed, filterFn, zoneTag, origPos) {
+  const rng = mulberry32(seed);
+  const pool = filterFn ? triPool.filter((t) => filterFn(t.mx, t.my, t.mz, t)) : triPool;
+  if (pool.length === 0 || targetCount <= 0) return [];
+  let totalArea = 0;
+  const cdf = new Float32Array(pool.length);
+  for (let i = 0; i < pool.length; i++) {
+    totalArea += pool[i].area;
+    cdf[i] = totalArea;
+  }
+
+  const out = [];
+  let curMinDist = Math.max(0.0015, minDist || 0.006);
+  const passes = [1.0, 0.72, 0.48, 0.25, 0.0];
+
+  for (let pass = 0; pass < passes.length && out.length < targetCount; pass++) {
+    const md = curMinDist * passes[pass];
+    const mdSq = md * md;
+    const cellSize = Math.max(md, 0.003);
+    const grid = new Map();
+    const cellKey = (ix, iy, iz) => `${ix},${iy},${iz}`;
+
+    const insertPoint = (px, py, pz) => {
+      const ix = Math.floor(px / cellSize);
+      const iy = Math.floor(py / cellSize);
+      const iz = Math.floor(pz / cellSize);
+      const k = cellKey(ix, iy, iz);
+      let bucket = grid.get(k);
+      if (!bucket) { bucket = []; grid.set(k, bucket); }
+      bucket.push(px, py, pz);
+    };
+
+    if (md > 0) {
+      for (let i = 0; i < out.length; i++) {
+        insertPoint(out[i].px, out[i].py, out[i].pz);
+      }
+    }
+
+    const maxAttempts = pass === passes.length - 1
+      ? (targetCount - out.length) * 3
+      : Math.max(targetCount * 8, 1200);
+
+    for (let att = 0; att < maxAttempts && out.length < targetCount; att++) {
+      const target = rng() * totalArea;
+      let lo = 0;
+      let hi = pool.length - 1;
+      while (lo < hi) {
+        const mid = (lo + hi) >> 1;
+        if (cdf[mid] < target) lo = mid + 1;
+        else hi = mid;
+      }
+      const t = pool[lo];
+      const r1 = Math.sqrt(rng());
+      const r2 = rng();
+      const b0 = 1 - r1;
+      const b1 = r1 * (1 - r2);
+      const b2 = r1 * r2;
+      let px = t.mx, py = t.my, pz = t.mz;
+      if (origPos) {
+        const a = t.v[0] * 3, c = t.v[1] * 3, d = t.v[2] * 3;
+        px = origPos[a] * b0 + origPos[c] * b1 + origPos[d] * b2;
+        py = origPos[a + 1] * b0 + origPos[c + 1] * b1 + origPos[d + 1] * b2;
+        pz = origPos[a + 2] * b0 + origPos[c + 2] * b1 + origPos[d + 2] * b2;
+      }
+
+      if (md > 0) {
+        const ix = Math.floor(px / cellSize);
+        const iy = Math.floor(py / cellSize);
+        const iz = Math.floor(pz / cellSize);
+        let tooClose = false;
+        for (let dx = -1; dx <= 1 && !tooClose; dx++) {
+          for (let dy = -1; dy <= 1 && !tooClose; dy++) {
+            for (let dz = -1; dz <= 1 && !tooClose; dz++) {
+              const bucket = grid.get(cellKey(ix + dx, iy + dy, iz + dz));
+              if (!bucket) continue;
+              for (let j = 0; j < bucket.length; j += 3) {
+                const ex = bucket[j] - px, ey = bucket[j + 1] - py, ez = bucket[j + 2] - pz;
+                if (ex * ex + ey * ey + ez * ez < mdSq) {
+                  tooClose = true;
+                  break;
+                }
+              }
+            }
+          }
+        }
+        if (tooClose) continue;
+        insertPoint(px, py, pz);
+      }
+
+      out.push({
+        v: t.v,
+        b: [b0, b1, b2],
+        mx: t.mx,
+        my: t.my,
+        mz: t.mz,
+        px,
+        py,
+        pz,
+        rand1: rng(),
+        rand2: rng(),
+        rand3: rng(),
+        rand4: rng(),
+        atlasCol: Math.floor(rng() * ATLAS_COLS.length),
+        zone: zoneTag,
+      });
+    }
   }
   return out;
 }
@@ -557,16 +673,17 @@ export function createHairSystem(argA, argB) {
     polygonOffset: true,
     microStrand: 1.0,
   });
-  // Soft alpha-blended airy multi-fiber atlas tufts (samples strips 2 & 3 — crisp separated hairs)
+  // Soft alpha-blended airy multi-fiber atlas tufts with root fade (zero flat tops or barcode sticks)
   const beardMat = makeHairCardMaterial(textures, {
     name: 'beardCardsCore',
     blendPass: 'soft',
     alphaTest: 0.01,
-    opacity: 0.78,
+    opacity: 0.76,
     rootDarken: 0.52,
     sheen: 0.14,
     polygonOffset: true,
     microStrand: 0.0,
+    rootFade: 0.16,
   });
 
   let hairMesh = null;
@@ -657,47 +774,70 @@ export function createHairSystem(argA, argB) {
     const dMul = clamp(density ?? 1.0, 0.35, 1.5);
     const addBun = style === 'highBun';
 
-    // Dense narrow guide-curve ribbons (560-760 strands at density = 1.0)
-    let baseCount = 620;
-    if (style === 'shortTextured') baseCount = 580;
-    else if (style === 'sweptBack') baseCount = 620;
-    else if (style === 'sidePart') baseCount = 620;
-    else if (style === 'mediumWavy') baseCount = 700;
-    else if (style === 'classicBob') baseCount = 720;
-    else if (style === 'longLayered') baseCount = 760;
-    else if (style === 'highBun') baseCount = 520;
+    // Two-tier layered Poisson-disc scalp ribbons (950-1200 total at density=1.0)
+    // ~45% inner volume base layer (strips 0-1) + ~55% outer detail clumped strands (strips 1-3)
+    let baseCount = 980;
+    let hairlineCount = 0;
+    if (style === 'shortTextured') { baseCount = 980; hairlineCount = 160; }
+    else if (style === 'sweptBack') { baseCount = 960; hairlineCount = 175; }
+    else if (style === 'sidePart') { baseCount = 960; hairlineCount = 160; }
+    else if (style === 'mediumWavy') { baseCount = 1040; hairlineCount = 0; }
+    else if (style === 'classicBob') { baseCount = 1080; hairlineCount = 0; }
+    else if (style === 'longLayered') { baseCount = 1140; hairlineCount = 0; }
+    else if (style === 'highBun') { baseCount = 860; hairlineCount = 165; }
 
-    const count = Math.round(baseCount * dMul);
-    const bunCount = addBun ? Math.round(140 * dMul) : 0;
+    const totalMain = Math.round(baseCount * dMul);
+    const volCount = Math.round(totalMain * 0.45);
+    const detCount = totalMain - volCount;
+    const hlCount = Math.round(hairlineCount * dMul);
+    const bunCount = addBun ? Math.round(160 * dMul) : 0;
 
-    const sampled = sampleTriPool(
-      scalpTriPool,
-      count,
-      1007,
-      (mx, my, mz) => my > 0.252 && mz < 0.122
-    );
+    // Poisson-disc uniform coverage across entire scalp (crown, temples, sides, back!)
+    const scalpFilter = (mx, my, mz) => my > 0.246 && mz < 0.124;
+    const volSampled = sampleTriPoolPoisson(scalpTriPool, volCount, 0.0095, 1007, scalpFilter, 'base', origPos);
+    const detSampled = sampleTriPoolPoisson(scalpTriPool, detCount, 0.0085, 2029, scalpFilter, 'detail', origPos);
 
-    const geom = createRibbonGeometry(sampled.length + bunCount, CARD_SEGMENTS, flipY);
-    for (let i = 0; i < sampled.length; i++) {
-      const s = sampled[i];
-      setRibbonUVAndTint(geom, i, CARD_SEGMENTS, s.atlasCol, 0.14 + s.rand1 * 0.86, s.rand2 > 0.5);
-      hairCards.push({
-        type: 'scalp',
-        v: s.v,
-        b: s.b,
-        r1: s.rand1,
-        r2: s.rand2,
-        r3: s.rand3,
-        r4: s.rand4,
-      });
+    // Dedicated front/temple baby-hair hairline row (eliminates stepped square hairline blocks!)
+    const hlFilter = (mx, my, mz) => {
+      const ax = Math.abs(mx);
+      const hlFront = 0.354 - 0.022 * smoothstep(0.018, 0.066, ax);
+      const isFrontBand = mz > 0.048 && my >= hlFront - 0.012 && my <= hlFront + 0.024;
+      const isTempleBand = mz > 0.005 && mz <= 0.065 && ax > 0.052 && my >= 0.285 && my <= 0.335;
+      return isFrontBand || isTempleBand;
+    };
+    const hlSampled = hlCount > 0
+      ? sampleTriPoolPoisson(scalpTriPool, hlCount, 0.0050, 3041, hlFilter, 'hairline', origPos)
+      : [];
+
+    const totalCards = volSampled.length + detSampled.length + hlSampled.length + bunCount;
+    const geom = createRibbonGeometry(totalCards, CARD_SEGMENTS, flipY);
+    let cursor = 0;
+
+    for (let i = 0; i < volSampled.length; i++) {
+      const s = volSampled[i];
+      const col = Math.floor(s.rand4 * 2); // dense strips 0-1 seal scalp
+      setRibbonUVAndTint(geom, cursor++, CARD_SEGMENTS, col, 0.10 + s.rand1 * 0.72, s.rand2 > 0.5);
+      hairCards.push({ type: 'scalp', tier: 'base', v: s.v, b: s.b, r1: s.rand1, r2: s.rand2, r3: s.rand3, r4: s.rand4 });
+    }
+    for (let i = 0; i < detSampled.length; i++) {
+      const s = detSampled[i];
+      const col = 1 + Math.floor(s.rand4 * 3); // clumped/airy strips 1-3 for texture
+      setRibbonUVAndTint(geom, cursor++, CARD_SEGMENTS, col, 0.18 + s.rand1 * 0.82, s.rand2 > 0.5);
+      hairCards.push({ type: 'scalp', tier: 'detail', v: s.v, b: s.b, r1: s.rand1, r2: s.rand2, r3: s.rand3, r4: s.rand4 });
+    }
+    for (let i = 0; i < hlSampled.length; i++) {
+      const s = hlSampled[i];
+      const col = 2 + Math.floor(s.rand4 * 2); // fine airy strips 2-3 for soft baby-hair hairline
+      setRibbonUVAndTint(geom, cursor++, CARD_SEGMENTS, col, 0.14 + s.rand1 * 0.76, s.rand2 > 0.5);
+      hairCards.push({ type: 'scalp', tier: 'hairline', v: s.v, b: s.b, r1: s.rand1, r2: s.rand2, r3: s.rand3, r4: s.rand4 });
     }
 
     if (addBun) {
       const rng = mulberry32(7789);
       for (let i = 0; i < bunCount; i++) {
         const r1 = rng(), r2 = rng(), r3 = rng(), r4 = rng();
-        const col = Math.floor(rng() * ATLAS_COLS.length);
-        setRibbonUVAndTint(geom, sampled.length + i, CARD_SEGMENTS, col, 0.18 + r1 * 0.82, r2 > 0.5);
+        const col = Math.floor(rng() * 2);
+        setRibbonUVAndTint(geom, cursor++, CARD_SEGMENTS, col, 0.18 + r1 * 0.82, r2 > 0.5);
         hairCards.push({
           type: 'bun',
           r1,
@@ -823,114 +963,135 @@ export function createHairSystem(argA, argB) {
 
       let partX = null;
       let partSideSign = 1;
+      const tier = card.tier || 'base';
+      // Close nape split on back of head so parted long/bob/wavy styles flow cleanly down the nape!
+      const backNoPart = smoothstep(0.005, -0.045, lz);
+      const partWeight = 1.0 - backNoPart * 0.94;
+
       if (style === 'shortTextured') {
-        length = mixNum(0.036, 0.056, isTop) + card.r3 * 0.016 - isSide * 0.012 - isBack * 0.008;
-        width = 0.015 + card.r4 * 0.007;
-        rootOffset = 0.0028;
-        gravWeight = 0.28 + isSide * 0.36 + isBack * 0.34;
-        hugStrength = 0.68;
-        minPad = 0.0052;
-        loft = mixNum(0.003, 0.008, isTop) + card.r2 * 0.003;
+        length = mixNum(0.036, 0.056, isTop) + card.r3 * 0.016 - isSide * 0.010 - isBack * 0.004;
+        width = 0.011 + card.r4 * 0.004;
+        rootOffset = 0.0022;
+        gravWeight = 0.30 + isSide * 0.36 + isBack * 0.38;
+        hugStrength = 0.78;
+        minPad = 0.0042;
+        loft = mixNum(0.002, 0.006, isTop) + card.r2 * 0.002;
         flowDir.set(
-          lx * 1.3 + spreadX * 0.30 + (isFront > 0.3 ? 0.18 : 0.0),
-          isTop * 0.15 - isBack * 0.62 - isSide * 0.55 + spreadY * 0.16,
-          isTop * 0.48 + isFront * 0.28 - isBack * 0.72
+          lx * 1.15 + spreadX * 0.28 + (isFront > 0.3 ? 0.12 : 0.0),
+          isTop * 0.10 - isBack * 0.68 - isSide * 0.60 + spreadY * 0.14,
+          isTop * 0.42 + isFront * 0.24 - isBack * 0.76
         );
       } else if (style === 'sweptBack') {
-        length = mixNum(0.054, 0.090, isTop) + card.r3 * 0.018 - isSide * 0.012;
-        width = 0.015 + card.r4 * 0.007;
-        rootOffset = 0.0030;
-        gravWeight = 0.20 + isBack * 0.36;
-        hugStrength = 0.82;
-        minPad = 0.0056;
-        loft = mixNum(0.004, 0.010, isTop);
+        length = mixNum(0.056, 0.094, isTop) + card.r3 * 0.018 - isSide * 0.010;
+        width = 0.011 + card.r4 * 0.004;
+        rootOffset = 0.0024;
+        gravWeight = 0.22 + isBack * 0.38;
+        hugStrength = 0.86;
+        minPad = 0.0046;
+        loft = mixNum(0.003, 0.008, isTop);
         flowDir.set(
-          lx * 0.95 + spreadX * 0.16,
-          isTop * 0.18 + isFront * 0.16 - isBack * 0.60,
+          lx * 0.90 + spreadX * 0.16,
+          isTop * 0.16 + isFront * 0.14 - isBack * 0.64,
           -0.96 - isFront * 0.18
         );
       } else if (style === 'sidePart') {
         partX = 0.028;
         partSideSign = lx >= partX ? 1 : -1;
         const sideSign = partSideSign;
-        length = mixNum(0.050, 0.090, isTop) + card.r3 * 0.020 - isSide * 0.012;
-        width = 0.014 + card.r4 * 0.006;
-        rootOffset = 0.0028;
-        gravWeight = 0.24 + isSide * 0.30;
-        hugStrength = 0.82;
-        minPad = 0.0054;
-        loft = mixNum(0.004, 0.011, isTop) * (1 - Math.exp(-Math.pow((lx - partX) * 28, 2)) * 0.45);
+        length = mixNum(0.052, 0.092, isTop) + card.r3 * 0.020 - isSide * 0.010;
+        width = 0.011 + card.r4 * 0.004;
+        rootOffset = 0.0024;
+        gravWeight = 0.24 + isSide * 0.32;
+        hugStrength = 0.86;
+        minPad = 0.0045;
+        loft = mixNum(0.003, 0.009, isTop) * (1 - Math.exp(-Math.pow((lx - partX) * 28, 2)) * 0.45);
         flowDir.set(
-          sideSign * (0.64 + isTop * 0.52) + spreadX * 0.14,
-          isFront * 0.10 - isBack * 0.48 - isSide * 0.40,
-          isFront * (sideSign < 0 ? 0.24 : -0.18) - 0.62 - isBack * 0.35
+          sideSign * partWeight * (0.64 + isTop * 0.52) + spreadX * 0.14,
+          isFront * 0.10 - isBack * 0.62 - isSide * 0.42,
+          isFront * (sideSign < 0 ? 0.24 : -0.18) - 0.62 - isBack * 0.38
         );
       } else if (style === 'mediumWavy') {
         partX = -0.004;
         partSideSign = lx >= partX ? 1 : -1;
         const sideSign = partSideSign;
         length = mixNum(0.145, 0.215, smoothstep(0.275, 0.40, ly)) + card.r3 * 0.036;
-        width = 0.016 + card.r4 * 0.007;
-        rootOffset = 0.0032;
-        gravWeight = 0.80;
-        hugStrength = 0.86;
-        minPad = 0.0058;
-        loft = mixNum(0.004, 0.011, isTop);
+        width = 0.012 + card.r4 * 0.004;
+        rootOffset = 0.0026;
+        gravWeight = 0.82;
+        hugStrength = 0.88;
+        minPad = 0.0048;
+        loft = mixNum(0.003, 0.009, isTop);
         waveAmp = 0.008 + card.r2 * 0.006;
         waveFreq = 1.6 + card.r1 * 0.5;
         flowDir.set(
-          sideSign * (0.58 + isFront * 0.44),
-          -0.38 - isBack * 0.48,
-          -0.34 - isBack * 0.32
+          sideSign * partWeight * (0.58 + isFront * 0.44),
+          -0.46 - isBack * 0.54,
+          -0.30 - isBack * 0.16
         );
       } else if (style === 'classicBob') {
         partX = 0.0;
         partSideSign = lx >= partX ? 1 : -1;
         const sideSign = partSideSign;
         length = mixNum(0.115, 0.168, smoothstep(0.27, 0.40, ly)) + card.r3 * 0.036 - isFront * 0.014;
-        width = 0.016 + card.r4 * 0.007;
-        rootOffset = 0.0032;
+        width = 0.012 + card.r4 * 0.004;
+        rootOffset = 0.0026;
         gravWeight = 0.86;
         hugStrength = 0.88;
-        minPad = 0.0058;
-        loft = mixNum(0.004, 0.010, isTop);
+        minPad = 0.0048;
+        loft = mixNum(0.003, 0.009, isTop);
         curlIn = 0.018;
-        // Clean center part sweeping front strands past the outer eye corners (keeps eyes unobstructed!)
+        // Clean center part sweeping front strands past the outer eye corners (closed at nape!)
         const partPush = isFront * (1.15 - Math.min(absX * 6.5, 0.35));
         flowDir.set(
-          sideSign * (0.64 + partPush),
-          -0.58 - isBack * 0.34,
-          -0.36 - isBack * 0.25
+          sideSign * partWeight * (0.64 + partPush),
+          -0.60 - isBack * 0.42,
+          -0.32 - isBack * 0.14
         );
       } else if (style === 'longLayered') {
         partX = 0.003;
         partSideSign = lx >= partX ? 1 : -1;
         const sideSign = partSideSign;
         length = mixNum(0.225, 0.325, smoothstep(0.27, 0.40, ly)) + card.r3 * 0.050;
-        width = 0.017 + card.r4 * 0.008;
-        rootOffset = 0.0032;
-        gravWeight = 0.86;
+        width = 0.013 + card.r4 * 0.004;
+        rootOffset = 0.0026;
+        gravWeight = 0.88;
         hugStrength = 0.88;
-        minPad = 0.0058;
-        loft = mixNum(0.004, 0.011, isTop);
+        minPad = 0.0048;
+        loft = mixNum(0.003, 0.009, isTop);
         waveAmp = 0.007 + card.r2 * 0.006;
         waveFreq = 1.45 + card.r1 * 0.45;
         flowDir.set(
-          sideSign * (0.52 + isFront * 0.38),
-          -0.52 - isBack * 0.40,
-          -0.34 - isBack * 0.28
+          sideSign * partWeight * (0.52 + isFront * 0.38),
+          -0.56 - isBack * 0.46,
+          -0.30 - isBack * 0.14
         );
       } else if (style === 'highBun') {
         // Pull tightly along skull envelope straight into BUN_CENTER
         tmpA.copy(BUN_CENTER).sub(localPos);
         length = clamp(tmpA.length() * 1.04, 0.035, 0.18);
-        width = 0.014 + card.r4 * 0.006;
-        rootOffset = 0.0028;
+        width = 0.011 + card.r4 * 0.004;
+        rootOffset = 0.0022;
         gravWeight = 0.0;
         hugStrength = 0.94;
-        minPad = 0.0050;
-        loft = 0.003;
+        minPad = 0.0042;
+        loft = 0.002;
         flowDir.copy(tmpA);
+      }
+
+      // Two-tier layered strand width & lift (base seals scalp, detail clumps, hairline softens edge)
+      if (tier === 'base') {
+        width = 0.010 + card.r4 * 0.003; // 10-13 mm inner volume seal
+        rootOffset = Math.max(0.0018, rootOffset - 0.0006);
+        minPad = Math.max(0.0032, minPad - 0.0010);
+      } else if (tier === 'detail') {
+        width = 0.006 + card.r4 * 0.003; // 6-9 mm outer clumped strands
+        loft += 0.002;
+      } else if (tier === 'hairline') {
+        width = 0.005 + card.r4 * 0.003; // 5-8 mm feathered baby hairs along hairline
+        length = Math.min(length, 0.022 + card.r3 * 0.024);
+        rootOffset = 0.0014;
+        minPad = 0.0026;
+        loft *= 0.35;
       }
 
       if (flowDir.lengthSq() < 1e-6) flowDir.set(0, -1, -0.3);
@@ -1131,6 +1292,22 @@ export function createHairSystem(argA, argB) {
       browNormsR[i].set(origNorm[o3], origNorm[o3 + 1], origNorm[o3 + 2]).normalize();
     }
 
+    // 4 iterations of endpoint-preserving interior Laplacian smoothing (eliminates outer fishtail kink!)
+    const smoothBrowArc = (pts) => {
+      const n = pts.length;
+      if (n < 3) return;
+      for (let iter = 0; iter < 4; iter++) {
+        for (let i = 1; i < n - 1; i++) {
+          const lx = 0.25 * pts[i - 1].x + 0.5 * pts[i].x + 0.25 * pts[i + 1].x;
+          const ly = 0.25 * pts[i - 1].y + 0.5 * pts[i].y + 0.25 * pts[i + 1].y;
+          const lz = 0.25 * pts[i - 1].z + 0.5 * pts[i].z + 0.25 * pts[i + 1].z;
+          pts[i].set(lx, ly, lz);
+        }
+      }
+    };
+    smoothBrowArc(browPtsL);
+    smoothBrowArc(browPtsR);
+
     const styleHeight = style === 'thick' ? 1.38 : style === 'thin' ? 0.60 : style === 'arched' ? 0.96 : 1.0;
     const thickMul = clamp(thickness ?? 1.0, 0.5, 1.6) * styleHeight;
 
@@ -1163,8 +1340,8 @@ export function createHairSystem(argA, argB) {
       pRoot.addScaledVector(side, st.vJitter * halfBand);
       pRoot.addScaledVector(upDir, archLift);
 
-      // Natural hair orientation: steep upward at inner head, fanning outward at arch, downward at tail
-      const upWeight = mixNum(0.78, -0.32, smoothstep(0.05, 0.88, u)) - st.vJitter * 0.24 + st.rTilt;
+      // Relaxed natural hair orientation (no vertical worried tuft at inner corner!)
+      const upWeight = mixNum(0.38, -0.22, smoothstep(0.06, 0.88, u)) - st.vJitter * 0.18 + st.rTilt;
       flowDir.copy(arcTan).multiplyScalar(mixNum(0.55, 1.0, smoothstep(0.0, 0.35, u)))
         .addScaledVector(side, upWeight)
         .normalize();
@@ -1367,18 +1544,18 @@ export function createHairSystem(argA, argB) {
     const safeFilter = (mx, my, mz) => !isBareLipRegion(mx, my, mz);
 
     if (style === 'mustache') {
-      list.push(...sampleTriPool(beardTriPools.mustache, Math.round(420 * dMul), 3201, safeFilter, 'mustache'));
+      list.push(...sampleTriPoolPoisson(beardTriPools.mustache, Math.round(550 * dMul), 0.0018, 3201, safeFilter, 'mustache', origPos));
     } else if (style === 'goatee') {
-      list.push(...sampleTriPool(beardTriPools.goatee, Math.round(520 * dMul), 3301, safeFilter, 'chin'));
-      list.push(...sampleTriPool(beardTriPools.mustache, Math.round(260 * dMul), 3302, safeFilter, 'mustache'));
+      list.push(...sampleTriPoolPoisson(beardTriPools.goatee, Math.round(620 * dMul), 0.0022, 3301, safeFilter, 'chin', origPos));
+      list.push(...sampleTriPoolPoisson(beardTriPools.mustache, Math.round(330 * dMul), 0.0020, 3302, safeFilter, 'mustache', origPos));
     } else if (style === 'shortBoxed') {
-      list.push(...sampleTriPool(beardTriPools.full, Math.round(780 * dMul), 3401, safeFilter, 'jaw'));
-      list.push(...sampleTriPool(beardTriPools.goatee, Math.round(200 * dMul), 3402, safeFilter, 'chin'));
-      list.push(...sampleTriPool(beardTriPools.mustache, Math.round(210 * dMul), 3403, safeFilter, 'mustache'));
+      list.push(...sampleTriPoolPoisson(beardTriPools.full, Math.round(1120 * dMul), 0.0028, 3401, safeFilter, 'jaw', origPos));
+      list.push(...sampleTriPoolPoisson(beardTriPools.goatee, Math.round(270 * dMul), 0.0024, 3402, safeFilter, 'chin', origPos));
+      list.push(...sampleTriPoolPoisson(beardTriPools.mustache, Math.round(260 * dMul), 0.0020, 3403, safeFilter, 'mustache', origPos));
     } else if (style === 'fullBeard') {
-      list.push(...sampleTriPool(beardTriPools.full, Math.round(900 * dMul), 3501, safeFilter, 'jaw'));
-      list.push(...sampleTriPool(beardTriPools.goatee, Math.round(240 * dMul), 3502, safeFilter, 'chin'));
-      list.push(...sampleTriPool(beardTriPools.mustache, Math.round(220 * dMul), 3503, safeFilter, 'mustache'));
+      list.push(...sampleTriPoolPoisson(beardTriPools.full, Math.round(1380 * dMul), 0.0026, 3501, safeFilter, 'jaw', origPos));
+      list.push(...sampleTriPoolPoisson(beardTriPools.goatee, Math.round(320 * dMul), 0.0022, 3502, safeFilter, 'chin', origPos));
+      list.push(...sampleTriPoolPoisson(beardTriPools.mustache, Math.round(300 * dMul), 0.0020, 3503, safeFilter, 'mustache', origPos));
     }
 
     if (list.length === 0) return;
@@ -1418,42 +1595,48 @@ export function createHairSystem(argA, argB) {
       const isStache = bc.zone === 'mustache';
       const isChin = bc.zone === 'chin';
 
-      // Airy wispy multi-fiber tufts: 2.2 - 3.6 mm wide (strips 2 & 3 carry crisp separated hairs)
-      const wid = 0.0022 + bc.rand4 * 0.0014;
-      const rootOff = 0.0004;
-      let len = 0.013;
-      let outLift = 0.06;
+      // Fine tapered multi-fiber wisps: 1.1 - 1.9 mm wide hugging mandible & chin tightly
+      const wid = 0.0011 + bc.rand4 * 0.0008;
+      const rootOff = 0.0003;
+      let len = 0.012;
+      let outLift = 0.025;
 
       if (style === 'mustache') {
-        len = 0.0082 + bc.rand3 * 0.0036;
-        outLift = 0.045;
+        len = 0.0080 + bc.rand3 * 0.0036;
+        outLift = 0.025;
       } else if (style === 'goatee') {
-        len = isStache ? 0.0082 + bc.rand3 * 0.0036 : 0.015 + bc.rand3 * 0.007;
-        outLift = 0.055;
+        len = isStache ? 0.0080 + bc.rand3 * 0.0034 : 0.013 + bc.rand3 * 0.006;
+        outLift = 0.025;
       } else if (style === 'shortBoxed') {
-        len = isStache ? 0.0080 + bc.rand3 * 0.0034 : (isChin ? 0.014 : 0.0105) + bc.rand3 * 0.0045;
-        outLift = 0.055;
+        len = isStache ? 0.0078 + bc.rand3 * 0.0032 : (isChin ? 0.012 : 0.0095) + bc.rand3 * 0.0040;
+        outLift = 0.020;
       } else if (style === 'fullBeard') {
-        len = isStache ? 0.0110 + bc.rand3 * 0.0045 : (isChin ? 0.029 : 0.020) + bc.rand3 * 0.010;
-        outLift = isStache ? 0.055 : 0.085;
+        len = isStache ? 0.0105 + bc.rand3 * 0.0040 : (isChin ? 0.024 : 0.016) + bc.rand3 * 0.008;
+        outLift = 0.040;
       }
 
       // Feather upper cheek line smoothly into skin instead of ending abruptly
       if (!isStache && !isChin) {
-        const cheekFade = mixNum(0.42, 1.0, smoothstep(0.268, 0.238, bc.my));
+        const cheekFade = mixNum(0.38, 1.0, smoothstep(0.268, 0.236, bc.my));
         len *= cheekFade;
       }
 
       const sideSign = bc.mx >= 0 ? 1 : -1;
-      const sway = (bc.rand1 - 0.5) * 0.30;
+      const sway = (bc.rand1 - 0.5) * 0.28;
       flowDir.copy(downDir).addScaledVector(nRoot, outLift);
       if (isStache) {
-        flowDir.addScaledVector(rightDir, sideSign * (0.34 + Math.abs(bc.mx) * 8.0) + sway * 0.45);
+        flowDir.addScaledVector(rightDir, sideSign * (0.38 + Math.abs(bc.mx) * 8.5) + sway * 0.45);
       } else {
-        flowDir.addScaledVector(fwdDir, isChin ? 0.09 : 0.03);
-        flowDir.addScaledVector(rightDir, sway + sideSign * (isChin ? 0.04 : 0.12));
+        flowDir.addScaledVector(fwdDir, isChin ? 0.06 : 0.02);
+        flowDir.addScaledVector(rightDir, sway + sideSign * (isChin ? 0.04 : 0.14));
+        // Project onto local mandible/chin tangent plane so beard hugs jaw instead of hanging as a fringe!
+        const outProj = flowDir.dot(nRoot);
+        if (outProj > 0 || !isChin) {
+          flowDir.addScaledVector(nRoot, -outProj * 0.85);
+        }
       }
-      flowDir.normalize();
+      if (flowDir.lengthSq() < 1e-6) flowDir.copy(downDir);
+      else flowDir.normalize();
 
       pCur.copy(pRoot).addScaledVector(nRoot, rootOff);
       side.crossVectors(flowDir, nRoot);
@@ -1466,15 +1649,23 @@ export function createHairSystem(argA, argB) {
       for (let s = 0; s <= BEARD_SEGMENTS; s++) {
         const t = s / BEARD_SEGMENTS;
         if (s > 0) {
-          tangent.copy(flowDir).lerp(downDir, t * (isStache ? 0.32 : 0.72)).normalize();
+          tangent.copy(flowDir).lerp(downDir, t * (isStache ? 0.30 : 0.38));
+          if (!isStache) {
+            const tp = tangent.dot(nRoot);
+            tangent.addScaledVector(nRoot, -tp * (style === 'fullBeard' ? 0.55 : 0.82));
+          }
+          if (tangent.lengthSq() < 1e-6) tangent.copy(downDir);
+          else tangent.normalize();
           pCur.addScaledVector(tangent, stepLen);
           if (style === 'fullBeard' && !isStache) {
-            pCur.addScaledVector(nRoot, Math.sin(t * Math.PI) * 0.0008);
+            pCur.addScaledVector(nRoot, Math.sin(t * Math.PI) * 0.0004);
           }
         } else {
           tangent.copy(flowDir);
         }
-        const hw = wid * (1 - smoothstep(0.40, 1.0, t) * 0.65) * 0.5;
+        // Taper BOTH root and tip (zero flat rectangular tops!)
+        const taper = Math.pow(Math.sin(t * Math.PI * 0.94 + 0.03), 0.65);
+        const hw = wid * taper * 0.5;
         const p3 = (vBase + s * 2) * 3;
         posArr[p3] = pCur.x - side.x * hw;
         posArr[p3 + 1] = pCur.y - side.y * hw;

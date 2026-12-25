@@ -820,39 +820,47 @@ def build_uv_textures(
 
     # Ambient occlusion (A channel)
     ao = compute_vertex_ao(verts, normals, skin_ext)
-    # Deepen eye socket interior & nostrils authentically
+    # Deepen eye socket interior & ENTIRE nostril cavity (walls + roof, zero lit skin inside!)
     nostril_mask = np.zeros(N, dtype=np.float32)
     for side in (1.0, -1.0):
-        nostril_d = np.sqrt((x - side * 0.0085) ** 2 + (y - 0.2585) ** 2 + (z - 0.129) ** 2)
-        nm = np.exp(-(nostril_d / 0.0068) ** 2)
-        # Interior nostril walls face downward/inward or sit recessed behind the tip
-        in_cavity = smoothstep(0.263, 0.257, y) * smoothstep(0.05, -0.35, normals[:, 1])
-        nostril_mask = np.maximum(nostril_mask, nm * (0.45 + 0.55 * in_cavity))
-        ao *= 1.0 - 0.68 * nm
-    nostril_mask = np.clip(nostril_mask * skin_ext, 0.0, 1.0)
+        # Ellipsoidal cavity spanning actual GNM nostril opening & upward-recessed roof (y=0.256..0.267, z=0.124..0.139)
+        ndx = (x - side * 0.0076) / 0.0060
+        ndy = (y - 0.2622) / 0.0058
+        ndz = (z - 0.1328) / 0.0072
+        nd_sq = ndx ** 2 + ndy ** 2 + ndz ** 2
+        in_vol = np.exp(-np.maximum(0.0, nd_sq) * 1.45)
+        # Interior cavity faces downward/inward (roof ny=-0.70..-0.98) — exclude bright outer alar rim & tip!
+        down_facing = smoothstep(0.18, -0.25, normals[:, 1])
+        recessed = smoothstep(0.141, 0.134, z) * smoothstep(0.0145, 0.0105, ax) * smoothstep(0.0018, 0.0040, ax)
+        cav = np.clip(in_vol * down_facing * recessed * 1.65, 0.0, 1.0)
+        # Guarantee deep core directly inside upper roof cavity (y>0.259, ny<-0.40)
+        core = smoothstep(0.0058, 0.0028, np.sqrt((x - side * 0.0076) ** 2 + (z - 0.1335) ** 2)) * smoothstep(0.257, 0.261, y) * smoothstep(0.268, 0.265, y) * smoothstep(-0.15, -0.55, normals[:, 1])
+        nm_c = np.maximum(cav, core)
+        nostril_mask = np.maximum(nostril_mask, nm_c)
+        ao *= 1.0 - 0.86 * nm_c
+    # Note: nostril interior roof/wall vertices are NOT in skin_exterior (same as mouth_sock),
+    # so do NOT multiply nostril_mask by skin_ext!
+    nostril_mask = np.clip(nostril_mask * (1.0 - mouth_sock.astype(np.float32)), 0.0, 1.0)
     ao = np.where(mouth_sock, ao * 0.32, ao)
-    ao = np.clip(ao, 0.10, 1.0)
+    ao = np.clip(ao, 0.08, 1.0)
 
     # Smooth UV scalp hairline root-shadow (R) & Buzz Cut density mask (G)
-    # Curved organic hairline: higher at center forehead, sweeping down at temples, behind ears, smooth nape
+    # Curved organic hairline: higher at center forehead, curving gracefully down temples behind ear (NO rectangular sideburn box!)
     ear_cut = (
         smoothstep(0.052, 0.062, ax)
         * smoothstep(0.236, 0.250, y) * smoothstep(0.314, 0.298, y)
         * smoothstep(-0.024, -0.008, z) * smoothstep(0.052, 0.036, z)
     )
-    hl_front = 0.354 - 0.020 * smoothstep(0.020, 0.066, ax)
-    hl_side = 0.304 - 0.048 * smoothstep(0.032, -0.020, z)
-    hl_back = 0.246 + 0.012 * smoothstep(0.0, 0.06, ax)
-    w_front = smoothstep(0.035, 0.078, z)
+    hl_front = 0.354 - 0.022 * smoothstep(0.018, 0.066, ax)
+    hl_side = 0.300 - 0.052 * smoothstep(0.042, -0.022, z)
+    hl_back = 0.244 + 0.012 * smoothstep(0.0, 0.06, ax)
+    w_front = smoothstep(0.032, 0.078, z)
     w_back = smoothstep(0.008, -0.042, z)
     hl_y = hl_side * (1.0 - w_front) + hl_front * w_front
     hl_y = hl_y * (1.0 - w_back) + hl_back * w_back
     hl_core = smoothstep(hl_y - 0.008, hl_y + 0.012, y) * (1.0 - ear_cut) * skin_ext
-    # Soft feathering right around the front/temple hairline for natural buzz & hair root transition
-    hl_buzz = smoothstep(hl_y - 0.014, hl_y + 0.016, y) * (1.0 - ear_cut) * skin_ext
-    # Add short subtle sideburn taper right in front of ears for Buzz Cut
-    sb_buzz = smoothstep(0.056, 0.068, ax) * smoothstep(0.258, 0.278, y) * smoothstep(0.320, 0.302, y) * smoothstep(0.025, 0.042, z) * smoothstep(0.072, 0.054, z)
-    hl_buzz = np.clip(np.maximum(hl_buzz, sb_buzz * 0.85 * skin_ext), 0.0, 1.0)
+    # Smooth feathered buzz hairline (zero square sb_buzz smudge block!)
+    hl_buzz = np.clip(smoothstep(hl_y - 0.014, hl_y + 0.016, y) * (1.0 - ear_cut) * skin_ext, 0.0, 1.0)
 
     # --- 2. wrinkle_masks.png (R=forehead, G=crow's feet, B=nasolabial+marionette, A=glabella) ---
     # Forehead horizontal lines (4 clean undulating bands)
@@ -890,15 +898,18 @@ def build_uv_textures(
     gl_creases = np.exp(-((ax - 0.0065) / 0.0024) ** 2) + 0.45 * np.exp(-(ax / 0.0020) ** 2)
     w_glabella = np.clip(gl_env * gl_creases, 0.0, 1.0)
 
-    # --- 3. beard_masks.png (R=full beard, G=mustache, B=goatee/chin, A=sideburns) ---
-    # Full beard contour sweeping from sideburns/ears along cheekbone down jaw & under chin
-    jaw_line_y = 0.246 + 0.036 * smoothstep(0.035, 0.082, ax) - 0.006 * smoothstep(0.0, 0.025, ax)
-    b_top = smoothstep(jaw_line_y + 0.007, jaw_line_y - 0.007, y)
+    # --- 3. beard_masks.png (R=full beard, G=mustache, B=goatee/chin, A=255 opaque!) ---
+    # Full beard contour along cheekbone down jaw & under chin — strictly excludes ears & neck behind jaw!
+    jaw_line_y = 0.242 + 0.030 * smoothstep(0.035, 0.076, ax) - 0.006 * smoothstep(0.0, 0.025, ax)
+    b_top = smoothstep(jaw_line_y + 0.006, jaw_line_y - 0.006, y)
     # Clean soul-patch/lower-lip carve-out just under bottom lip
     lip_gap = 1.0 - smoothstep(0.022, 0.015, ax) * smoothstep(0.228, 0.220, y) * smoothstep(0.213, 0.218, y)
-    neck_cut = smoothstep(0.165, 0.182, y)
-    back_cut = smoothstep(0.005, 0.030, z)
-    b_full = np.clip(b_top * lip_gap * neck_cut * back_cut * skin_ext * (1.0 - lip_mask), 0.0, 1.0)
+    neck_cut = smoothstep(0.168, 0.184, y)
+    # Keep high jaw area clear of earlobes (tighter z cutoff above y=0.215)
+    back_z_min = np.where(y > 0.215, 0.044, 0.024)
+    back_cut = smoothstep(back_z_min - 0.008, back_z_min + 0.012, z)
+    not_ear = (1.0 - ears.astype(np.float32))
+    b_full = np.clip(b_top * lip_gap * neck_cut * back_cut * not_ear * skin_ext * (1.0 - lip_mask), 0.0, 1.0)
 
     # Mustache: under nose down to upper lip border
     m_top = smoothstep(0.256, 0.247, y)
@@ -911,18 +922,18 @@ def build_uv_textures(
     g_env = smoothstep(0.030, 0.021, ax) * smoothstep(0.180, 0.191, y) * smoothstep(0.224, 0.216, y) * (z > 0.088)
     b_goatee = np.clip(np.maximum(g_env * skin_ext * (1.0 - lip_mask), b_must * 0.65), 0.0, 1.0)
 
-    # Sideburns
-    sb_env = smoothstep(0.056, 0.068, ax) * smoothstep(0.235, 0.248, y) * smoothstep(0.312, 0.298, y) * smoothstep(-0.005, 0.015, z) * smoothstep(0.065, 0.045, z)
-    b_sideburns = np.clip(sb_env * skin_ext, 0.0, 1.0)
+    # Opaque alpha=1.0 prevents HTML Canvas 2D premultiplied-alpha RGB wipe in exportGLB()!
+    opaque_ones = np.ones(N, dtype=np.float32)
 
-    # Rasterize all 3 mask sets using skin triangles
+    # Rasterize all 4 mask sets using skin triangles
     uv_skin = tri_uvs[skin_tri_indices]
     t_skin = tris[skin_tri_indices]
 
     skin_vals = np.stack([lip_mask, brow_lash_mask, vasc, ao], axis=1)[t_skin]
     wrinkle_vals = np.stack([w_forehead, w_crow, w_naso, w_glabella], axis=1)[t_skin]
-    beard_vals = np.stack([b_full, b_must, b_goatee, b_sideburns], axis=1)[t_skin]
-    hairline_vals = np.stack([hl_core, hl_buzz, b_full, nostril_mask], axis=1)[t_skin]
+    beard_vals = np.stack([b_full, b_must, b_goatee, opaque_ones], axis=1)[t_skin]
+    # hairline_mask: R=scalp root shadow, G=buzz density, B=nostril interior cavity, A=1.0 opaque!
+    hairline_vals = np.stack([hl_core, hl_buzz, nostril_mask, opaque_ones], axis=1)[t_skin]
 
     print("Rasterizing UV maps (1024x1024)...")
     skin_img, _ = rasterize_uv_field(uv_skin, skin_vals, TEX_SIZE)
@@ -930,17 +941,20 @@ def build_uv_textures(
     beard_img, _ = rasterize_uv_field(uv_skin, beard_vals, TEX_SIZE)
     hairline_img, _ = rasterize_uv_field(uv_skin, hairline_vals, TEX_SIZE)
 
-    # Smooth softly to eliminate any low-poly vertex faceting in masks
+    # Smooth softly to eliminate any low-poly vertex faceting in masks (keep A=1.0 strictly opaque!)
     for c in range(4):
         skin_img[:, :, c] = gaussian_filter(skin_img[:, :, c], sigma=1.1 if c != 3 else 1.4)
         wrinkle_img[:, :, c] = gaussian_filter(wrinkle_img[:, :, c], sigma=0.7)
-        beard_img[:, :, c] = gaussian_filter(beard_img[:, :, c], sigma=1.0)
-        hairline_img[:, :, c] = gaussian_filter(hairline_img[:, :, c], sigma=2.2 if c < 2 else 1.1)
+        if c < 3:
+            beard_img[:, :, c] = gaussian_filter(beard_img[:, :, c], sigma=1.0)
+            hairline_img[:, :, c] = gaussian_filter(hairline_img[:, :, c], sigma=2.2 if c < 2 else 0.9)
+    beard_img[:, :, 3] = 1.0
+    hairline_img[:, :, 3] = 1.0
 
-    # Add fine organic micro-noise to wrinkle lines & beard edge fade
+    # Add fine organic micro-noise to beard edge fade
     rng = np.random.default_rng(42)
     fine_noise = gaussian_filter(rng.random((TEX_SIZE, TEX_SIZE)).astype(np.float32), sigma=1.5, mode="wrap")
-    beard_img[:, :, 0] = np.clip(beard_img[:, :, 0] * (0.80 + 0.35 * fine_noise), 0.0, 1.0)
+    beard_img[:, :, 0] = np.clip(beard_img[:, :, 0] * (0.86 + 0.28 * fine_noise), 0.0, 1.0)
 
     Image.fromarray(np.clip(skin_img * 255.0, 0, 255).astype(np.uint8), "RGBA").save(TEX_DIR / "skin_masks.png")
     Image.fromarray(np.clip(wrinkle_img * 255.0, 0, 255).astype(np.uint8), "RGBA").save(TEX_DIR / "wrinkle_masks.png")
@@ -1110,20 +1124,27 @@ def build_anchors(
     # Also store canonical scalp triangle vertices for buzz-cut / scalp cap shell
     scalp_tris_orig = skin_ext_tris[scalp_idx].astype(int).tolist()
 
-    # 2. Eyebrow ridge anchors (left & right arches)
+    # 2. Eyebrow ridge anchors (smooth monotonic deduplicated 14-point arc — zero outer kink!)
     brow_anchors = {"left": [], "right": []}
     ext_tree = cKDTree(verts[skin_ext])
     ext_indices = np.where(skin_ext)[0]
     for name, side in (("left", 1.0), ("right", -1.0)):
-        n_pts = 18
+        n_pts = 14
+        seen = set()
+        raw_chain = []
         for i in range(n_pts):
             t = i / (n_pts - 1)  # 0 inner .. 1 outer
-            bx = side * (0.011 + t * 0.044)
-            by = 0.3265 + 0.0052 * math.sin(t * math.pi * 0.88) - 0.0022 * (t ** 2)
-            bz = 0.130
+            bx = side * (0.013 + t * 0.035)
+            by = 0.3266 + 0.0026 * math.sin(t * math.pi * 0.90) - 0.0012 * t
+            bz = 0.128
             _, nn = ext_tree.query([bx, by, bz])
             vi = int(ext_indices[nn])
-            brow_anchors[name].append(vi)
+            if vi not in seen:
+                seen.add(vi)
+                raw_chain.append(vi)
+        # Keep monotonic outward X ordering so arc never folds back on itself
+        raw_chain.sort(key=lambda vi: abs(float(verts[vi, 0])))
+        brow_anchors[name] = raw_chain
 
     # 3. Eyelash rim loops (upper & lower eyelids directly on eye_sockets boundary!)
     eye_loops = extract_boundary_loops(skin_ext_tris, lambda i: verts[i, 1] >= 0.275 and verts[i, 2] > 0.085)
@@ -1143,17 +1164,22 @@ def build_anchors(
         lash_loops[f"upper_{side_name}"] = upper
         lash_loops[f"lower_{side_name}"] = lower
 
-    # 4. Beard & Mustache triangles (uniform area-weighted sampling in hairSystem.js!)
-    jaw_line_t = 0.244 + 0.036 * smoothstep(0.035, 0.082, tax) - 0.006 * smoothstep(0.0, 0.025, tax)
+    # 4. Beard & Mustache triangles (uniform area-weighted / Poisson-disc sampling, strictly ear-free!)
+    jaw_line_t = 0.242 + 0.030 * smoothstep(0.035, 0.076, tax) - 0.006 * smoothstep(0.0, 0.025, tax)
     lip_mask_v = vg_map["upper_lip"] | vg_map["lower_lip"] | vg_map["mouth_sock"]
     tri_has_lip = lip_mask_v[skin_ext_tris].any(axis=1)
+    tri_has_ear = vg_map["ears"][skin_ext_tris].any(axis=1)
     # Exclude narrow bare lip rim margin cleanly
     lip_pts_c = verts[vg_map["upper_lip"] | vg_map["lower_lip"]]
     lip_tree_c = cKDTree(lip_pts_c)
     d_lip_tc, _ = lip_tree_c.query(tri_centers)
-    not_lip = (~tri_has_lip) & (d_lip_tc > 0.0045)
+    not_lip = (~tri_has_lip) & (~tri_has_ear) & (d_lip_tc > 0.0045)
 
-    beard_pool = np.where((ty < jaw_line_t) & (ty > 0.178) & (tz > 0.020) & (tc_n[:, 2] > -0.22) & not_lip)[0]
+    beard_pool = np.where(
+        (ty < jaw_line_t) & (ty > 0.178) & (tax < 0.072)
+        & ((tz > 0.044) | (ty < 0.218)) & (tz > 0.024)
+        & (tc_n[:, 2] > -0.18) & not_lip
+    )[0]
     must_pool = np.where((ty > 0.239) & (ty < 0.255) & (tax < 0.031) & (tz > 0.112) & not_lip)[0]
     goatee_pool = np.where((ty > 0.184) & (ty < 0.223) & (tax < 0.027) & (tz > 0.095) & not_lip)[0]
 

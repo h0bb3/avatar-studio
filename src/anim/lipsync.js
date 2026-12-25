@@ -249,15 +249,71 @@ function integerToWords(digits, allowYearHeuristic = true) {
   return parts.join(' ');
 }
 
+const SV_ONES = [
+  'noll', 'ett', 'två', 'tre', 'fyra', 'fem', 'sex', 'sju', 'åtta', 'nio',
+  'tio', 'elva', 'tolv', 'tretton', 'fjorton', 'femton', 'sexton',
+  'sjutton', 'arton', 'nitton',
+];
+const SV_TENS = ['', '', 'tjugo', 'trettio', 'fyrtio', 'femtio', 'sextio', 'sjuttio', 'åttio', 'nittio'];
+
+function isSwedishText(text, lang) {
+  if (typeof lang === 'string' && lang.length > 0) {
+    return lang.toLowerCase().startsWith('sv');
+  }
+  const s = String(text ?? '');
+  return /[åäöÅÄÖ]/.test(s) || /\b(och|är|jag|du|vi|det|som|att|på|av|för|med|till|inte|har|kan|hej|ett|en)\b/i.test(s);
+}
+
+function svUnder100(n) {
+  if (n < 20) return SV_ONES[n];
+  const t = Math.floor(n / 10);
+  const r = n % 10;
+  return r === 0 ? SV_TENS[t] : `${SV_TENS[t]}${SV_ONES[r]}`;
+}
+
+function svUnder1000(n) {
+  const h = Math.floor(n / 100);
+  const r = n % 100;
+  const hWord = h === 0 ? '' : h === 1 ? 'hundra' : `${SV_ONES[h]}hundra`;
+  return r === 0 ? hWord : `${hWord}${svUnder100(r)}`;
+}
+
+function svIntegerToWords(digits, allowYearHeuristic = true) {
+  if (digits.length > 1 && digits.startsWith('0')) {
+    return digits.split('').map((d) => SV_ONES[Number(d)]).join(' ');
+  }
+  const num = Number(digits);
+  if (!Number.isFinite(num) || digits.length > 9) {
+    return digits.split('').map((d) => SV_ONES[Number(d)]).join(' ');
+  }
+  if (num === 0) return 'noll';
+  if (allowYearHeuristic && num >= 1100 && num <= 2099) {
+    const hi = Math.floor(num / 100);
+    const lo = num % 100;
+    if (lo === 0) return `${svUnder100(hi)}hundra`;
+    return `${svUnder100(hi)}hundra${svUnder100(lo)}`;
+  }
+  const parts = [];
+  const millions = Math.floor(num / 1000000);
+  const thousands = Math.floor((num % 1000000) / 1000);
+  const rest = num % 1000;
+  if (millions > 0) parts.push(millions === 1 ? 'en miljon' : `${svUnder1000(millions)} miljoner`);
+  if (thousands > 0) parts.push(thousands === 1 ? 'tusen' : `${svUnder1000(thousands)}tusen`);
+  if (rest > 0) parts.push(svUnder1000(rest));
+  return parts.join(' ');
+}
+
 /**
- * Expand numeric tokens into spoken English words so digit-heavy strings
- * (e.g. "2026", "42", "100", "3.14") produce realistic viseme timelines.
+ * Expand numeric tokens into spoken English or Swedish words (auto-detecting Swedish
+ * when `lang` is omitted) so digit-heavy strings (e.g. "2026") produce realistic visemes.
  *
  * @param {string} text
+ * @param {string} [lang]
  * @returns {string}
  */
-export function expandNumbersToWords(text) {
+export function expandNumbersToWords(text, lang) {
   const raw = String(text ?? '');
+  const sv = isSwedishText(raw, lang);
   return raw.replace(/\d{1,3}(?:,\d{3})+(?:\.\d+)?|\d+(?:\.\d+)?/g, (match) => {
     const hasComma = match.includes(',');
     const clean = match.replace(/,/g, '');
@@ -265,10 +321,14 @@ export function expandNumbersToWords(text) {
     if (dotIdx !== -1) {
       const intPart = clean.slice(0, dotIdx);
       const fracPart = clean.slice(dotIdx + 1);
+      if (sv) {
+        const fracWords = fracPart.split('').map((d) => SV_ONES[Number(d)]).join(' ');
+        return `${svIntegerToWords(intPart, false)} komma ${fracWords}`;
+      }
       const fracWords = fracPart.split('').map((d) => ONES_WORDS[Number(d)]).join(' ');
       return `${integerToWords(intPart, false)} point ${fracWords}`;
     }
-    return integerToWords(clean, !hasComma);
+    return sv ? svIntegerToWords(clean, !hasComma) : integerToWords(clean, !hasComma);
   });
 }
 
@@ -277,8 +337,10 @@ export function expandNumbersToWords(text) {
  * to expanded string offsets so Web Speech `onboundary` events resync accurately.
  *
  * @param {string} raw
+ * @param {string} [lang]
  */
-function expandNumbersWithMap(raw) {
+function expandNumbersWithMap(raw, lang) {
+  const effLang = isSwedishText(raw, lang) ? 'sv' : 'en';
   const regex = /\d{1,3}(?:,\d{3})+(?:\.\d+)?|\d+(?:\.\d+)?/g;
   let expanded = '';
   /** @type {Array<{ rawIndex: number, expIndex: number }>} */
@@ -291,7 +353,7 @@ function expandNumbersWithMap(raw) {
       expanded += raw.slice(lastEnd, m.index);
     }
     anchors.push({ rawIndex: m.index, expIndex: expanded.length });
-    expanded += expandNumbersToWords(m[0]);
+    expanded += expandNumbersToWords(m[0], effLang);
     lastEnd = m.index + m[0].length;
   }
   if (lastEnd < raw.length) {
@@ -309,14 +371,14 @@ function expandNumbersWithMap(raw) {
  * @param {string} text
  * @param {number} [rate=1.0]
  */
-export function buildVisemeTimeline(text, rate = 1.0) {
+export function buildVisemeTimeline(text, rate = 1.0, lang) {
   const safeRate = clamp(Number.isFinite(rate) ? rate : 1.0, 0.4, 2.5);
   const raw = String(text ?? '').trim();
   if (!raw) {
     return { text: '', expandedText: '', rate: safeRate, duration: 0, segments: [], charOffsets: [] };
   }
 
-  const { expanded, anchors } = expandNumbersWithMap(raw);
+  const { expanded, anchors } = expandNumbersWithMap(raw, lang);
   const lower = expanded.toLowerCase();
   /** @type {Array<{ viseme: string, start: number, end: number, duration: number, weight: number, emphasis: number, token: string, isBilabial: boolean, expIndex: number }>} */
   const segments = [];
@@ -943,7 +1005,8 @@ export function createLipSyncEngine() {
       const { useWebSpeech = true, rate = 1.0, lang, pitch, onEnd } = opts;
       stopInternal(false, true);
 
-      timeline = buildVisemeTimeline(text, rate);
+      const effLang = lang || (isSwedishText(text) ? 'sv-SE' : undefined);
+      timeline = buildVisemeTimeline(text, rate, effLang);
       if (!timeline.duration) {
         if (typeof onEnd === 'function') onEnd();
         return timeline;
@@ -968,7 +1031,7 @@ export function createLipSyncEngine() {
           window.speechSynthesis.cancel();
           const utter = new SpeechSynthesisUtterance(timeline.text);
           utter.rate = timeline.rate;
-          if (lang) utter.lang = lang;
+          if (effLang) utter.lang = effLang;
           if (Number.isFinite(pitch)) utter.pitch = pitch;
 
           activeUtterance = utter;

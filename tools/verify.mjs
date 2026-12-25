@@ -304,13 +304,14 @@ function extractGLBImageDataUrl(parsed, imageIndex) {
   return `data:${mime};base64,${bytes.toString('base64')}`;
 }
 
-async function inspectGLBForPreset(page, presetId) {
-  const exported = await page.evaluate(async (id) => {
+async function inspectGLBForPreset(page, presetId, hairOverride = null) {
+  const exported = await page.evaluate(async ({ id, hair }) => {
     window.__avatarStudio.applyPreset(id);
     window.__avatarStudio.setExpressionPreset('neutral');
+    if (hair) window.__avatarStudio.setHair(hair);
     window.__avatarStudio.renderFrames(3);
     return await window.__avatarStudio.exportGLBBytes();
-  }, presetId);
+  }, { id: presetId, hair: hairOverride });
 
   const parsed = parseGLBFromBase64(exported.base64);
   const gltf = parsed.gltf;
@@ -357,6 +358,7 @@ async function inspectGLBForPreset(page, presetId) {
 
   return {
     presetId,
+    skinImageDataUrl,
     byteLength: parsed.byteLength,
     magicHex: `0x${parsed.magic.toString(16)}`,
     version: parsed.version,
@@ -534,14 +536,55 @@ async function main() {
     await renderCompositeGrid(page, exprTiles, 'Avatar Studio — Expression Grid', exprGridPath, 2);
     screenshots.push(exprGridPath);
 
-    // 7. Desktop 3/4 profile
+    // 7. True Profile L + 3/4 + Back views
     await page.evaluate(() => {
       window.__avatarStudio.applyPreset('nordicStudio');
       window.__avatarStudio.setExpressionPreset('neutral');
       window.__avatarStudio.setCamera('threeQuarterL', true);
       window.__avatarStudio.setTab('hair');
     });
+    await snap('desktop-three-quarter.png');
+
+    await page.evaluate(() => {
+      window.__avatarStudio.setCamera('profileL', true);
+      window.__avatarStudio.setTab('hair');
+    });
     await snap('desktop-profile.png');
+
+    await page.evaluate(() => {
+      window.__avatarStudio.setCamera('back', true);
+      window.__avatarStudio.setTab('hair');
+    });
+    await snap('desktop-back.png');
+
+    // 7b. Multi-angle Hair Diagnostic Grid (profileL + back for 5 key styles)
+    const angleStyles = [
+      { id: 'shortTextured', label: 'Short Textured' },
+      { id: 'sweptBack', label: 'Swept Back' },
+      { id: 'longLayered', label: 'Long Layered' },
+      { id: 'highBun', label: 'High Bun' },
+      { id: 'buzz', label: 'Buzz Cut' },
+    ];
+    const angleTiles = [];
+    await page.evaluate(() => {
+      window.__avatarStudio.applyPreset('nordicStudio');
+      window.__avatarStudio.setExpressionPreset('neutral');
+      window.__avatarStudio.setHair({ color: '#3a2a20', gray: 0.0, beardStyle: 'none' });
+    });
+    for (const as of angleStyles) {
+      for (const cam of ['profileL', 'back']) {
+        const dataUrl = await page.evaluate(({ id, camKey }) => {
+          window.__avatarStudio.setHair({ style: id });
+          window.__avatarStudio.setCamera(camKey, true);
+          window.__avatarStudio.renderFrames(3);
+          return window.__avatarStudio.snapshotDataURL();
+        }, { id: as.id, camKey: cam });
+        angleTiles.push({ label: `${as.label} (${cam === 'profileL' ? 'Profile' : 'Back'})`, dataUrl });
+      }
+    }
+    const hairAnglesPath = path.join(OUT_DIR, 'desktop-hair-angles.png');
+    await renderCompositeGrid(page, angleTiles, 'Avatar Studio — Hair Profile & Back Audit', hairAnglesPath, 2, 480, 360);
+    screenshots.push(hairAnglesPath);
 
     // 9. NEW: Desktop 3x3 Hairstyles Grid (ALL 9 hairstyles)
     const hairSpecs = [
@@ -726,13 +769,88 @@ async function main() {
     );
     assertCheck('eye_gaze_sign_convention', gazeSignOk, { posLeftEyeForward: posFwd, negLeftEyeForward: negFwd });
 
-    // 14. NEW: Programmatic GLB export assertions (nordicStudio & afroTexturedStudio)
+    // 13b. Vertical gaze (Up / Down) for eyelid follow (#3) & iris washout check (#12)
+    const gazeUp = await page.evaluate(() => {
+      window.__avatarStudio.setGaze(0, 0.85);
+      window.__avatarStudio.renderFrames(3);
+      return {
+        dataUrl: window.__avatarStudio.snapshotDataURL(),
+        expr: window.__avatarStudio.getExpressions?.() || null,
+      };
+    });
+    const gazeDown = await page.evaluate(() => {
+      window.__avatarStudio.setGaze(0, -0.85);
+      window.__avatarStudio.renderFrames(3);
+      return {
+        dataUrl: window.__avatarStudio.snapshotDataURL(),
+        expr: window.__avatarStudio.getExpressions?.() || null,
+      };
+    });
+    const gazeUDPath = path.join(OUT_DIR, 'desktop-gaze-updown.png');
+    await renderCompositeGrid(
+      page,
+      [
+        { label: 'Gaze Up { x: 0, y: +0.85 }', dataUrl: gazeUp.dataUrl },
+        { label: 'Gaze Down { x: 0, y: -0.85 }', dataUrl: gazeDown.dataUrl },
+      ],
+      'Avatar Studio — Eyelid Gaze Follow & Iris Depth',
+      gazeUDPath,
+      2,
+    );
+    screenshots.push(gazeUDPath);
+    const eyelidFollowOk = Boolean(
+      gazeUp.expr && gazeDown.expr &&
+      gazeUp.expr.eyes_look_up_l > 0.4 &&
+      gazeDown.expr.eyes_look_down_l > 0.4,
+    );
+    assertCheck('eyelid_follows_set_gaze', eyelidFollowOk, {
+      upLookUpL: gazeUp.expr?.eyes_look_up_l ?? null,
+      downLookDownL: gazeDown.expr?.eyes_look_down_l ?? null,
+    });
+
+    // 14. Programmatic GLB export assertions (nordicStudio, afroTexturedStudio, plus buzz vs bald skin diff!)
     await page.evaluate(() => {
       window.__avatarStudio.setGaze(0, 0);
       window.__avatarStudio.setCamera('bust', true);
     });
     const glbNordic = await inspectGLBForPreset(page, 'nordicStudio');
     const glbAfro = await inspectGLBForPreset(page, 'afroTexturedStudio');
+    const glbBuzz = await inspectGLBForPreset(page, 'nordicStudio', { style: 'buzz', beardStyle: 'none', color: '#281d18' });
+    const glbBald = await inspectGLBForPreset(page, 'nordicStudio', { style: 'bald', beardStyle: 'none', color: '#281d18' });
+    const buzzBaldDiff = await page.evaluate(async ({ a, b }) => {
+      const load = (src) => new Promise((res, rej) => {
+        const img = new Image();
+        img.onload = () => res(img);
+        img.onerror = rej;
+        img.src = src;
+      });
+      const [iA, iB] = await Promise.all([load(a), load(b)]);
+      const W = iA.width || 1024;
+      const H = iA.height || 1024;
+      const cA = document.createElement('canvas');
+      const cB = document.createElement('canvas');
+      cA.width = cB.width = W;
+      cA.height = cB.height = H;
+      const xA = cA.getContext('2d');
+      const xB = cB.getContext('2d');
+      xA.drawImage(iA, 0, 0, W, H);
+      xB.drawImage(iB, 0, 0, W, H);
+      const dA = xA.getImageData(0, 0, W, H).data;
+      const dB = xB.getImageData(0, 0, W, H).data;
+      let changedOver8 = 0;
+      let maxDiff = 0;
+      for (let i = 0; i < dA.length; i += 4) {
+        const dm = Math.max(Math.abs(dA[i] - dB[i]), Math.abs(dA[i + 1] - dB[i + 1]), Math.abs(dA[i + 2] - dB[i + 2]));
+        if (dm > maxDiff) maxDiff = dm;
+        if (dm > 8) changedOver8++;
+      }
+      return { changedPixelsOver8: changedOver8, maxChannelDiff: maxDiff };
+    }, { a: glbBuzz.skinImageDataUrl, b: glbBald.skinImageDataUrl });
+    assertCheck(
+      'glb_buzz_differs_from_bald',
+      buzzBaldDiff.changedPixelsOver8 > 25000 && buzzBaldDiff.maxChannelDiff > 40,
+      buzzBaldDiff,
+    );
 
     for (const g of [glbNordic, glbAfro]) {
       assertCheck(
@@ -818,8 +936,8 @@ async function main() {
       assertions,
       failedAssertions,
       glb: {
-        nordicStudio: glbNordic,
-        afroTexturedStudio: glbAfro,
+        nordicStudio: { ...glbNordic, skinImageDataUrl: undefined },
+        afroTexturedStudio: { ...glbAfro, skinImageDataUrl: undefined },
       },
       errors: {
         console: consoleErrors,

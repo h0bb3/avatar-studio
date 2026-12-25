@@ -181,17 +181,17 @@ export function createTongueMaterial(opts = {}) {
 
   const material = new THREE.MeshPhysicalMaterial({
     color: 0xffffff,
-    roughness: 0.36,
+    roughness: 0.54,
     metalness: 0.0,
-    clearcoat: 0.55,
-    clearcoatRoughness: 0.28,
+    clearcoat: 0.22,
+    clearcoatRoughness: 0.48,
     sheen: 0.18,
-    sheenRoughness: 0.6,
+    sheenRoughness: 0.65,
     sheenColor: new THREE.Color('#df9095'),
-    envMapIntensity: 0.8,
+    envMapIntensity: 0.45,
   });
 
-  material.customProgramCacheKey = () => 'avatar-studio-tongue-v2';
+  material.customProgramCacheKey = () => 'avatar-studio-tongue-v3';
 
   material.onBeforeCompile = (shader) => {
     Object.assign(shader.uniforms, uniforms);
@@ -280,6 +280,18 @@ export function createTongueMaterial(opts = {}) {
             vec3 grad = sign(det) * (dFdx(pH) * r1 + dFdy(pH) * r2);
             normal = normalize(abs(det) * normal - 0.00035 * grad);
           }
+        }
+        `
+      )
+      .replace(
+        '#include <lights_fragment_end>',
+        /* glsl */ `
+        #include <lights_fragment_end>
+        {
+          // Gate tongue specular by oral cavity depth to kill hard white specular streaks inside mouth
+          float tFront = smoothstep(0.088, 0.128, vRestPos.z);
+          reflectedLight.directSpecular *= tFront;
+          reflectedLight.indirectSpecular *= tFront * 0.65;
         }
         `
       );
