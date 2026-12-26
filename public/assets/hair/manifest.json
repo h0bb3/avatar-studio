@@ -63,11 +63,11 @@
    "kind": "groom",
    "label": "Medium Wavy",
    "bin": "mediumWavy.bin",
-   "numCards": 3925,
+   "numCards": 3923,
    "pointsPerCard": 20,
-   "numTris": 149150,
-   "binBytes": 1346315,
-   "inHeadPct": 0.012,
+   "numTris": 149074,
+   "binBytes": 1345629,
+   "inHeadPct": 0.001,
    "author": "Avatar Studio",
    "license": "Apache-2.0",
    "source": "scripts/build_hair_grooms.py"
@@ -77,10 +77,10 @@
    "kind": "groom",
    "label": "Classic Bob",
    "bin": "classicBob.bin",
-   "numCards": 3976,
+   "numCards": 3975,
    "pointsPerCard": 12,
-   "numTris": 87472,
-   "binBytes": 823072,
+   "numTris": 87450,
+   "binBytes": 822865,
    "inHeadPct": 0.0,
    "author": "Avatar Studio",
    "license": "Apache-2.0",
@@ -209,7 +209,7 @@
    "origObj": "clothes/grinsegold_moustache/moustache.obj"
   }
  ],
- "totalBytes": 9837253,
+ "totalBytes": 9836360,
  "cage": [
   12398,
   12358,

@@ -777,7 +777,11 @@ def long_style(gr, *, seed, part_x, part_bend, layers, ylen, rise, wave=None, cl
         wd, tile = soften_edge(gr, i, rng, card_width(k, rng.uniform(*wid, m), tip=tip), pick_tiles(rng, m, probs))
         # Nor may a single lock stand up out of the parting
         over_part = (np.abs(P[..., 0] - part_x) < 0.016) & (P[..., 1] > 0.39) & (gr.f.val(P.reshape(-1, 3)).reshape(P.shape[:2]) > 0.0068)
-        ok = ~stray(P) & ~over_part.any(1)
+        # nor run along it
+        D, mid = np.diff(P, axis=1), (P[:, 1:] + P[:, :-1]) / 2
+        step = np.linalg.norm(D, axis=-1)
+        along = (np.abs(mid[..., 0] - part_x) < 0.028) & (mid[..., 1] > 0.385) & (mid[..., 2] > 0) & (np.abs(D[..., 0]) < 0.6 * step)
+        ok = ~stray(P) & ~over_part.any(1) & ((step * along).sum(1) < 0.012)
         out.append(dict(P=resample(smooth_path(P, 4), k)[ok], width=wd[ok], tile=tile[ok], root=i[ok], roll=0.28))
 
     def fringe(q, u):
