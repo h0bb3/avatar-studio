@@ -1335,7 +1335,7 @@ async function init() {
   }
 
   async function exportGLBBytesInternal({ includeMorphs = true, download = false, includeBase64 = true, maxBase64Bytes = Infinity, filename } = {}) {
-    await hairSystem?.waitForReady?.();
+    if ((await hairSystem?.waitForReady?.()) === false) throw new Error(`the hairstyle "${state.hair.style}" could not be loaded`);
     renderFrameNow(0);
     const shaderAppearance = buildShaderAppearance();
     const result = await gnmModel.exportGLB?.(hairSystem?.group, shaderAppearance, state.hair, { includeMorphs, eyewear: eyewear?.group });
@@ -1502,6 +1502,7 @@ async function init() {
     applyStudioState(state.studio);
     updateRig(0.016);
   }
+  await hairSystem?.waitForReady?.();
   setCameraPreset('bust', true);
 
   // Build Inspector UI
@@ -1659,21 +1660,7 @@ async function init() {
       onExportGLB: async () => {
         try {
           ui.toast('Exporting GLB…');
-          await hairSystem?.waitForReady?.();
-          const result = await gnmModel.exportGLB?.(
-            hairSystem?.group,
-            buildShaderAppearance(),
-            state.hair,
-            { eyewear: eyewear?.group },
-          );
-          if (result instanceof Blob) {
-            downloadBlob(result, `avatar-studio-${state.presetId || 'custom'}.glb`);
-          } else if (result instanceof ArrayBuffer) {
-            downloadBlob(
-              new Blob([result], { type: 'model/gltf-binary' }),
-              `avatar-studio-${state.presetId || 'custom'}.glb`,
-            );
-          }
+          await exportGLBBytesInternal({ download: true, includeBase64: false });
           ui.toast('Exported GLB (bust + hair)');
         } catch (err) {
           ui.toast(`Export failed: ${err.message}`, 'error');

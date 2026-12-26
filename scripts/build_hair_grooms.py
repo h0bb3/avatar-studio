@@ -474,14 +474,14 @@ def baby_hair(gr, seed, count, comb, length=(0.008, 0.021), lift=(0.08, 0.32)):
                 tile=np.full(m, 6), root=i, roll=0.3)
 
 
-def crown_patch(gr, seed, at, way, length, k, rise):
+def crown_patch(gr, seed, at, way, length, k, rise, reach=0.019):
     """Locks laid one way over the spot where the flow parts, so no bare star shows on the crown."""
     rng = np.random.default_rng(seed)
-    i = poisson(gr.p, 150, rng, weight=(np.linalg.norm(gr.p - at, axis=1) < 0.019) * 1.0)
+    i = poisson(gr.p, 150, rng, weight=(np.linalg.norm(gr.p - at, axis=1) < reach) * 1.0)
     m = len(i)
     P = grow(gr.f, gr.fs, gr.p[i], gr.n[i], length * rng.uniform(0.7, 1.1, m), lambda q, u: way + noise3(q, 20, seed) * 0.22,
              np.full(m, rise), 0.016, rng.uniform(0.2, 0.9, m), np.full(m, 0.16), stiff=0.14, hug=0.5)
-    return dict(P=resample(P, k), width=card_width(k, rng.uniform(0.0045, 0.0072, m), tip=0.4), tile=pick_tiles(rng, m, MIXED), root=i, roll=0.25)
+    return dict(P=resample(P, k), width=card_width(k, rng.uniform(0.0045, 0.0072, m), root=0.3, tip=0.4), tile=pick_tiles(rng, m, MIXED), root=i, roll=0.25)
 
 
 def trim_at_ears(P):
@@ -762,7 +762,7 @@ def long_style(gr, *, seed, part_x, part_bend, layers, ylen, rise, wave=None, cl
             G = gr.fs.grad(P)
             S = unit(np.cross(T, G))
             # The wave follows the height, not the length of each lock: neighbours swing together
-            ph = 3.0 * noise3(P, 5.5, seed + 9)[..., 0] + rng.normal(0, 0.30, (m, 1))
+            ph = 4.6 * noise3(P * np.array([1.0, 0.35, 1.0]), 9, seed + 9)[..., 0] + rng.normal(0, 0.35, (m, 1))
             a = amp * smoothstep(start, start + 0.09, s) * rng.uniform(0.75, 1.2, (m, 1))
             q = 2 * np.pi * (0.40 - P[..., 1]) / wl + ph
             P = P + S * (a * np.sin(q))[..., None] + G * (a * 0.35 * (1 + np.cos(q)))[..., None]
@@ -775,7 +775,9 @@ def long_style(gr, *, seed, part_x, part_bend, layers, ylen, rise, wave=None, cl
         P = guard_face(P, 1.0) if guard else P
         P = push_out(P, gr.f, gr.fs, 0.0010 + 0.0014 * rng.random((m, 1)) * smoothstep(0, 0.02, s))
         wd, tile = soften_edge(gr, i, rng, card_width(k, rng.uniform(*wid, m), tip=tip), pick_tiles(rng, m, probs))
-        ok = ~stray(P)
+        # Nor may a single lock stand up out of the parting
+        over_part = (np.abs(P[..., 0] - part_x) < 0.016) & (P[..., 1] > 0.39) & (gr.f.val(P.reshape(-1, 3)).reshape(P.shape[:2]) > 0.0068)
+        ok = ~stray(P) & ~over_part.any(1)
         out.append(dict(P=resample(smooth_path(P, 4), k)[ok], width=wd[ok], tile=tile[ok], root=i[ok], roll=0.28))
 
     def fringe(q, u):
@@ -784,7 +786,7 @@ def long_style(gr, *, seed, part_x, part_bend, layers, ylen, rise, wave=None, cl
         return v3(sd * 1.0, -0.35 - bk, -0.55) + noise3(q, 30, seed + 71) * 0.35
 
     out.append(baby_hair(gr, seed + 8, 950, fringe))
-    out.append(crown_patch(gr, seed + 9, np.array([part_x * 0.6, 0.40, -0.032]), np.array([0.0, -0.4, -1.0]), 0.075, k, 0.0055))
+    out.append(crown_patch(gr, seed + 9, np.array([part_x * 0.6, 0.40, -0.032]), np.array([0.0, -0.4, -1.0]), 0.075, k, 0.0050, reach=0.014))
     return out
 
 
@@ -1038,7 +1040,7 @@ def main():
     want = [a for a in sys.argv[1:] if a in STYLES] or list(STYLES)
     write_hairline_mask(head)
     mf = OUT / "manifest.json"
-    man = json.loads(mf.read_text())
+    man = json.loads(mf.read_text()) if mf.exists() else dict(version=2, hair=[], beards=[])
     have = {e["id"]: e for e in man["hair"]}
     for sid in want:
         label, fn = STYLES[sid]
@@ -1046,6 +1048,7 @@ def main():
     man["version"] = 2
     man["cage"] = cage_vertices(head).tolist()
     man["hair"] = [have[s] for s in STYLES if s in have]
+    man["totalBytes"] = sum(e["binBytes"] + e.get("texBytes", 0) for e in man["hair"] + man["beards"])
     mf.write_text(json.dumps(man, indent=1) + "\n")
 
 

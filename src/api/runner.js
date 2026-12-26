@@ -128,6 +128,7 @@ function checkAgainstSchema(tool, args) {
 
 export function createToolRunner(studio) {
   return async function runTool(name, args = {}) {
+    const hairMissing = () => ({ ok: false, error: `The hairstyle "${studio.getHairState().style}" could not be loaded; the previous one is still shown. Try again in a few seconds.` });
     try {
       const presetsInfo = () => studio.listPresets();
 
@@ -149,7 +150,7 @@ export function createToolRunner(studio) {
             const validIds = presetsInfo().avatars.map((a) => a.id).join(', ');
             return { ok: false, error: `Unknown preset "${args.id}". Valid presets: ${validIds}` };
           }
-          await studio.waitForHairReady();
+          if ((await studio.waitForHairReady()) === false) return hairMissing();
           studio.renderNow();
           return {
             ok: true,
@@ -236,7 +237,7 @@ export function createToolRunner(studio) {
             return { ok: false, error: `Unknown beard style "${args.beardStyle}". Valid: ${p.beardStyles.join(', ')}` };
           }
           studio.setHair(args);
-          await studio.waitForHairReady();
+          if ((await studio.waitForHairReady()) === false) return hairMissing();
           studio.renderNow();
           return {
             ok: true,

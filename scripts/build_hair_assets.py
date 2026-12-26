@@ -850,7 +850,7 @@ def main():
 
     # The scalp hair in the manifest comes from build_hair_grooms.py
     manifest_path = OUT_DIR / "manifest.json"
-    manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
+    manifest = json.loads(manifest_path.read_text(encoding="utf-8")) if manifest_path.exists() else {"version": 2, "hair": []}
     manifest.update(tpsRmsMm=round(tps_rms, 3), beards=[])
     total_bytes = 0
 

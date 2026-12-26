@@ -117,12 +117,22 @@ export function drawHairAtlas() {
 // ---------------------------------------------------------------------------
 // Shaders
 // ---------------------------------------------------------------------------
+const ROOT_W = 64;
 const PLACE = /* glsl */ `
+  #define ROOT_W ${ROOT_W}
   attribute vec4 aSide;   // xyz, w = which edge of the card (-1, 1)
   attribute vec4 aVisB;   // +z, -z, width, unused
   uniform mat4 uHeadMat;
   uniform float uWidth;   // widest card in metres * density
   uniform vec3 uHeadBase; // jaw height: below it the hair rests on the body
+  attribute vec4 aTan;    // xyz, w = how much of its root's own movement the point follows
+  attribute vec2 aRoot;   // x = row in uRoots
+  uniform highp sampler2D uRoots; // where expressions and the neck have moved each root's skin
+
+  vec3 hairPoint() {
+    int r = int(aRoot.x + 0.5);
+    return position + texelFetch(uRoots, ivec2(r % ROOT_W, r / ROOT_W), 0).xyz * max(aTan.w, 0.0);
+  }
 
   mat4 hairMatrix() {
     float body = 1.0 - smoothstep(uHeadBase.x, uHeadBase.y, position.y);
@@ -133,7 +143,6 @@ const PLACE = /* glsl */ `
 const VERT = /* glsl */ `
   ${PLACE}
   attribute vec4 aNrm;    // xyz, w = random per card
-  attribute vec3 aTan;
   attribute vec4 aVisA;   // +x, -x, +y, -y
 
   varying vec2 vUv;
@@ -147,15 +156,16 @@ const VERT = /* glsl */ `
   void main() {
     mat4 M = hairMatrix();
     mat3 R = mat3(M);
-    vec3 c = (M * vec4(position, 1.0)).xyz;
-    vec3 T = normalize(R * aTan);
+    vec3 c = (M * vec4(hairPoint(), 1.0)).xyz;
+    vec3 T = normalize(R * aTan.xyz);
     vec3 S = normalize(R * aSide.xyz);
     vec3 N = normalize(R * aNrm.xyz);
     vec3 V = normalize(cameraPosition - c);
     // Turn cards seen edge-on a little towards the camera
     vec3 F = cross(T, V);
-    F *= sign(dot(F, S) + 1e-5) / max(length(F), 1e-3);
-    S = normalize(mix(S, F, 0.45));
+    F /= max(length(F), 1e-3);
+    float turn = dot(F, S);
+    S = normalize(mix(S, F * (turn / sqrt(turn * turn + 0.04)), 0.45)); // no jump where the sign changes
     float w = aVisB.z * uWidth;
     vec3 p = c + S * (aSide.w * 0.5 * w);
     vUv = uv;
@@ -176,7 +186,9 @@ const FRAG = /* glsl */ `
   uniform float uGray;
   uniform float uCover;
   uniform float uBuzz;
+  uniform float uCut;     // no multisampling: a hard edge at half coverage
   uniform vec3 uLightDir[3];
+  uniform vec3 uLightHead[3]; // the same, seen from the turned head: the baked shadow follows it
   uniform vec3 uLightCol[3];
   uniform float uEnv;
 
@@ -199,7 +211,7 @@ const FRAG = /* glsl */ `
     vec4 tex = texture2D(uAtlas, vUv);
     float a = clamp((tex.a - 0.42) * 1.9 + 0.5, 0.0, 1.0);
     a = mix(a, min(1.0, tex.a * 1.5), uBuzz) * uCover;
-    if (a < 0.06) discard;
+    if (a < uCut) discard;
 
     float v = vUv.y;
     float id = tex.g;
@@ -232,7 +244,7 @@ const FRAG = /* glsl */ `
     vec3 col = vec3(0.0);
     for (int i = 0; i < 3; i++) {
       vec3 L = uLightDir[i];
-      float vis = visible(L);
+      float vis = visible(uLightHead[i]);
       float sinL = dot(T, L);
       float cosL = sqrt(max(0.0, 1.0 - sinL * sinL));
       float wrap = clamp((dot(N, L) + 0.35) / 1.35, 0.0, 1.0);
@@ -269,10 +281,9 @@ const FRAG = /* glsl */ `
 
 const DEPTH_VERT = /* glsl */ `
   ${PLACE}
-  attribute vec3 aTan;
   varying vec2 vUv;
   void main() {
-    vec4 c = hairMatrix() * vec4(position, 1.0);
+    vec4 c = hairMatrix() * vec4(hairPoint(), 1.0);
     vec3 S = normalize(mat3(uHeadMat) * aSide.xyz);
     c.xyz += S * (aSide.w * 0.5 * aVisB.z * uWidth);
     vUv = uv;
@@ -307,6 +318,8 @@ function octDecode(src, o, out, w) {
   out[w] = (x / l) * 127; out[w + 1] = (y / l) * 127; out[w + 2] = (z / l) * 127;
 }
 
+const ROOT_REACH = 0.025; // metres of hair over which a root's own movement dies out
+
 function parseGroom(buf) {
   const dv = new DataView(buf);
   if (String.fromCharCode(...new Uint8Array(buf, 0, 4)) !== 'AGR1') throw new Error('Not a hair groom');
@@ -326,7 +339,8 @@ function parseGroom(buf) {
 
   const V = m * 2;
   const pos = new Float32Array(V * 3), uv = new Uint16Array(V * 2);
-  const aSide = new Int8Array(V * 4), aNrm = new Int8Array(V * 4), aTan = new Int8Array(V * 4);
+  const aSide = new Int8Array(V * 4), aNrm = new Int8Array(V * 4), aTan = new Int8Array(V * 4), aRoot = new Uint16Array(V * 2);
+  const roots = [...new Set(rootVert)], row = new Map(roots.map((r, i) => [r, i]));
   const aVisA = new Uint8Array(V * 4), aVisB = new Uint8Array(V * 4);
   const index = new Uint32Array(n * (k - 1) * 6);
   const rng = mulberry32(31);
@@ -335,8 +349,11 @@ function parseGroom(buf) {
   for (let c = 0; c < n; c++) {
     const rnd = Math.round((rng() * 2 - 1) * 127);
     const flip = rng() < 0.5;
+    let s = 0;
     for (let j = 0; j < k; j++) {
       const i = c * k + j;
+      const h = i * 3;
+      if (j) s += Math.hypot(centers[h] - centers[h - 3], centers[h + 1] - centers[h - 2], centers[h + 2] - centers[h - 1]);
       octDecode(side, i * 2, s3, 0);
       octDecode(nrm, i * 2, n3, 0);
       const a = Math.max(j - 1, 0) + c * k, b = Math.min(j + 1, k - 1) + c * k;
@@ -346,7 +363,8 @@ function parseGroom(buf) {
         const o = i * 2 + e, o4 = o * 4;
         aSide[o4] = s3[0]; aSide[o4 + 1] = s3[1]; aSide[o4 + 2] = s3[2]; aSide[o4 + 3] = e ? 127 : -127;
         aNrm[o4] = n3[0]; aNrm[o4 + 1] = n3[1]; aNrm[o4 + 2] = n3[2]; aNrm[o4 + 3] = rnd;
-        aTan[o4] = tx * tl; aTan[o4 + 1] = ty * tl; aTan[o4 + 2] = tz * tl;
+        aTan[o4] = tx * tl; aTan[o4 + 1] = ty * tl; aTan[o4 + 2] = tz * tl; aTan[o4 + 3] = 127 * Math.exp(-s / ROOT_REACH);
+        aRoot[o * 2] = row.get(rootVert[c]);
         for (let d = 0; d < 4; d++) aVisA[o4 + d] = vis[i * 6 + d];
         aVisB[o4] = vis[i * 6 + 4]; aVisB[o4 + 1] = vis[i * 6 + 5]; aVisB[o4 + 2] = width[i];
         uv[o * 2] = Math.round(((tile[c] + ((e === 1) !== flip ? 0.995 : 0.005)) / TILES) * 65535);
@@ -365,11 +383,12 @@ function parseGroom(buf) {
   geom.setAttribute('aSide', new THREE.BufferAttribute(aSide, 4, true));
   geom.setAttribute('aNrm', new THREE.BufferAttribute(aNrm, 4, true));
   geom.setAttribute('aTan', new THREE.BufferAttribute(aTan, 4, true));
+  geom.setAttribute('aRoot', new THREE.BufferAttribute(aRoot, 2));
   geom.setAttribute('aVisA', new THREE.BufferAttribute(aVisA, 4, true));
   geom.setAttribute('aVisB', new THREE.BufferAttribute(aVisB, 4, true));
   geom.setIndex(new THREE.BufferAttribute(index, 1));
   geom.boundingSphere = new THREE.Sphere(new THREE.Vector3(0, 0.27, 0), 0.4);
-  return { geom, centers, rootVert, n, k, maxWidth: f[6] };
+  return { geom, centers, rootVert, roots, n, k, maxWidth: f[6] };
 }
 
 // ---------------------------------------------------------------------------
@@ -415,6 +434,8 @@ export function createGroomHair() {
   let cage = null;
   let wanted = null;
   let shown = null;
+  let screenSamples = -1;
+  let prefetching = false;
 
   const shared = {
     uAtlas: { value: atlas },
@@ -424,13 +445,18 @@ export function createGroomHair() {
     uGray: { value: 0 },
     uCover: { value: 1 },
     uEnv: { value: 0.85 },
+    uCut: { value: 0.06 },
+    uLightHead: { value: [new THREE.Vector3(), new THREE.Vector3(), new THREE.Vector3()] },
     uLightDir: { value: [new THREE.Vector3(0, 0, 1), new THREE.Vector3(1, 0, 0), new THREE.Vector3(0, 0, -1)] },
     uLightCol: { value: [new THREE.Color(2, 2, 2), new THREE.Color(1, 1, 1), new THREE.Color(1, 1, 1)] },
   };
 
   function makeRecord(entry, buf) {
     const g = parseGroom(buf);
-    const own = { uWidth: { value: g.maxWidth }, uBuzz: { value: entry.id === 'buzz' ? 1 : 0 } };
+    const rows = Math.ceil(g.roots.length / ROOT_W);
+    const rootTex = new THREE.DataTexture(new Float32Array(ROOT_W * rows * 4), ROOT_W, rows, THREE.RGBAFormat, THREE.FloatType);
+    rootTex.needsUpdate = true;
+    const own = { uRoots: { value: rootTex }, uWidth: { value: g.maxWidth }, uBuzz: { value: entry.id === 'buzz' ? 1 : 0 } };
     const uniforms = { ...shared, ...own };
     const mat = new THREE.ShaderMaterial({
       name: 'hairGroom', uniforms, vertexShader: VERT, fragmentShader: FRAG,
@@ -444,9 +470,16 @@ export function createGroomHair() {
     mesh.customDepthMaterial = new THREE.ShaderMaterial({
       uniforms, vertexShader: DEPTH_VERT, fragmentShader: DEPTH_FRAG, side: THREE.DoubleSide,
     });
-    mesh.userData = { assetId: entry.id, bakeExport: () => ({ geometry: bakeGeometry(mesh), atlas: atlas.image }) };
+    mesh.onBeforeRender = (renderer) => {
+      const rt = renderer.getRenderTarget(), gl = renderer.getContext();
+      if (!rt && screenSamples < 0) screenSamples = gl.getParameter(gl.SAMPLES);
+      const cut = (rt ? rt.samples : screenSamples) > 1 ? 0.06 : 0.5;
+      if (cut !== shared.uCut.value) { shared.uCut.value = cut; mat.uniformsNeedUpdate = true; }
+    };
+    mesh.userData = { assetId: entry.id, bakeExport: () => ({ geometry: bakeGeometry(rec), atlas: atlas.image }) };
     group.add(mesh);
-    return { id: entry.id, ...g, mesh, mat, own, bind: null, version: -1 };
+    const rec = { id: entry.id, ...g, mesh, mat, own, bind: null, version: -1, pose: -1 };
+    return rec;
   }
 
   function load(id) {
@@ -489,7 +522,7 @@ export function createGroomHair() {
         } else {
           s += Math.hypot(centers[p3] - centers[p3 - 3], centers[p3 + 1] - centers[p3 - 2], centers[p3 + 2] - centers[p3 - 1]);
         }
-        const f = Math.exp(-s / 0.025);
+        const f = Math.exp(-s / ROOT_REACH);
         x += centers[p3] + rx * f; y += centers[p3 + 1] + ry * f; z += centers[p3 + 2] + rz * f;
         const o = p * 6;
         pos[o] = pos[o + 3] = x; pos[o + 1] = pos[o + 4] = y; pos[o + 2] = pos[o + 5] = z;
@@ -498,9 +531,22 @@ export function createGroomHair() {
     rec.geom.attributes.position.needsUpdate = true;
   }
 
+  /** Roots stay on the skin when an expression or the neck moves it: a few hundred points, on the GPU after that. */
+  function followSkin(rec, model) {
+    const skin = model.getDeformedOrigVertices(), rest = model.getIdentityOrigVertices();
+    const e = inv.copy(model.getHeadMatrix()).invert().elements, out = rec.own.uRoots.value.image.data;
+    rec.roots.forEach((r, i) => {
+      const x = skin[r * 3], y = skin[r * 3 + 1], z = skin[r * 3 + 2];
+      for (let a = 0; a < 3; a++) out[i * 4 + a] = e[a] * x + e[4 + a] * y + e[8 + a] * z + e[12 + a] - rest[r * 3 + a];
+    });
+    rec.own.uRoots.value.needsUpdate = true;
+  }
+
   function show(rec, model) {
     const ver = model.getIdentityVersion();
     if (rec && rec.version !== ver) { fit(rec, model); rec.version = ver; }
+    const pose = model.getDeformVersion();
+    if (rec && rec.pose !== pose) { followSkin(rec, model); rec.pose = pose; }
     if (shown === rec) return;
     if (shown) shown.mesh.visible = false;
     if (rec) rec.mesh.visible = true;
@@ -508,6 +554,7 @@ export function createGroomHair() {
   }
 
   let last = null;
+  const inv = new THREE.Matrix4();
 
   function update(hair, model, lights) {
     const { style, color, gray, density } = hair;
@@ -522,6 +569,8 @@ export function createGroomHair() {
       });
       shared.uEnv.value = lights.envIntensity;
     }
+    inv.copy(shared.uHeadMat.value).invert();
+    shared.uLightHead.value.forEach((v, i) => v.copy(shared.uLightDir.value[i]).transformDirection(inv));
     wanted = style;
     if (!cage) return;
     if (!entries.has(style)) { show(null, model); return; }
@@ -529,6 +578,10 @@ export function createGroomHair() {
     if (!rec) { load(style); return; } // keeps the previous style until the new one is here
     if (rec instanceof Promise) return;
     show(rec, model);
+    if (!prefetching) { // the style in use first, then the others in the background
+      prefetching = true;
+      (async () => { for (const id of entries.keys()) await load(id); })();
+    }
     // Density: fewer and thinner locks, or more and broader. The undercoat comes first in the index.
     const thin = clamp01((1 - density) / 0.6), thick = clamp01((density - 1) / 0.4);
     const cards = Math.round(rec.n * (0.87 - 0.52 * thin + 0.13 * thick));
@@ -538,59 +591,72 @@ export function createGroomHair() {
   }
 
   /** Static geometry for the GLB: cards spread on the CPU, posed like the shader does. */
-  function bakeGeometry(mesh) {
-    const g = mesh.geometry;
-    const { position, aSide, aNrm, aVisB, uv, aVisA } = g.attributes;
-    const V = position.count;
-    const outP = new Float32Array(V * 3), outN = new Float32Array(V * 3), outC = new Uint8Array(V * 4);
-    const H = shared.uHeadMat.value, b = shared.uHeadBase.value, width = mesh.material.uniforms.uWidth.value;
+  function bakeGeometry({ geom: g, n, k, own }) {
+    const { position, aSide, aNrm, aVisB, uv, aVisA, aTan, aRoot } = g.attributes;
+    const cards = Math.min(n, g.drawRange.count / ((k - 1) * 6));
+    // Only the cards in use, and every other point of the long ones: a GLB must stay easy to send
+    const rows = Array.from({ length: k }, (_, j) => j).filter((j) => k < 16 || j % 2 === 0 || j === k - 1);
+    const R = rows.length, V = cards * R * 2;
+    const outP = new Float32Array(V * 3), outN = new Float32Array(V * 3), outC = new Uint8Array(V * 4), outUv = new Uint16Array(V * 2);
+    const H = shared.uHeadMat.value, b = shared.uHeadBase.value, width = own.uWidth.value, move = own.uRoots.value.image.data;
     const p = new THREE.Vector3(), q = new THREE.Vector3(), nn = new THREE.Vector3();
-    for (let i = 0; i < V; i++) {
-      p.fromBufferAttribute(position, i);
-      const t = clamp01((p.y - b.x) / (b.y - b.x)), head = t * t * (3 - 2 * t);
-      q.fromBufferAttribute(aSide, i).normalize().multiplyScalar(aSide.getW(i) * 0.5 * aVisB.getZ(i) * width);
-      p.add(q);
-      q.copy(p).applyMatrix4(H);
-      p.lerp(q, head).toArray(outP, i * 3);
-      nn.fromBufferAttribute(aNrm, i).normalize().transformDirection(H).toArray(outN, i * 3);
-      // Self-shadow as vertex colour
-      const vis = (aVisA.getX(i) + aVisA.getY(i) + aVisA.getZ(i) + aVisB.getX(i) + aVisB.getY(i)) / 5;
-      outC.fill(Math.round(255 * mix(0.30, 1, clamp01(vis * 2.2))), i * 4, i * 4 + 3);
-      outC[i * 4 + 3] = 255;
+    let w = 0;
+    for (let c = 0; c < cards; c++) {
+      for (const j of rows) {
+        for (let e = 0; e < 2; e++, w++) {
+          const i = (c * k + j) * 2 + e;
+          p.fromBufferAttribute(position, i);
+          const t = clamp01((p.y - b.x) / (b.y - b.x)), head = t * t * (3 - 2 * t);
+          p.addScaledVector(q.fromArray(move, aRoot.getX(i) * 4), Math.max(0, aTan.getW(i)));
+          p.add(q.fromBufferAttribute(aSide, i).normalize().multiplyScalar(aSide.getW(i) * 0.5 * aVisB.getZ(i) * width));
+          q.copy(p).applyMatrix4(H);
+          p.lerp(q, head).toArray(outP, w * 3);
+          nn.fromBufferAttribute(aNrm, i).normalize();
+          nn.lerp(q.copy(nn).transformDirection(H), head).normalize().toArray(outN, w * 3);
+          // Self-shadow as vertex colour
+          const vis = (aVisA.getX(i) + aVisA.getY(i) + aVisA.getZ(i) + aVisB.getX(i) + aVisB.getY(i)) / 5;
+          outC.fill(Math.round(255 * mix(0.30, 1, clamp01(vis * 2.2))), w * 4, w * 4 + 3);
+          outC[w * 4 + 3] = 255;
+          outUv[w * 2] = uv.array[i * 2]; outUv[w * 2 + 1] = uv.array[i * 2 + 1];
+        }
+      }
+    }
+    // Every triangle once from each side: a two-sided material would turn the normal, and black out hair seen from behind
+    const idx = [];
+    for (let c = 0; c < cards; c++) {
+      for (let j = 0; j < R - 1; j++) {
+        const o = (c * R + j) * 2;
+        idx.push(o, o + 1, o + 2, o + 1, o + 3, o + 2, o, o + 2, o + 1, o + 1, o + 2, o + 3);
+      }
     }
     const out = new THREE.BufferGeometry();
     out.setAttribute('position', new THREE.BufferAttribute(outP, 3));
     out.setAttribute('normal', new THREE.BufferAttribute(outN, 3));
-    out.setAttribute('uv', new THREE.BufferAttribute(uv.array, 2, true));
+    out.setAttribute('uv', new THREE.BufferAttribute(outUv, 2, true));
     out.setAttribute('color', new THREE.BufferAttribute(outC, 4, true));
-    // Every triangle once from each side: a two-sided material would turn the normal, and black out hair seen from behind
-    const one = g.index.array.subarray(0, g.drawRange.count), idx = new one.constructor(one.length * 2);
-    idx.set(one);
-    for (let t = 0; t < one.length; t += 3) idx.set([one[t], one[t + 2], one[t + 1]], one.length + t);
-    out.setIndex(new THREE.BufferAttribute(idx, 1));
+    out.setIndex(idx);
     return out;
   }
 
   return {
     group,
     update,
-    /** Called with the manifest; starts loading the style in use, then the others in the background. */
-    async start(manifest) {
+    /** Called with the manifest. */
+    start(manifest) {
       cage = Uint16Array.from(manifest.cage);
       for (const e of manifest.hair) entries.set(e.id, e);
-      await load(wanted);
-      (async () => { for (const id of entries.keys()) await load(id); })();
     },
-    /** Resolves when the style last asked for is loaded and shown. */
+    /** Waits until the style last asked for is loaded and shown. False: it could not be loaded, the one before is still on. */
     async ready() {
-      let id;
-      do { id = wanted; await load(id); } while (id !== wanted);
+      let id, rec;
+      do { id = wanted; rec = await load(id); } while (id !== wanted);
       if (last) update(...last);
+      return Boolean(rec) || (cage !== null && !entries.has(id));
     },
     dispose() {
       for (const rec of records.values()) {
         if (rec instanceof Promise) continue;
-        rec.geom.dispose(); rec.mat.dispose(); rec.mesh.customDepthMaterial.dispose();
+        rec.geom.dispose(); rec.mat.dispose(); rec.own.uRoots.value.dispose(); rec.mesh.customDepthMaterial.dispose();
       }
       atlas.dispose();
     },
