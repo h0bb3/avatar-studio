@@ -456,7 +456,11 @@ def soften_edge(gr, i, rng, width, tile):
     e = smoothstep(0.002, 0.014, gr.ins[i])
     fine = rng.random(len(i)) > e
     tile = np.where(fine, rng.choice([3, 4, 5, 5, 6], len(i)), tile)
-    return width * lerp(0.50, 1.0, e)[:, None], tile
+    width = width * lerp(0.50, 1.0, e)[:, None]
+    # and start as a point, so the hairline is no row of blunt ends
+    width[:, 0] *= lerp(0.30, 1.0, e)
+    width[:, 1] *= lerp(0.75, 1.0, e)
+    return width, tile
 
 
 def baby_hair(gr, seed, count, comb, length=(0.008, 0.021), lift=(0.08, 0.32)):
@@ -780,7 +784,7 @@ def long_style(gr, *, seed, part_x, part_bend, layers, ylen, rise, wave=None, cl
         return v3(sd * 1.0, -0.35 - bk, -0.55) + noise3(q, 30, seed + 71) * 0.35
 
     out.append(baby_hair(gr, seed + 8, 950, fringe))
-    out.append(crown_patch(gr, seed + 9, np.array([part_x * 0.6, 0.40, -0.026]), np.array([0.0, -0.4, -1.0]), 0.075, k, 0.0085))
+    out.append(crown_patch(gr, seed + 9, np.array([part_x * 0.6, 0.40, -0.032]), np.array([0.0, -0.4, -1.0]), 0.075, k, 0.0055))
     return out
 
 
@@ -822,7 +826,7 @@ def style_longLayered(gr):
 
 def style_highBun(gr):
     out = []
-    knot = np.array([0.0, 0.393, -0.040])
+    knot = np.array([0.0, 0.402, -0.024])
     for _ in range(6):
         knot = knot - gr.f.val(knot[None])[0] * gr.fs.grad(knot[None])[0]
     BUN_AX = gr.fs.grad(knot[None])[0]
@@ -851,13 +855,13 @@ def style_highBun(gr):
         out.append(dict(P=resample(P, k), width=w, tile=tile, root=i, roll=0.15))
 
     # A close row of fine locks along the hairline, where pulled-back hair shows every root
-    i, rng = gr.roots(1100, 110, where=lambda q: (inside(q) < 0.013) * 1.0, edge=0.003, edge_min=0.5)
+    i, rng = gr.roots(1700, 110, where=lambda q: (inside(q) < 0.016) * 1.0, edge=0.003, edge_min=0.6)
     m = len(i)
     p, n = gr.p[i], gr.n[i]
     L = np.maximum(np.linalg.norm(p - knot, axis=1) * 1.05 - 0.010, 0.012) * rng.uniform(0.45, 0.95, m)
     P = grow(gr.f, gr.fs, p, n, L, comb, np.full(m, 0.0034), 0.030, rng.random(m), np.full(m, 0.06), stiff=0.2, hug=0.8)
-    out.append(dict(P=resample(push_out(P, gr.f, gr.fs, 0.0007), 9), width=card_width(9, rng.uniform(0.0028, 0.0044, m), root=0.9, tip=0.5),
-                    tile=pick_tiles(rng, m, [1, 1, 1, 1, 1, 1, 0, 0]), root=i, roll=0.12))
+    out.append(dict(P=resample(push_out(P, gr.f, gr.fs, 0.0007), 9), width=card_width(9, rng.uniform(0.0024, 0.0042, m), root=0.25, tip=0.5),
+                    tile=pick_tiles(rng, m, [0, 0, 0, 1, 1, 1, 1, 0]), root=i, roll=0.12))
     out.append(baby_hair(gr, 109, 1100, comb))
 
     # Loose hair along the hairline and at the nape

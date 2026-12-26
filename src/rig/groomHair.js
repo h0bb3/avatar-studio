@@ -456,7 +456,11 @@ export function createGroomHair() {
       records.set(id, fetch(`./assets/hair/${entry.bin}`)
         .then((r) => { if (!r.ok) throw new Error(`HTTP ${r.status} for ${entry.bin}`); return r.arrayBuffer(); })
         .then((buf) => { const rec = makeRecord(entry, buf); records.set(id, rec); return rec; })
-        .catch((err) => { records.delete(id); console.error('[Hair] Could not load', id, err); return null; }));
+        .catch((err) => {
+          console.error('[Hair] Could not load', id, err);
+          setTimeout(() => records.delete(id), 5000); // then it may be tried again
+          return null;
+        }));
     }
     return Promise.resolve(records.get(id));
   }
@@ -503,7 +507,11 @@ export function createGroomHair() {
     shown = rec;
   }
 
-  function update({ style, color, gray, density }, model, lights) {
+  let last = null;
+
+  function update(hair, model, lights) {
+    const { style, color, gray, density } = hair;
+    last = [hair, model, lights];
     shared.uHeadMat.value.copy(model.getHeadMatrix());
     shared.uColor.value.set(color);
     shared.uGray.value = gray;
@@ -573,8 +581,12 @@ export function createGroomHair() {
       await load(wanted);
       (async () => { for (const id of entries.keys()) await load(id); })();
     },
-    /** Resolves when the style last asked for can be drawn. */
-    ready: () => load(wanted),
+    /** Resolves when the style last asked for is loaded and shown. */
+    async ready() {
+      let id;
+      do { id = wanted; await load(id); } while (id !== wanted);
+      if (last) update(...last);
+    },
     dispose() {
       for (const rec of records.values()) {
         if (rec instanceof Promise) continue;
