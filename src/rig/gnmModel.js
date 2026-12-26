@@ -507,6 +507,7 @@ export async function loadGnmModel(textures, onProgress) {
   let exprDirty = true;
   let poseDirty = true;
   let deformVersion = 0;
+  let identityVersion = 0;
   let lastEyeAppearanceKey = '';
 
   const nonEyeParts = ['skin', 'upper_teeth', 'lower_teeth', 'tongue'];
@@ -819,6 +820,8 @@ export async function loadGnmModel(textures, onProgress) {
 
       // Apply subtle natural facial asymmetry right after PCA, before eyes & blendshapes
       applyFacialAsymmetry();
+
+      identityVersion++;
 
       // Rebuild centered eye geometries in local eye space
       updateEyePartGeometry('eye_left_inner', 2);
@@ -1272,7 +1275,6 @@ export async function loadGnmModel(textures, onProgress) {
     if (!activeBrowColor) activeBrowColor = new THREE.Color(appState.browColor || appState.hairColor || '#34251d');
     if (!activeBeardColor) activeBeardColor = new THREE.Color(appState.stubbleColor || activeHairColor);
 
-    const isBuzz = activeHairStyle === 'buzz' || (skinMatCtrl.material?.userData?.buzzStrength ?? 0) > 0.5 || (appState.buzzStrength ?? 0) > 0.5;
     const hasStubble = (appState.stubble ?? 0) > 0.02 || activeBeardStyle === 'stubble' || Boolean(activeBeardStyle && activeBeardStyle !== 'none');
 
     // 1. Bake real 1024x1024 sRGB skin CanvasTexture
@@ -1478,9 +1480,8 @@ export async function loadGnmModel(textures, onProgress) {
         const beardG = bPx ? bPx[p + 1] / 255 : 0;
         const beardB = bPx ? bPx[p + 2] / 255 : 0;
         const beardZone = Math.min(1, beardR * beardWFull + beardG * beardWMust + beardB * beardWGoatee);
-        // Opaque hairline_mask.png (A=255): R=scalp root shadow, G=buzz density, B=nostril interior cavity
+        // Opaque hairline_mask.png (A=255): R=scalp root shadow, B=nostril interior cavity
         const hlR = hPx ? hPx[p] / 255 : 0;
-        const hlG = hPx ? hPx[p + 1] / 255 : 0;
         const nostrilB = hPx ? hPx[p + 2] / 255 : 0;
 
         let r = baseCol.r;
@@ -1705,24 +1706,14 @@ export async function loadGnmModel(textures, onProgress) {
           b += (activeBeardColor.b * 0.68 - b) * shadowW;
         }
 
-        // Hairline root shadow & Buzz Cut follicle grain
+        // Hair roots on the scalp, as the skin shader draws them under the hair
         let scalpUnderBake = 0;
-        if (isBuzz && hlG > 0.01) {
-          const px = i % W;
-          const py = (i / W) | 0;
-          const h = (((px * 1597334677 + py * 3812015801) ^ (py * 2246822519)) >>> 0) / 4294967296;
-          const buzzW = clamp(hlG * (0.72 + h * 0.22), 0, 0.92);
-          const mul = 0.78 + h * 0.28;
-          r += (hairShadeCol.r * mul - r) * buzzW;
-          g += (hairShadeCol.g * mul - g) * buzzW;
-          b += (hairShadeCol.b * mul - b) * buzzW;
-          scalpUnderBake = buzzW;
-        } else if (activeHairStyle !== 'bald' && hlR > 0.01) {
-          const rootW = smoothstep(0.18, 0.72, hlR) * 0.56;
-          r += (hairShadeCol.r * 0.45 - r) * rootW;
-          g += (hairShadeCol.g * 0.45 - g) * rootW;
-          b += (hairShadeCol.b * 0.45 - b) * rootW;
-          scalpUnderBake = smoothstep(0.18, 0.72, hlR);
+        if (activeHairStyle !== 'bald' && hlR > 0.01) {
+          scalpUnderBake = smoothstep(0.05, 0.95, hlR);
+          const rootW = scalpUnderBake * (appState.hairlineTint ?? 0.85);
+          r += (THREE.MathUtils.lerp(baseCol.r * 0.55, hairShadeCol.r * 0.45, 0.72) - r) * rootW;
+          g += (THREE.MathUtils.lerp(baseCol.g * 0.55, hairShadeCol.g * 0.45, 0.72) - g) * rootW;
+          b += (THREE.MathUtils.lerp(baseCol.b * 0.55, hairShadeCol.b * 0.45, 0.72) - b) * rootW;
         }
 
         // Lip vermilion blended with lipColor / lipOpacity
@@ -2069,7 +2060,7 @@ export async function loadGnmModel(textures, onProgress) {
       return res;
     };
 
-    const toStandardMaterial = (mesh) => {
+    const toStandardMaterial = (mesh, hairAtlas = null) => {
       const n = mesh.name || '';
       const srcMat = mesh.material;
       let mat;
@@ -2131,8 +2122,33 @@ export async function loadGnmModel(textures, onProgress) {
         const isBeard = n.includes('beard');
         const col = srcMat?.uniforms?.uColor?.value ?? (isBeard ? activeBeardColor : activeHairColor);
         const gray = srcMat?.uniforms?.uGray?.value ?? activeHairGray;
-        if (srcMat?.userData?.isSculptedHairCard || obj?.userData?.isSculptedHairCard) {
-          const colorTexImg = srcMat?.uniforms?.uColorTex?.value?.image || obj?.userData?.exportColorMap;
+        if (hairAtlas) {
+          // Grown scalp hair: brightness and coverage from the lock atlas, self-shadow in the vertex colours
+          const { data: src, width: w, height: h } = hairAtlas;
+          const c = document.createElement('canvas');
+          c.width = w; c.height = h;
+          const ctx = c.getContext('2d');
+          const img = ctx.createImageData(w, h);
+          const mixGray = (v, white) => v + (white - v) * Math.pow(gray, 1.5);
+          const rgb = [mixGray(col.r, 0.30), mixGray(col.g, 0.305), mixGray(col.b, 0.32)];
+          for (let i = 0; i < src.length; i += 4) {
+            const lum = 0.85 + 0.85 * (src[i] / 255);
+            for (let k = 0; k < 3; k++) img.data[i + k] = linearToSRGBByte(rgb[k] * lum);
+            img.data[i + 3] = Math.min(255, src[i + 3] * 1.7); // fine hairs must survive the alpha cut at a distance
+          }
+          ctx.putImageData(img, 0, 0);
+          const map = new THREE.CanvasTexture(c);
+          map.colorSpace = THREE.SRGBColorSpace;
+          map.flipY = false;
+          tempTextures.push(map);
+          mat = new THREE.MeshStandardMaterial({
+            name: 'Hair', map, vertexColors: true, roughness: 0.5, metalness: 0.0, alphaTest: 0.4,
+          });
+          tempMaterials.push(mat);
+          return mat;
+        }
+        if (srcMat?.userData?.isSculptedHairCard) {
+          const colorTexImg = srcMat?.uniforms?.uColorTex?.value?.image;
           let bakedTex = null;
           if (colorTexImg && (colorTexImg.width > 0 || colorTexImg.naturalWidth > 0)) {
             const w = Math.min(512, colorTexImg.width || colorTexImg.naturalWidth);
@@ -2226,7 +2242,12 @@ export async function loadGnmModel(textures, onProgress) {
         } else if (n.endsWith('_inner')) {
           geom = buildEyeExportGeometry(obj.geometry);
         }
-        const clone = new THREE.Mesh(geom, toStandardMaterial(obj));
+        const hair = obj.userData?.bakeExport?.();
+        if (hair) {
+          geom = hair.geometry;
+          tempGeometries.push(geom);
+        }
+        const clone = new THREE.Mesh(geom, toStandardMaterial(obj, hair?.atlas));
         clone.name = obj.name;
         if (obj.userData?.isSculptedHairCard || n.startsWith('eyewear')) {
           obj.updateWorldMatrix(true, false);
@@ -2341,6 +2362,9 @@ export async function loadGnmModel(textures, onProgress) {
     getLandmarksWorld,
     getHeadMatrix,
     getDeformVersion: () => deformVersion,
+    // The head's own shape (identity + asymmetry), without expression and pose
+    getIdentityOrigVertices: () => canonicalRest,
+    getIdentityVersion: () => identityVersion,
     setPhotoAlbedo,
     clearPhotoAlbedo,
     getPhotoAlbedoState,

@@ -309,6 +309,7 @@ async function inspectGLBForPreset(page, presetId, hairOverride = null) {
     window.__avatarStudio.applyPreset(id);
     window.__avatarStudio.setExpressionPreset('neutral');
     if (hair) window.__avatarStudio.setHair(hair);
+    await window.__avatarStudio.waitForHairReady();
     window.__avatarStudio.renderFrames(3);
     return await window.__avatarStudio.exportGLBBytes();
   }, { id: presetId, hair: hairOverride });
@@ -400,8 +401,8 @@ async function main() {
         '--no-sandbox',
         '--disable-setuid-sandbox',
         '--disable-dev-shm-usage',
-        '--use-gl=angle',
-        '--use-angle=swiftshader-webgl',
+        // --gpu: the machine's own graphics card (minutes faster), else software rendering
+        ...(process.argv.includes('--gpu') ? ['--use-angle=vulkan', '--enable-features=Vulkan', '--disable-vulkan-surface'] : ['--use-gl=angle', '--use-angle=swiftshader-webgl']),
         '--enable-webgl',
         '--enable-webgl2',
         '--ignore-gpu-blocklist',
@@ -461,8 +462,9 @@ async function main() {
     };
 
     // 1. Desktop default
-    await page.evaluate(() => {
+    await page.evaluate(async () => {
       window.__avatarStudio.applyPreset('nordicStudio');
+      await window.__avatarStudio.waitForHairReady();
       window.__avatarStudio.setExpressionPreset('neutral');
       window.__avatarStudio.setCamera('bust', true);
       window.__avatarStudio.setTab('identity');
@@ -499,8 +501,9 @@ async function main() {
     ];
     const presetTiles = [];
     for (const ps of presetSpecs) {
-      const dataUrl = await page.evaluate((id) => {
+      const dataUrl = await page.evaluate(async (id) => {
         window.__avatarStudio.applyPreset(id);
+        await window.__avatarStudio.waitForHairReady();
         window.__avatarStudio.setExpressionPreset('neutral');
         window.__avatarStudio.setCamera('bust', true);
         window.__avatarStudio.renderFrames(3);
@@ -520,8 +523,9 @@ async function main() {
       { id: 'angry', label: 'Angry' },
     ];
     const exprTiles = [];
-    await page.evaluate(() => {
+    await page.evaluate(async () => {
       window.__avatarStudio.applyPreset('nordicStudio');
+      await window.__avatarStudio.waitForHairReady();
       window.__avatarStudio.setCamera('face', true);
     });
     for (const es of exprSpecs) {
@@ -537,8 +541,9 @@ async function main() {
     screenshots.push(exprGridPath);
 
     // 7. True Profile L + 3/4 + Back views
-    await page.evaluate(() => {
+    await page.evaluate(async () => {
       window.__avatarStudio.applyPreset('nordicStudio');
+      await window.__avatarStudio.waitForHairReady();
       window.__avatarStudio.setExpressionPreset('neutral');
       window.__avatarStudio.setCamera('threeQuarterL', true);
       window.__avatarStudio.setTab('hair');
@@ -569,15 +574,17 @@ async function main() {
     ];
     const angleTiles = [];
     let shortTexturedBackUrl = null;
-    await page.evaluate(() => {
+    await page.evaluate(async () => {
       window.__avatarStudio.applyPreset('nordicStudio');
+      await window.__avatarStudio.waitForHairReady();
       window.__avatarStudio.setExpressionPreset('neutral');
       window.__avatarStudio.setHair({ color: '#3a2a20', gray: 0.0, beardStyle: 'none' });
     });
     for (const as of angleStyles) {
       for (const cam of ['profileL', 'back']) {
-        const dataUrl = await page.evaluate(({ id, camKey }) => {
+        const dataUrl = await page.evaluate(async ({ id, camKey }) => {
           window.__avatarStudio.setHair({ style: id });
+          await window.__avatarStudio.waitForHairReady();
           window.__avatarStudio.setCamera(camKey, true);
           window.__avatarStudio.renderFrames(3);
           return window.__avatarStudio.snapshotDataURL();
@@ -597,8 +604,9 @@ async function main() {
       ['profileL', { x0: 0.30, x1: 0.72, y0: 0.10, y1: 0.36 }],
       ['back', { x0: 0.30, x1: 0.70, y0: 0.12, y1: 0.36 }],
     ]) {
-      const pair = await page.evaluate((ck) => {
+      const pair = await page.evaluate(async (ck) => {
         window.__avatarStudio.applyPreset('nordicStudio');
+        await window.__avatarStudio.waitForHairReady();
         window.__avatarStudio.setExpressionPreset('neutral');
         window.__avatarStudio.setCamera(ck, true);
         window.__avatarStudio.setDebugScalpMagenta(false);
@@ -650,9 +658,8 @@ async function main() {
     }
     const maxCrownRatio = Math.max(magentaAudit.bust.exposedRatio, magentaAudit.profileL.exposedRatio, magentaAudit.back.exposedRatio);
     const maxExposedLuma = Math.max(magentaAudit.bust.meanExposedLuma, magentaAudit.profileL.meanExposedLuma, magentaAudit.back.meanExposedLuma);
-    // Individual hair strands may peek slightly to dark root underlay (luma < 55, < 9%);
-    // sculpted hair cards may expose a tiny (< 1%) feathered hairline fringe at skin luma.
-    assertCheck('short_textured_crown_coverage', maxCrownRatio < 0.01 || (maxCrownRatio < 0.09 && maxExposedLuma < 55), { ...magentaAudit, maxCrownRatio, maxExposedLuma });
+    // The scalp well inside the hairline must be covered; the hairline itself is thin on purpose and not painted.
+    assertCheck('short_textured_crown_coverage', maxCrownRatio < 0.01, { ...magentaAudit, maxCrownRatio, maxExposedLuma });
 
     // 9. NEW: Desktop 3x3 Hairstyles Grid (ALL 9 hairstyles)
     const hairSpecs = [
@@ -668,15 +675,17 @@ async function main() {
     ];
     const hairTiles = [];
     let highBunCanvas = null;
-    await page.evaluate(() => {
+    await page.evaluate(async () => {
       window.__avatarStudio.applyPreset('nordicStudio');
+      await window.__avatarStudio.waitForHairReady();
       window.__avatarStudio.setExpressionPreset('neutral');
       window.__avatarStudio.setCamera('bust', true);
       window.__avatarStudio.setHair({ color: '#3a2a20', gray: 0.0, beardStyle: 'none' });
     });
     for (const hs of hairSpecs) {
-      const dataUrl = await page.evaluate((id) => {
+      const dataUrl = await page.evaluate(async (id) => {
         window.__avatarStudio.setHair({ style: id });
+        await window.__avatarStudio.waitForHairReady();
         window.__avatarStudio.renderFrames(3);
         return window.__avatarStudio.snapshotDataURL();
       }, hs.id);
@@ -703,8 +712,9 @@ async function main() {
     let beardNoneUrl = null;
     let beardStubbleUrl = null;
     let stubbleStateVal = 0;
-    await page.evaluate(() => {
+    await page.evaluate(async () => {
       window.__avatarStudio.applyPreset('nordicStudio');
+      await window.__avatarStudio.waitForHairReady();
       window.__avatarStudio.setExpressionPreset('neutral');
       window.__avatarStudio.setCamera('face', true);
       window.__avatarStudio.setHair({ style: 'shortTextured', color: '#281d18', beardColor: '#281d18', beardDensity: 0.9 });
@@ -759,8 +769,9 @@ async function main() {
         : 0.15;
 
     const lipsyncTiles = [];
-    await page.evaluate(() => {
+    await page.evaluate(async () => {
       window.__avatarStudio.applyPreset('nordicStudio');
+      await window.__avatarStudio.waitForHairReady();
       window.__avatarStudio.setHair({ beardStyle: 'none' });
       window.__avatarStudio.setCamera('mouth', true);
     });
@@ -805,8 +816,9 @@ async function main() {
     );
 
     // 13. NEW: Desktop 1x2 Gaze Check (+0.9/+0.7 vs -0.9/-0.7) + forward vector assertion
-    await page.evaluate(() => {
+    await page.evaluate(async () => {
       window.__avatarStudio.applyPreset('nordicStudio');
+      await window.__avatarStudio.waitForHairReady();
       window.__avatarStudio.setExpressionPreset('neutral');
       window.__avatarStudio.setLiveAnimation(false);
       window.__avatarStudio.setCamera('eyes', true);

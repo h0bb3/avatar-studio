@@ -169,9 +169,8 @@ async function run() {
         '--no-sandbox',
         '--disable-setuid-sandbox',
         '--disable-dev-shm-usage',
-        '--use-gl=angle',
-        '--use-angle=swiftshader',
-        '--enable-unsafe-swiftshader',
+        // --gpu: the machine's own graphics card (minutes faster), else software rendering
+        ...(process.argv.includes('--gpu') ? ['--use-angle=vulkan', '--enable-features=Vulkan', '--disable-vulkan-surface'] : ['--use-gl=angle', '--use-angle=swiftshader', '--enable-unsafe-swiftshader']),
         '--ignore-gpu-blocklist',
       ],
     });

@@ -149,6 +149,7 @@ export function createToolRunner(studio) {
             const validIds = presetsInfo().avatars.map((a) => a.id).join(', ');
             return { ok: false, error: `Unknown preset "${args.id}". Valid presets: ${validIds}` };
           }
+          await studio.waitForHairReady();
           studio.renderNow();
           return {
             ok: true,
@@ -235,6 +236,7 @@ export function createToolRunner(studio) {
             return { ok: false, error: `Unknown beard style "${args.beardStyle}". Valid: ${p.beardStyles.join(', ')}` };
           }
           studio.setHair(args);
+          await studio.waitForHairReady();
           studio.renderNow();
           return {
             ok: true,
@@ -390,6 +392,7 @@ export function createToolRunner(studio) {
           }
           const width = args.width ? Math.max(128, Math.min(2048, Math.round(Number(args.width)))) : null;
           const height = args.height ? Math.max(128, Math.min(2048, Math.round(Number(args.height)))) : null;
+          await studio.waitForHairReady();
           const png = studio.renderImage({ camera, width, height });
           return {
             ok: true,

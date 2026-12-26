@@ -52,111 +52,6 @@ PACK_URLS = {
 # Curated hair & beard catalog (every entry verified for license + visual quality)
 HAIR_ASSETS = [
     {
-        "id": "shortTextured",
-        "kind": "hair",
-        "label": "Short Textured",
-        "pack": "system_cc0",
-        "obj": "hair/short02/short02.obj",
-        "mhclo": "hair/short02/short02.mhclo",
-        "diffuse": "hair/short02/short02_diffuse.png",
-        "normal": "hair/short02/short02_normal.png",
-        "earMode": "short",
-        "author": "MakeHuman System",
-        "license": "CC0-1.0",
-        "source": "https://static.makehumancommunity.org/assets/assetpacks/makehuman_system_assets.html",
-        "maxDim": 512,
-    },
-    {
-        "id": "sweptBack",
-        "kind": "hair",
-        "label": "Swept Back",
-        "pack": "system_cc0",
-        "obj": "hair/short04/short04.obj",
-        "mhclo": "hair/short04/short04.mhclo",
-        "diffuse": "hair/short04/short04_diffuse.png",
-        "normal": None,
-        "earMode": "short",
-        "author": "MakeHuman System",
-        "license": "CC0-1.0",
-        "source": "https://static.makehumancommunity.org/assets/assetpacks/makehuman_system_assets.html",
-        "maxDim": 512,
-    },
-    {
-        "id": "sidePart",
-        "kind": "hair",
-        "label": "Side Part",
-        "pack": "system_cc0",
-        "obj": "hair/short01/short01.obj",
-        "mhclo": "hair/short01/short01.mhclo",
-        "diffuse": "hair/short01/short01_diffuse.png",
-        "normal": None,
-        "earMode": "short",
-        "author": "MakeHuman System",
-        "license": "CC0-1.0",
-        "source": "https://static.makehumancommunity.org/assets/assetpacks/makehuman_system_assets.html",
-        "maxDim": 512,
-    },
-    {
-        "id": "classicBob",
-        "kind": "hair",
-        "label": "Classic Bob",
-        "pack": "hair01_cc0",
-        "obj": "hair/toigo_curled_under_bob/bob_curled_under.obj",
-        "mhclo": "hair/toigo_curled_under_bob/toigo_curled_under_bob.mhclo",
-        "diffuse": "hair/toigo_curled_under_bob/GingerHair.png",
-        "normal": "hair/toigo_curled_under_bob/BakedHairNORMAL.png",
-        "earMode": "drape",
-        "author": "MargaretToigo",
-        "license": "CC0-1.0",
-        "source": "https://static.makehumancommunity.org/assets/assetpacks/hair01.html",
-        "maxDim": 512,
-    },
-    {
-        "id": "mediumWavy",
-        "kind": "hair",
-        "label": "Medium Wavy",
-        "pack": "hair02_ccby",
-        "obj": "hair/elvs_short_daisy_hair/elvs_short_daisyh1.obj",
-        "mhclo": "hair/elvs_short_daisy_hair/elvs_short_daisy_hair.mhclo",
-        "diffuse": "hair/elvs_short_daisy_hair/daisyhair1.png",
-        "normal": "hair/elvs_short_daisy_hair/daisyhair1_normals.png",
-        "earMode": "drape",
-        "author": "Elvaerwyn",
-        "license": "CC-BY-4.0",
-        "source": "https://static.makehumancommunity.org/assets/assetpacks/hair02.html",
-        "maxDim": 512,
-    },
-    {
-        "id": "longLayered",
-        "kind": "hair",
-        "label": "Long Layered",
-        "pack": "hair02_ccby",
-        "obj": "hair/elvs_hazel_hair/elvs_hazel_hair.obj",
-        "mhclo": "hair/elvs_hazel_hair/elvs_hazel_hair.mhclo",
-        "diffuse": "hair/elvs_hazel_hair/elvs_hazel_hair_diffuse.png",
-        "normal": "hair/elvs_hazel_hair/elvs_hazel_hair_normal.png",
-        "earMode": "drape",
-        "author": "Elvaerwyn",
-        "license": "CC-BY-4.0",
-        "source": "https://static.makehumancommunity.org/assets/assetpacks/hair02.html",
-        "maxDim": 512,
-    },
-    {
-        "id": "highBun",
-        "kind": "hair",
-        "label": "High Bun",
-        "pack": "hair01_cc0",
-        "obj": "hair/rehmanpolanski_hair_bun_brown/hair_bun_brown.obj",
-        "mhclo": "hair/rehmanpolanski_hair_bun_brown/rehmanpolanski_hair_bun_brown.mhclo",
-        "diffuse": "hair/rehmanpolanski_hair_bun_brown/Hair_bun_brown.png",
-        "normal": None,
-        "earMode": "short",
-        "author": "RehmanPolanski",
-        "license": "CC0-1.0",
-        "source": "https://static.makehumancommunity.org/assets/assetpacks/hair01.html",
-        "maxDim": 512,
-    },
-    {
         "id": "shortBoxed",
         "kind": "beard",
         "label": "Short Boxed",
@@ -953,12 +848,10 @@ def main():
         print(f"ERROR: TPS RMS {tps_rms:.2f} mm exceeds 4.0 mm threshold!", file=sys.stderr)
         sys.exit(1)
 
-    manifest = {
-        "version": 1,
-        "tpsRmsMm": round(tps_rms, 3),
-        "hair": [],
-        "beards": [],
-    }
+    # The scalp hair in the manifest comes from build_hair_grooms.py
+    manifest_path = OUT_DIR / "manifest.json"
+    manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
+    manifest.update(tpsRmsMm=round(tps_rms, 3), beards=[])
     total_bytes = 0
 
     for item in HAIR_ASSETS:
@@ -1037,7 +930,7 @@ def main():
             "source": item["source"],
             "origObj": item["obj"],
         }
-        (manifest["hair"] if item["kind"] == "hair" else manifest["beards"]).append(entry)
+        manifest["beards"].append(entry)
         print(
             f"  OK  {item['kind']:5s} {aid:14s}: verts={len(clean_pos):5d} tris={len(s_idx):5d} "
             f"earPen={ear_pen} triMid<3={tri_mid_under3} maxX={entry['maxAbsX']:.4f} "
@@ -1050,8 +943,8 @@ def main():
             print(f"ERROR: {aid} has {tri_mid_under3} drape triangle midpoints < 3 mm from ear!", file=sys.stderr)
             sys.exit(1)
 
-    manifest["totalBytes"] = total_bytes
-    (OUT_DIR / "manifest.json").write_text(json.dumps(manifest, indent=2), encoding="utf-8")
+    manifest["totalBytes"] = total_bytes + sum(h["binBytes"] for h in manifest["hair"])
+    manifest_path.write_text(json.dumps(manifest, indent=2), encoding="utf-8")
     print(f"\nDONE: built {len(HAIR_ASSETS)} sculpted assets, total size = {total_bytes / (1024*1024):.2f} MB")
     if total_bytes > 12 * 1024 * 1024:
         print("WARNING: total hair asset size exceeds 12 MB target!", file=sys.stderr)

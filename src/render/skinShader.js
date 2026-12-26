@@ -154,7 +154,6 @@ export function createSkinMaterial(textures = {}, opts = {}) {
     uDebugScalpMagenta: { value: 0.0 },
     uHairColor: { value: new THREE.Color('#2d221a') },
     uHairGray: { value: 0.0 },
-    uBuzzStrength: { value: 0.0 },
     uStubble: { value: 0.0 },
     uStubbleColor: { value: new THREE.Color('#2d221a') },
     uBeardMaskWeights: { value: new THREE.Vector4(1.0, 0.0, 0.0, 0.0) }, // x=full, y=mustache, z=goatee, w=sideburns
@@ -272,7 +271,6 @@ export function createSkinMaterial(textures = {}, opts = {}) {
         uniform float uDebugScalpMagenta;
         uniform vec3 uHairColor;
         uniform float uHairGray;
-        uniform float uBuzzStrength;
         uniform float uStubble;
         uniform vec3 uStubbleColor;
         uniform vec4 uBeardMaskWeights;
@@ -421,18 +419,11 @@ export function createSkinMaterial(textures = {}, opts = {}) {
           -0.23,  0.29,  0.93
         );
 
-        // Smooth scalp under-tint factor with pulled-in hairline edge fade and
-        // behind-the-ear profile softening (preserves full crown coverage on shortTextured).
+        // Hair roots showing through: tint of the scalp inside the hairline (hairline_mask.r)
         float evalScalpUnder(vec4 hMaskIn, vec3 restPos, float mouthMask, float tint) {
-          float rootMask = max(hMaskIn.r, hMaskIn.g * 0.92) * (1.0 - mouthMask);
-          float edgeNoise = (follicle3D(restPos, 520.0, 0.32, 0.24) - 0.5) * 0.28;
-          float noisyRoot = rootMask + edgeNoise * (1.0 - smoothstep(0.65, 0.92, rootMask));
-          float edgeMask = smoothstep(0.18, 0.74, noisyRoot);
-          float earRearY = 1.0 - smoothstep(0.268, 0.312, restPos.y);
-          float earRearZ = 1.0 - smoothstep(-0.045, 0.010, restPos.z);
-          float earRearX = smoothstep(0.048, 0.068, abs(restPos.x));
-          float earRearFade = 1.0 - 0.78 * earRearY * earRearZ * earRearX;
-          return edgeMask * earRearFade * clamp(tint, 0.0, 1.0);
+          float m = hMaskIn.r * (1.0 - mouthMask);
+          m += (follicle3D(restPos, 620.0, 0.32, 0.24) - 0.5) * 0.30 * m * (1.0 - m) * 4.0;
+          return smoothstep(0.05, 0.95, m) * clamp(tint, 0.0, 1.0);
         }
 
         // Deterministic asymmetric procedural beauty marks / nevi (returns xy: x=albedo mask, y=raised height)
@@ -493,7 +484,7 @@ export function createSkinMaterial(textures = {}, opts = {}) {
         }
         `
       )
-      // --- Albedo composition: melanin, vascularity, variation, freckles, lips, brows, hairline/buzz, makeup, stubble, AO ---
+      // --- Albedo composition: melanin, vascularity, variation, freckles, lips, brows, hairline, makeup, stubble, AO ---
       .replace(
         '#include <color_fragment>',
         /* glsl */ `
@@ -715,7 +706,7 @@ export function createSkinMaterial(textures = {}, opts = {}) {
         // Subtle baseline darkening along eyelids even with eyeliner = 0
         baseCol = mix(baseCol, uBrowColor * 0.42, lashMask * 0.36);
 
-        // 6b. Smooth UV scalp root shadow (hairline_mask.r) & pure-shader Buzz Cut (hairline_mask.g)
+        // 6b. Smooth UV scalp root shadow (hairline_mask.r)
         float hairLum = dot(uHairColor, vec3(0.2126, 0.7152, 0.0722));
         vec3 grayHairCol = vec3(mix(0.42, 0.78, hairLum));
         vec3 effHairCol = mix(uHairColor, grayHairCol, clamp(uHairGray, 0.0, 1.0));
@@ -723,30 +714,12 @@ export function createSkinMaterial(textures = {}, opts = {}) {
         float scalpUnder = evalScalpUnder(hMask, vSkinRestPos, mouthSockMask, uHairlineTint);
         if (scalpUnder > 0.005) {
           float uNoise = 0.84 + 0.28 * follicle3D(vSkinRestPos, 560.0, 0.34, 0.16);
-          float earRearColW = (1.0 - smoothstep(0.268, 0.312, vSkinRestPos.y))
-            * (1.0 - smoothstep(-0.045, 0.010, vSkinRestPos.z))
-            * smoothstep(0.048, 0.068, abs(vSkinRestPos.x));
-          vec3 rootCol = effHairCol * mix(0.26, 0.44, earRearColW) * uNoise;
-          if (uDebugScalpMagenta > 0.5) {
+          vec3 rootCol = mix(baseCol * vec3(0.48, 0.53, 0.56), effHairCol * 0.45, 0.74) * uNoise;
+          // Test view: scalp well inside the hairline (the hairline itself is meant to be thin)
+          if (uDebugScalpMagenta > 0.5 && hMask.g > 0.98) {
             rootCol = vec3(1.0, 0.0, 1.0);
           }
           baseCol = mix(baseCol, rootCol, scalpUnder);
-        }
-
-        float buzzMask = hMask.g * (1.0 - mouthSockMask);
-        if (uBuzzStrength > 0.005) {
-          // Rotated dual-octave 3D rest-space follicles (breaks square grid lattice on 3/4 view!)
-          float f1 = follicle3D(vSkinRestPos, 540.0, 0.34, 0.14);
-          float f2 = follicle3D(FOLLICLE_ROT * vSkinRestPos + vec3(0.011, 0.023, 0.037), 820.0, 0.30, 0.22);
-          if (buzzMask > 0.005) {
-            float scalpVar = 0.90 + 0.20 * fbm2(vSkinUv * 18.0);
-            float buzzDensity = smoothstep(0.04, 0.92, buzzMask) * clamp(uBuzzStrength, 0.0, 1.0);
-            float follicles = clamp(f1 * 0.65 + f2 * 0.60, 0.0, 1.0);
-            vec3 scalpUnder = mix(baseCol * 0.62, effHairCol * 0.38, 0.58);
-            vec3 hairTip = effHairCol * mix(0.62, 1.05, follicles) * scalpVar;
-            vec3 buzzCol = mix(scalpUnder, hairTip, clamp(0.34 + follicles * 0.66, 0.0, 1.0));
-            baseCol = mix(baseCol, buzzCol, buzzDensity * 0.92);
-          }
         }
 
         // 7. Targeted 3D rest-space beard follicle bed & clearly visible stubble (opaque bMask.rgb!)
@@ -817,7 +790,7 @@ export function createSkinMaterial(textures = {}, opts = {}) {
         diffuseColor.rgb = baseCol;
         `
       )
-      // --- Roughness map: T-zone sheen, cheeks matte, wet glossy lips, matte buzz hair, micro pore roughness ---
+      // --- Roughness map: T-zone sheen, cheeks matte, wet glossy lips, micro pore roughness ---
       .replace(
         '#include <roughnessmap_fragment>',
         /* glsl */ `
@@ -840,11 +813,9 @@ export function createSkinMaterial(textures = {}, opts = {}) {
         // Micro roughness variation from pore_normal alpha channel
         roughnessFactor += (poreR.a - 0.50) * 0.24 * uPoreStrength;
 
-        // Matte velvet hair roughness on Buzz Cut & root-shadowed scalp zone (zero glossy skin shine under hair)
+        // Matte roughness on the root-shadowed scalp (zero glossy skin shine under hair)
         float scalpUnderR = evalScalpUnder(hMaskR, vSkinRestPos, mouthR, uHairlineTint);
         roughnessFactor = mix(roughnessFactor, 0.92, scalpUnderR);
-        float buzzR = smoothstep(0.04, 0.88, hMaskR.g * (1.0 - mouthR)) * clamp(uBuzzStrength, 0.0, 1.0);
-        roughnessFactor = mix(roughnessFactor, 0.82, buzzR);
 
         // Matte dark interior nostril cavity (zero shiny nostril skin!)
         float nostrilR = smoothstep(0.06, 0.55, hMaskR.b);
@@ -871,8 +842,7 @@ export function createSkinMaterial(textures = {}, opts = {}) {
           float nostrilCc = smoothstep(0.06, 0.55, hMaskCc.b);
           float scalpUnderCc = evalScalpUnder(hMaskCc, vSkinRestPos, mouthCc, uHairlineTint);
           float lipGlossMask = texture2D(uSkinMasks, vSkinUv).r * (1.0 - mouthCc);
-          float buzzCc = smoothstep(0.08, 0.85, hMaskCc.g * (1.0 - mouthCc)) * clamp(uBuzzStrength, 0.0, 1.0);
-          float skinCc = mix(0.012, 0.006, uSkinTone) * (1.0 - buzzCc * 0.90) * (1.0 - nostrilCc) * (1.0 - scalpUnderCc);
+          float skinCc = mix(0.012, 0.006, uSkinTone) * (1.0 - nostrilCc) * (1.0 - scalpUnderCc);
           material.clearcoat = mix(skinCc, mix(0.12, 0.85, uLipGloss), lipGlossMask);
           float targetCcRough = mix(0.58, mix(0.38, 0.09, uLipGloss), lipGlossMask);
           material.clearcoatRoughness = clamp(targetCcRough + geometryRoughness, 0.0525, 1.0);
@@ -894,11 +864,9 @@ export function createSkinMaterial(textures = {}, opts = {}) {
         #include <normal_fragment_maps>
         {
           vec4 sMaskN = texture2D(uSkinMasks, vSkinUv);
-          vec4 hMaskN = texture2D(uHairlineMask, vSkinUv);
           float mouthM = smoothstep(0.12, 0.78, vMouthSock);
-          float buzzN = smoothstep(0.05, 0.85, hMaskN.g * (1.0 - mouthM)) * clamp(uBuzzStrength, 0.0, 1.0);
-          // Softer pores on lips, eyelids & buzz-cut scalp, crisp subtle relief on nose/cheeks/forehead
-          float poreMask = (1.0 - sMaskN.r * 0.72) * (1.0 - mouthM * 0.90) * (1.0 - buzzN * 0.65) * (0.65 + 0.35 * sMaskN.a);
+          // Softer pores on lips & eyelids, crisp subtle relief on nose/cheeks/forehead
+          float poreMask = (1.0 - sMaskN.r * 0.72) * (1.0 - mouthM * 0.90) * (0.65 + 0.35 * sMaskN.a);
           vec3 mapN = texture2D(uPoreNormal, vSkinUv * uPoreTile).xyz * 2.0 - 1.0;
           mapN.xy *= uPoreStrength * 0.30 * poreMask;
           mapN = normalize(mapN);
@@ -921,10 +889,6 @@ export function createSkinMaterial(textures = {}, opts = {}) {
             max(wRestN * 0.28, uWrinkleExpr.w * 0.22)
           );
           float wH = -dot(wSmoothN, wWeightsN);
-          if (uBuzzStrength > 0.005) {
-            float bGrain = follicle3D(vSkinRestPos, 540.0, 0.34, 0.14) * 0.65 + follicle3D(vSkinRestPos + vec3(0.011, 0.023, 0.037), 820.0, 0.30, 0.22) * 0.35;
-            wH += bGrain * buzzN * 0.18;
-          }
           // Subtle lenticular raised bump on larger procedural moles & custom beauty marks
           float mBump = max(evalProceduralMoles(vSkinRestPos, uSkinSeed, uMoles).y, evalCustomMarkBump(vSkinRestPos));
           wH += mBump * 0.42 * (1.0 - mouthM);
@@ -949,7 +913,7 @@ export function createSkinMaterial(textures = {}, opts = {}) {
           reflectedLight.indirectSpecular *= (1.0 - nostrilS) * (1.0 - scalpUnderS * 0.90);
           reflectedLight.directDiffuse *= mix(1.0, 0.18, nostrilS);
           reflectedLight.indirectDiffuse *= mix(1.0, 0.18, nostrilS);
-          if (uDebugScalpMagenta > 0.5 && scalpUnderS > 0.35) {
+          if (uDebugScalpMagenta > 0.5 && hMaskS.g > 0.98) {
             diffuseColor.rgb = vec3(1.0, 0.0, 1.0);
             reflectedLight.directDiffuse = vec3(1.0, 0.0, 1.0);
             reflectedLight.indirectDiffuse = vec3(0.0);
@@ -1064,9 +1028,6 @@ export function createSkinMaterial(textures = {}, opts = {}) {
     }
     if (appearanceState.debugScalpMagenta !== undefined) {
       uniforms.uDebugScalpMagenta.value = appearanceState.debugScalpMagenta ? 1.0 : 0.0;
-    }
-    if (appearanceState.buzzStrength !== undefined) {
-      uniforms.uBuzzStrength.value = THREE.MathUtils.clamp(appearanceState.buzzStrength, 0, 1);
     }
     if (appearanceState.hairColor) {
       uniforms.uHairColor.value.set(appearanceState.hairColor);

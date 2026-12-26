@@ -1,22 +1,13 @@
 /**
- * Avatar Studio — Hybrid Sculpted Hair-Card & Strand Brow/Lash System
+ * Avatar Studio — hair, beard, brows and lashes.
  *
- * Replaces the slow, jagged 12,000-strand procedural scalp hair and beard whiskers
- * with artist-sculpted MakeHuman Community CC0 / CC-BY 4.0 hair-card meshes
- * retargeted onto GNM Head v4 with exact 3D skull + ear SDF clearance (earPen = 0).
- *
- * Rendering & Performance:
- *  - ZERO per-frame CPU hair rebuild: scalp hair & beard live inside a head-attached
- *    group whose matrix copies `gnmModel.getHeadMatrix()` (0.00 ms CPU!).
- *  - Sparse k=3 canonical GNM skin deformation runs only when the head deforms
- *    (identity sliders or jaw drop on beards), updating ~500-4,800 vertices in <0.3 ms.
- *  - Two-pass WebGL2 Marschner hair-card shader:
- *      Pass 1 (Core): alphaTest=0.42, depthWrite=true (included in GLB export).
- *      Pass 2 (Soft): transparent=true, depthWrite=false, userData.exportSkip=true
- *                     for silky feathered hairlines and lock tips.
- *  - Keeps the approved 520 feathered brow strands and 276 zero-penetration eyelashes intact.
+ * Scalp hair: grown locks on the GPU (./groomHair.js).
+ * Beards: MakeHuman Community CC0 / CC-BY 4.0 cards retargeted to the GNM head
+ * (scripts/build_hair_assets.py), attached to the head matrix, k=3 skinned to the jaw.
+ * Brows and lashes: camera-facing strands, rebuilt when the face deforms.
  */
 import * as THREE from 'three';
+import { createGroomHair } from './groomHair.js';
 
 export const HAIR_STYLES = [
   { id: 'bald', label: 'Bald' },
@@ -650,9 +641,10 @@ export function createHairSystem(argA, argB) {
   headAttachedGroup.matrixAutoUpdate = false;
   group.add(headAttachedGroup);
 
-  // Two-pass sculpted hair-card materials
-  const hairCoreMat = makeHairCardMaterial({ name: 'hairCardsCore', blendPass: 'cutout', isBeard: false });
-  const hairSoftMat = makeHairCardMaterial({ name: 'hairCardsSoft', blendPass: 'soft', isBeard: false });
+  const scalpHair = createGroomHair();
+  group.add(scalpHair.group);
+
+  // Two-pass beard-card materials
   const beardCoreMat = makeHairCardMaterial({ name: 'beardCardsCore', blendPass: 'cutout', isBeard: true });
   const beardSoftMat = makeHairCardMaterial({ name: 'beardCardsSoft', blendPass: 'soft', isBeard: true });
 
@@ -669,12 +661,10 @@ export function createHairSystem(argA, argB) {
     isLash: true,
   });
 
-  // Asset cache for sculpted MakeHuman->GNM hair & beard meshes
+  // Asset cache for the beard meshes
   const texLoader = new THREE.TextureLoader();
-  const hairAssets = new Map();  // id -> { meta, parsed, colorTex, normalTex, coreMesh, softMesh }
-  const beardAssets = new Map();
+  const beardAssets = new Map(); // id -> { meta, parsed, colorTex, normalTex, coreMesh, softMesh }
   let lastDeformVersion = -1;
-  let currentStyle = null;
   let currentBeardStyle = null;
   let currentBrowKey = '';
   let lastModel = null;
@@ -705,7 +695,7 @@ export function createHairSystem(argA, argB) {
   const tmpEyeL2 = new THREE.Vector3();
   const tmpEyeR2 = new THREE.Vector3();
 
-  // Preload all sculpted hair & beard binaries + textures asynchronously once on startup
+  // Preload all beard binaries + textures asynchronously once on startup
   function loadTex(url, isColor) {
     return new Promise((resolve) => {
       texLoader.load(
@@ -727,7 +717,7 @@ export function createHairSystem(argA, argB) {
     });
   }
 
-  async function loadAssetEntry(entry, isBeard) {
+  async function loadBeard(entry) {
     const base = './assets/hair/';
     const [buf, colorTex, normalTex] = await Promise.all([
       fetch(base + entry.bin).then((r) => {
@@ -740,12 +730,12 @@ export function createHairSystem(argA, argB) {
     const parsed = parseHairBin(buf);
 
     // Clone materials per asset so each style keeps its own cached texture maps without rebinding
-    const coreMat = (isBeard ? beardCoreMat : hairCoreMat).clone();
-    const softMat = (isBeard ? beardSoftMat : hairSoftMat).clone();
+    const coreMat = beardCoreMat.clone();
+    const softMat = beardSoftMat.clone();
     coreMat.userData = { isSculptedHairCard: true };
     softMat.userData = { isSculptedHairCard: false };
-    coreMat.uniforms = THREE.UniformsUtils.clone((isBeard ? beardCoreMat : hairCoreMat).uniforms);
-    softMat.uniforms = THREE.UniformsUtils.clone((isBeard ? beardSoftMat : hairSoftMat).uniforms);
+    coreMat.uniforms = THREE.UniformsUtils.clone(beardCoreMat.uniforms);
+    softMat.uniforms = THREE.UniformsUtils.clone(beardSoftMat.uniforms);
     if (colorTex) {
       coreMat.uniforms.uColorTex.value = colorTex;
       softMat.uniforms.uColorTex.value = colorTex;
@@ -756,7 +746,7 @@ export function createHairSystem(argA, argB) {
     }
 
     const coreMesh = new THREE.Mesh(parsed.geom, coreMat);
-    coreMesh.name = isBeard ? 'beardCardsCore' : 'hairCardsCore';
+    coreMesh.name = 'beardCardsCore';
     coreMesh.castShadow = false;
     coreMesh.receiveShadow = false;
     coreMesh.renderOrder = 2;
@@ -768,7 +758,7 @@ export function createHairSystem(argA, argB) {
     };
 
     const softMesh = new THREE.Mesh(parsed.geom, softMat);
-    softMesh.name = isBeard ? 'beardCardsSoft' : 'hairCardsSoft';
+    softMesh.name = 'beardCardsSoft';
     softMesh.castShadow = false;
     softMesh.receiveShadow = false;
     softMesh.renderOrder = 3;
@@ -787,14 +777,8 @@ export function createHairSystem(argA, argB) {
       if (!resp.ok) throw new Error(`manifest HTTP ${resp.status}`);
       const manifest = await resp.json();
       await Promise.all([
-        ...(manifest.hair || []).map(async (e) => {
-          const rec = await loadAssetEntry(e, false);
-          hairAssets.set(e.id, rec);
-        }),
-        ...(manifest.beards || []).map(async (e) => {
-          const rec = await loadAssetEntry(e, true);
-          beardAssets.set(e.id, rec);
-        }),
+        scalpHair.start(manifest),
+        ...(manifest.beards || []).map(async (e) => beardAssets.set(e.id, await loadBeard(e))),
       ]);
       ready = true;
       applyActiveVisibility();
@@ -802,17 +786,12 @@ export function createHairSystem(argA, argB) {
         lastDeformVersion = -1; // force initial skinning snap once assets finish loading
       }
     } catch (err) {
-      console.error('[HairSystem] Failed to load sculpted hair assets:', err);
+      console.error('[HairSystem] Failed to load hair assets:', err);
       ready = true;
     }
   })();
 
   function applyActiveVisibility() {
-    for (const [id, rec] of hairAssets.entries()) {
-      const vis = id === currentStyle;
-      rec.coreMesh.visible = vis;
-      rec.softMesh.visible = vis;
-    }
     for (const [id, rec] of beardAssets.entries()) {
       const vis = id === currentBeardStyle;
       rec.coreMesh.visible = vis;
@@ -1170,9 +1149,9 @@ export function createHairSystem(argA, argB) {
   }
 
   // ---------------------------------------------------------------------------
-  // Per-frame update (ZERO CPU rebuild for scalp hair & beard!)
+  // Per-frame update
   // ---------------------------------------------------------------------------
-  function update(hairState, gnmModel, keyLightDir) {
+  function update(hairState, gnmModel, keyLightDir, lights) {
     if (!gnmModel) return;
     lastModel = gnmModel;
 
@@ -1188,8 +1167,7 @@ export function createHairSystem(argA, argB) {
     const beardColorHex = hairState?.beardColor ?? hairColorHex;
     const beardDensity = clamp(hairState?.beardDensity ?? 1.0, 0.35, 1.5);
 
-    const styleChanged = style !== currentStyle || beardStyle !== currentBeardStyle;
-    currentStyle = style;
+    const styleChanged = beardStyle !== currentBeardStyle;
     currentBeardStyle = beardStyle;
     if (styleChanged) applyActiveVisibility();
 
@@ -1206,17 +1184,8 @@ export function createHairSystem(argA, argB) {
       if (tmpKeyDir.lengthSq() > 1e-8) { tmpKeyDir.normalize(); hasKey = true; }
     }
 
-    // Sync uniforms across active hair & beard card materials
-    const activeHair = hairAssets.get(style);
-    if (activeHair) {
-      const aScale = mixNum(0.75, 1.25, clamp((density - 0.35) / 1.15, 0, 1));
-      for (const m of [activeHair.coreMat, activeHair.softMat]) {
-        m.uniforms.uColor.value.set(hairColorHex);
-        m.uniforms.uGray.value = gray;
-        m.uniforms.uAlphaScale.value = aScale;
-        if (hasKey) m.uniforms.uKeyDir.value.copy(tmpKeyDir);
-      }
-    }
+    scalpHair.update({ style, color: hairColorHex, gray, density }, gnmModel, lights);
+
     const activeBeard = beardAssets.get(beardStyle);
     if (activeBeard) {
       const bScale = mixNum(0.65, 1.25, clamp((beardDensity - 0.35) / 1.15, 0, 1));
@@ -1247,17 +1216,11 @@ export function createHairSystem(argA, argB) {
     const browKeyChanged = nextBrowKey !== currentBrowKey;
 
     // Sparse k=3 canonical skin deformation ONLY when active mesh is dirty
-    if (ready && basePos && (activeHair && (meshDeformed || activeHair.lastSkinnedVer !== deformVersion) || activeBeard && (meshDeformed || activeBeard.lastSkinnedVer !== deformVersion))) {
+    if (ready && basePos && activeBeard && activeBeard.lastSkinnedVer !== deformVersion) {
       headMatInv.copy(headMatrix).invert();
       const invArr = headMatInv.elements;
-      if (activeHair && activeHair.lastSkinnedVer !== deformVersion) {
-        skinRecordToModel(activeHair, origPos, basePos, invArr);
-        activeHair.lastSkinnedVer = deformVersion;
-      }
-      if (activeBeard && activeBeard.lastSkinnedVer !== deformVersion) {
-        skinRecordToModel(activeBeard, origPos, basePos, invArr);
-        activeBeard.lastSkinnedVer = deformVersion;
-      }
+      skinRecordToModel(activeBeard, origPos, basePos, invArr);
+      activeBeard.lastSkinnedVer = deformVersion;
     }
 
     if (meshDeformed || browKeyChanged) {
@@ -1272,20 +1235,17 @@ export function createHairSystem(argA, argB) {
   }
 
   function dispose() {
-    for (const map of [hairAssets, beardAssets]) {
-      for (const rec of map.values()) {
-        rec.parsed.geom.dispose();
-        rec.coreMat.dispose();
-        rec.softMat.dispose();
-        rec.colorTex?.dispose();
-        rec.normalTex?.dispose();
-      }
-      map.clear();
+    scalpHair.dispose();
+    for (const rec of beardAssets.values()) {
+      rec.parsed.geom.dispose();
+      rec.coreMat.dispose();
+      rec.softMat.dispose();
+      rec.colorTex?.dispose();
+      rec.normalTex?.dispose();
     }
+    beardAssets.clear();
     browMeshRef.mesh?.geometry.dispose();
     lashMeshRef.mesh?.geometry.dispose();
-    hairCoreMat.dispose();
-    hairSoftMat.dispose();
     beardCoreMat.dispose();
     beardSoftMat.dispose();
     browMat.dispose();
@@ -1296,7 +1256,9 @@ export function createHairSystem(argA, argB) {
     group,
     update,
     dispose,
-    waitForReady: () => readyPromise,
+    // Resolves when the assets in use can be drawn (await it after changing hairstyle)
+    waitForReady: () => readyPromise.then(() => scalpHair.ready()),
+    scalpHair,
     isReady: () => ready,
   };
 }

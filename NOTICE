@@ -61,6 +61,9 @@ Third-Party Attributions & Modifications
    Retargeted to Google GNM OpenXR Head v4 with Thin-Plate Spline warp, skull/ear
    SDF clearance, UV-aligned tangents, sparse k=3 skinning weights, and normalized
    512x512 luminance+alpha & tangent-space normal maps (scripts/build_hair_assets.py).
+   The beards are in use. Of the scalp hairstyles only textures remain in the
+   repository; the app's scalp hair is Avatar Studio's own work
+   (scripts/build_hair_grooms.py, Apache License, Version 2.0).
 
    CC0 1.0 Universal (Public Domain Dedication):
    - MakeHuman System Assets (`short01`, `short02`, `short04`, base mesh `base.obj`)

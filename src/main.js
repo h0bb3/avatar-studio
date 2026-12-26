@@ -583,7 +583,7 @@ async function init() {
   function applyAsymmetryState(partial = {}) {
     Object.assign(state.asymmetry, partial);
     gnmModel.setAsymmetry?.(state.asymmetry);
-    hairSystem?.update?.(state.hair, gnmModel, keyLightDir);
+    hairSystem?.update?.(state.hair, gnmModel, keyLightDir, hairLights());
     ui?.syncAsymmetry?.(state.asymmetry);
   }
 
@@ -602,7 +602,7 @@ async function init() {
       state.appearance.stubble = 0.0;
       ui?.syncAppearance(state.appearance);
     }
-    hairSystem?.update?.(state.hair, gnmModel, keyLightDir);
+    hairSystem?.update?.(state.hair, gnmModel, keyLightDir, hairLights());
     ui?.syncHair(state.hair);
   }
 
@@ -612,6 +612,11 @@ async function init() {
     eyewear.update(state.eyewear);
     ui?.syncEyewear?.(state.eyewear);
     return true;
+  }
+
+  function hairLights() {
+    const { keyLight, fillLight, rimLight, scene } = studioScene;
+    return { key: keyLight, fill: fillLight, rim: rimLight, envIntensity: scene.environmentIntensity };
   }
 
   function buildShaderAppearance() {
@@ -633,11 +638,7 @@ async function init() {
       beardColor: hs.beardColor || hs.color || state.appearance.stubbleColor,
       hairColor: hs.color,
       hairGray: hs.gray ?? 0,
-      buzzStrength:
-        hs.style === 'buzz'
-          ? Math.max(0.82, Math.min(1.0, (hs.density ?? 1.0) * 0.92))
-          : 0.0,
-      hairlineTint: hs.style === 'bald' || hs.style === 'buzz' ? 0.0 : 0.42,
+      hairlineTint: hs.style === 'bald' ? 0.0 : 0.85 * Math.min(1, 0.25 + 0.75 * (hs.density ?? 1)), // thin hair shows the scalp
     };
   }
 
@@ -647,7 +648,7 @@ async function init() {
     }
     if (clearPreset) state.presetId = null;
     gnmModel.setSemanticSliders(state.identity);
-    hairSystem?.update?.(state.hair, gnmModel, keyLightDir);
+    hairSystem?.update?.(state.hair, gnmModel, keyLightDir, hairLights());
     ui?.syncIdentity(state.identity, state.presetId);
   }
 
@@ -888,7 +889,7 @@ async function init() {
     syncKeyLightDir();
     const shaderAppearance = buildShaderAppearance();
     gnmModel.update(shaderAppearance, keyLightDir);
-    hairSystem?.update?.(state.hair, gnmModel, keyLightDir);
+    hairSystem?.update?.(state.hair, gnmModel, keyLightDir, hairLights());
     eyewear?.update(state.eyewear);
 
     if (lipActive) {
@@ -1334,6 +1335,7 @@ async function init() {
   }
 
   async function exportGLBBytesInternal({ includeMorphs = true, download = false, includeBase64 = true, maxBase64Bytes = Infinity, filename } = {}) {
+    await hairSystem?.waitForReady?.();
     renderFrameNow(0);
     const shaderAppearance = buildShaderAppearance();
     const result = await gnmModel.exportGLB?.(hairSystem?.group, shaderAppearance, state.hair, { includeMorphs, eyewear: eyewear?.group });
@@ -1639,8 +1641,9 @@ async function init() {
         }
         ui.syncStudio(state.studio, getCameraState());
       },
-      onSnapshotPNG: () => {
+      onSnapshotPNG: async () => {
         try {
+          await hairSystem?.waitForReady?.();
           const dataUrl = snapshotDataURL();
           const a = document.createElement('a');
           a.href = dataUrl;
@@ -1656,6 +1659,7 @@ async function init() {
       onExportGLB: async () => {
         try {
           ui.toast('Exporting GLB…');
+          await hairSystem?.waitForReady?.();
           const result = await gnmModel.exportGLB?.(
             hairSystem?.group,
             buildShaderAppearance(),
@@ -1876,7 +1880,7 @@ async function init() {
     },
     getMcpState: () => mcpBridge.state(),
     getMcpUrl: () => mcpBridge.mcpUrl(),
-    exportGLBBytes: async () => exportGLBBytesInternal(),
+    exportGLBBytes: (opts) => exportGLBBytesInternal(opts),
     snapshotDataURL: () => snapshotDataURL(),
     getStats: () => {
       const { verts, tris } = getMeshStats();
