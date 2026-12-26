@@ -30,6 +30,7 @@ import { fitPhotos } from './photo/photoFitter.js';
 import { createEyewear } from './rig/eyewear.js';
 import { defaultEyewearState, EYEWEAR_STYLES } from './api/eyewearStyles.js';
 import { fitShape, splitIdentity } from './photo/shapeFitter.js';
+import { readBrowLine } from './photo/browReader.js';
 import { readAppearance } from './photo/appearance.js';
 import { HEAD_PIVOT, buildRotationYXZ } from './photo/landmarkMap.js';
 import { projectPhotosToAlbedo } from './photo/albedoProjector.js';
@@ -379,6 +380,8 @@ function defaultHairState() {
     browColor: '#3a2d24',
     browThickness: 1.0,
     browShape: [0, 0, 0],
+    browLine: null,
+    lashLength: 1.0,
     beardStyle: 'none',
     beardColor: '#3a2d24',
     beardDensity: 0.85,
@@ -420,7 +423,7 @@ async function init() {
   let gnmModel = null;
   let hairSystem = null;
   let eyewear = null;
-  let avatarRevision = 0; // counts presets, so that a slow photo fit does not land on another avatar
+  let avatarRevision = 0; // counts changes of shape, so that a slow photo fit does not land on another avatar
   let ui = null;
 
   const state = {
@@ -569,6 +572,8 @@ async function init() {
     if (typeof next.skinTone === 'string') next.skinTone = hexToSkinTone(next.skinTone);
     if (next.collarColor && !next.pedestalColor) next.pedestalColor = next.collarColor;
     if (next.pedestalColor && !next.collarColor) next.collarColor = next.pedestalColor;
+    // A new iris colour is the colour of the whole iris unless the centre is given too
+    if (next.eyeColor !== undefined && next.eyeCenterColor === undefined) next.eyeCenterColor = null;
     Object.assign(state.appearance, next);
     if (Array.isArray(next.skinMarks)) {
       gnmModel.setSkinMarks?.(next.skinMarks);
@@ -629,7 +634,10 @@ async function init() {
       stubble: isCardBeard
         ? Math.max(state.appearance.stubble ?? 0, bs === 'fullBeard' ? 0.72 : bs === 'shortBoxed' ? 0.62 : 0.48)
         : (state.appearance.stubble ?? 0),
+      // The painted brow of the head model has a fixed place, so a brow with its own line goes without
+      browTint: hs.browLine ? 0 : state.appearance.browTint,
       browShape: hs.browShape,
+      browLine: hs.browLine?.map((knot) => knot.map((v) => v * 0.001)) ?? gnmModel.getUsualBrowLine(),
       browThickness: Math.min(1.6, hs.browThickness ?? 1) * ({ thick: 1.38, thin: 0.58 }[hs.browStyle] ?? 1),
       stubbleColor: isCardBeard
         ? (hs.beardColor || hs.color || state.appearance.stubbleColor)
@@ -643,6 +651,7 @@ async function init() {
   }
 
   function applySemanticSliders(map = {}, clearPreset = true) {
+    avatarRevision++;
     for (const [k, v] of Object.entries(map)) {
       if (Number.isFinite(Number(v))) state.identity[k] = Number(v);
     }
@@ -1187,7 +1196,6 @@ async function init() {
       let detail = null;
       let rest = {};
       let shapeErrorMm = null;
-      let browShift = null;
       if (dense.length > 0 && opts.dense !== false) {
         facePoints ??= await (await fetch('./assets/face_points.json')).json();
         const start = new Float64Array(gnmData.idScales.length);
@@ -1202,7 +1210,7 @@ async function init() {
             start,
             iterations: opts.iterations,
             // 4 is the slider solver's default weight, so the option scales both alike.
-            strength: opts.strength ?? (opts.regularization > 0 ? 1.6 / opts.regularization : undefined),
+            strength: opts.strength ?? (opts.regularization !== undefined ? 1.6 / Math.max(0.016, opts.regularization) : undefined),
           },
         );
         if (shape) {
@@ -1211,7 +1219,6 @@ async function init() {
           fit.saturatedCount = Object.values(split.sliders).filter((v) => Math.abs(v) >= 0.96).length;
           fit.quality.saturatedCount = fit.saturatedCount;
           detail = split.detail;
-          browShift = shape.browShift;
           shapeErrorMm = Number(shape.errorMm.toFixed(2));
           dense.forEach((i, n) => { fit.poses[i] = shape.poses[n]; });
           rest = restingFace(dense.map((i, n) => ({
@@ -1222,8 +1229,7 @@ async function init() {
         }
       }
       if (photos.some((p, i) => p !== photoState.photos[i]) || photos.length !== photoState.photos.length || revision !== avatarRevision) {
-        photoState.statusMessage = 'Fit cancelled: the avatar or the photos changed meanwhile.';
-        return getPhotoFitSummary();
+        throw new Error('The avatar or the photos changed meanwhile, so nothing was applied.');
       }
 
       // Apply the fitted shape. The solved faces are symmetric, so the random
@@ -1254,8 +1260,17 @@ async function init() {
           apPatch.lipColor = seen.lipColor;
           if (seen.browThickness !== null) {
             const thick = seen.browThickness > 1.6;
+            const withPoints = fit.acceptedPhotoIndices.filter((i) => photos[i].detected.points478?.length >= 478);
+            const line = readBrowLine(
+              withPoints.map((i) => ({ imageData: prepared[i].imageData, points478: photos[i].detected.points478 })),
+              withPoints.map((i) => fit.poses[i]),
+              gnmData,
+              { sliders: fit.sliders, identityDetail: detail, restingFace: rest },
+            );
+            fit.appearance.browLine = line;
             applyHairState({
-              browShape: browShift || [0, 0, 0],
+              browShape: [0, 0, 0],
+              browLine: line && line.map(([x, y, half]) => [x, y, Number((half / seen.browThickness).toFixed(2))]),
               browStyle: thick ? 'thick' : 'natural',
               browThickness: Number((seen.browThickness / (thick ? 1.38 : 1)).toFixed(2)),
               ...(seen.browColor ? { browColor: seen.browColor } : {}),
@@ -1270,10 +1285,14 @@ async function init() {
       let coverage = 0;
       let albedoStats = null;
       if (opts.applyAlbedo === true) {
+        eyewear.update(state.eyewear); // on the new face, since the frame is left out of the skin
         const proj = projectPhotosToAlbedo(prepared, fit.poses, gnmData, {
           size: 1024,
           sliders: fit.sliders,
           identityDetail: detail,
+          restingFace: rest,
+          bald: state.hair.style === 'bald',
+          framePoints: eyewear.framePoints(),
           skinTone: fit.appearance?.skinTone,
           undertone: fit.appearance?.skinUndertone,
           acceptedPhotoIndices: fit.acceptedPhotoIndices,

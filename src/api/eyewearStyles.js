@@ -12,5 +12,5 @@ export const EYEWEAR_STYLES = {
 };
 
 export function defaultEyewearState() {
-  return { style: 'none', color: '#8a6a3a', metalness: 1, size: 1, thickness: 1, height: 0, lensColor: '#ffffff', lensOpacity: 0.06 };
+  return { style: 'none', color: '#8a6a3a', metalness: 1, size: 1, lensHeight: 1, thickness: 1, height: 0, lensColor: '#ffffff', lensOpacity: 0.06 };
 }

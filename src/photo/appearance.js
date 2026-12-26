@@ -115,7 +115,7 @@ const NEUTRAL_YELLOW = [0.08, 0.2, 0.49, 0.75, 0.64];
 export function readAppearance(photos) {
   const seen = [];
   for (const { imageData: img, points478: pts } of photos) {
-    if (!img?.data || !(pts?.length >= 478)) continue;
+    if (!img?.data || !(pts?.length >= 478) || !pts.every((p) => Number.isFinite(p[0] + p[1]))) continue;
     const eyeWidth = Math.max(Math.hypot(pts[33][0] - pts[133][0], pts[33][1] - pts[133][1]), Math.hypot(pts[263][0] - pts[362][0], pts[263][1] - pts[362][1]));
     const eyes = EYES.map((e) => readEye(img, pts, e)).filter(Boolean);
     if (!eyes.length) continue;

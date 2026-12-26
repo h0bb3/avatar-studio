@@ -667,6 +667,7 @@ export function createHairSystem(argA, argB) {
   let lastDeformVersion = -1;
   let currentBeardStyle = null;
   let currentBrowKey = '';
+  let currentLashLength = null;
   let lastModel = null;
   let ready = false;
 
@@ -878,7 +879,7 @@ export function createHairSystem(argA, argB) {
   }
   initBrows();
 
-  function updateBrows(origPos, origNorm, style, thickness, headMatrix, shape = [0, 0, 0]) {
+  function updateBrows(origPos, origNorm, style, thickness, headMatrix, shape = [0, 0, 0], line = null, bind = null) {
     const browMesh = browMeshRef.mesh;
     if (!browMesh || browStrokes.length === 0) return;
     headQuat.setFromRotationMatrix(headMatrix);
@@ -908,8 +909,28 @@ export function createHairSystem(argA, argB) {
         }
       }
     };
-    smoothBrowArc(browPtsL);
-    smoothBrowArc(browPtsR);
+    if (line) {
+      // A brow read from photos grows along its own line on the skin
+      for (const [pts, norms, side] of [[browPtsL, browNormsL, 1], [browPtsR, browNormsR, -1]]) {
+        pts.forEach((p, i) => {
+          const f = (i / (pts.length - 1)) * (line.length - 1);
+          const k = Math.min(line.length - 2, Math.floor(f));
+          const [x, y] = [0, 1].map((q) => 0.001 * mixNum(line[k][q], line[k + 1][q], f - k));
+          const at = bind(side * x, y);
+          if (!at) return;
+          p.set(0, 0, 0);
+          norms[i].set(0, 0, 0);
+          at.verts.forEach((v, j) => {
+            p.addScaledVector(tmpA.fromArray(origPos, v * 3), at.weights[j]);
+            norms[i].addScaledVector(tmpA.fromArray(origNorm, v * 3), at.weights[j]);
+          });
+          norms[i].normalize();
+        });
+      }
+    } else {
+      smoothBrowArc(browPtsL);
+      smoothBrowArc(browPtsR);
+    }
     // Height of the hair against the head model at the inner, middle and outer brow, in mm
     for (const [pts, norms] of [[browPtsL, browNormsL], [browPtsR, browNormsR]]) {
       pts.forEach((p, i) => {
@@ -938,7 +959,10 @@ export function createHairSystem(argA, argB) {
       sampleSplinePolyline(pts, norms, u, pRoot, nRoot, arcTan);
 
       const bandEnv = smoothstep(0.0, 0.16, u) * (1.0 - smoothstep(0.46, 1.0, u) * 0.80);
-      const halfBand = (0.0029 * thickMul) * Math.max(0.20, bandEnv);
+      const k = line ? Math.min(line.length - 2, Math.floor(u * (line.length - 1))) : 0;
+      const halfBand = thickMul * (line
+        ? 0.00085 * mixNum(line[k][2], line[k + 1][2], u * (line.length - 1) - k)
+        : 0.0029 * Math.max(0.20, bandEnv));
       const archLift = style === 'arched' ? Math.sin(u * Math.PI) * 0.0034 * smoothstep(0.10, 0.88, u) : 0.0;
 
       tmpA.crossVectors(nRoot, arcTan);
@@ -1041,7 +1065,7 @@ export function createHairSystem(argA, argB) {
     }
   }
 
-  function updateLashes(origPos, origNorm, headMatrix, exprDict, gnmModel) {
+  function updateLashes(origPos, origNorm, headMatrix, exprDict, gnmModel, length = 1) {
     const lashMesh = lashMeshRef.mesh;
     if (!lashMesh || lashStrokes.length === 0) return;
     headQuat.setFromRotationMatrix(headMatrix);
@@ -1113,7 +1137,7 @@ export function createHairSystem(argA, argB) {
       const lenShape = ls.upper
         ? 0.0040 + Math.sin(ls.u * Math.PI * 0.90) * 0.0028 + ls.u * 0.0018
         : 0.0022 + Math.sin(ls.u * Math.PI) * 0.0014;
-      const stepLen = (lenShape * ls.rLen) / LASH_SEGMENTS;
+      const stepLen = (length * lenShape * ls.rLen) / LASH_SEGMENTS;
       const outSweep = ls.signX * (mixNum(-0.16, 0.72, ls.u) + ls.rSweep);
       const vBase = c * LASH_VERTS;
 
@@ -1162,6 +1186,7 @@ export function createHairSystem(argA, argB) {
     const browStyle = hairState?.browStyle ?? 'natural';
     const browThickness = hairState?.browThickness ?? 1.0;
     const browShape = hairState?.browShape ?? [0, 0, 0];
+    const browLine = hairState?.browLine ?? null;
     const browColorHex = hairState?.browColor ?? hairColorHex;
     const beardStyle = hairState?.beardStyle ?? 'none';
     const beardColorHex = hairState?.beardColor ?? hairColorHex;
@@ -1212,7 +1237,7 @@ export function createHairSystem(argA, argB) {
     const basePos = gnmModel.getBaseOrigVertices?.() || null;
     const deformVersion = gnmModel.getDeformVersion ? gnmModel.getDeformVersion() : -1;
     const meshDeformed = deformVersion !== lastDeformVersion;
-    const nextBrowKey = `${browStyle}_${browThickness.toFixed(2)}_${browShape.join()}`;
+    const nextBrowKey = `${browStyle}_${browThickness.toFixed(2)}_${browShape.join()}_${browLine}`;
     const browKeyChanged = nextBrowKey !== currentBrowKey;
 
     // Sparse k=3 canonical skin deformation ONLY when active mesh is dirty
@@ -1224,11 +1249,13 @@ export function createHairSystem(argA, argB) {
     }
 
     if (meshDeformed || browKeyChanged) {
-      updateBrows(origPos, origNorm, browStyle, browThickness, headMatrix, browShape);
+      updateBrows(origPos, origNorm, browStyle, browThickness, headMatrix, browShape, browLine, gnmModel.bindSkinPoint);
       currentBrowKey = nextBrowKey;
     }
-    if (meshDeformed) {
-      updateLashes(origPos, origNorm, headMatrix, gnmModel.getExpressions?.(), gnmModel);
+    const lashLength = clamp(hairState?.lashLength ?? 1, 0.2, 1.5);
+    if (meshDeformed || lashLength !== currentLashLength) {
+      currentLashLength = lashLength;
+      updateLashes(origPos, origNorm, headMatrix, gnmModel.getExpressions?.(), gnmModel, lashLength);
     }
 
     lastDeformVersion = deformVersion;

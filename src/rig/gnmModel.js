@@ -1,3 +1,4 @@
+import { bindFrontPoint } from './skinPoint.js';
 import * as THREE from 'three';
 import { GLTFExporter } from 'three/examples/jsm/exporters/GLTFExporter.js';
 import { createSkinMaterial, createBustPedestalMaterial } from '../render/skinShader.js';
@@ -334,6 +335,7 @@ export async function loadGnmModel(textures, onProgress) {
 
   // Create materials via Worker A's exact contract
   const skinMatCtrl = createSkinMaterial(textures, { side: THREE.FrontSide });
+  const usualBrowLine = []; // eight [x, y, half height] in metres, from the nose outwards
   {
     // Centre line of the brow at rest, smoothed like the strands in hairSystem.js
     const pts = (anchors?.brows?.left || []).map((v) => [Math.abs(basePos[v * 3]), basePos[v * 3 + 1]]);
@@ -341,11 +343,12 @@ export async function loadGnmModel(textures, onProgress) {
       for (let i = 1; i < pts.length - 1; i++) pts[i] = [0, 1].map((q) => 0.25 * pts[i - 1][q] + 0.5 * pts[i][q] + 0.25 * pts[i + 1][q]);
     }
     if (pts.length > 1) {
-      skinMatCtrl.uniforms.uBrowLine.value.forEach((p, k, all) => {
-        const u = (k / (all.length - 1)) * (pts.length - 1);
+      for (let k = 0; k < 8; k++) {
+        const u = (k / 7) * (pts.length - 1);
         const i = Math.min(pts.length - 2, Math.floor(u));
-        p.set(...[0, 1].map((q) => pts[i][q] + (pts[i + 1][q] - pts[i][q]) * (u - i)));
-      });
+        const [x, y] = [0, 1].map((q) => pts[i][q] + (pts[i + 1][q] - pts[i][q]) * (u - i));
+        usualBrowLine.push([x, y, 0.0029 * Math.max(0.24, smoothstep(0, 0.16, k / 7) * (1 - smoothstep(0.46, 1, k / 7) * 0.72))]);
+      }
     }
   }
   const bustMatCtrl = createBustPedestalMaterial();
@@ -1673,27 +1676,6 @@ export async function loadGnmModel(textures, onProgress) {
           b += (activeBrowColor.b * 0.82 - b) * bAmt;
         }
 
-        // Short hairs between the strands, as step 6a in skinShader.js
-        if (browFill > 0.01 && restValidUv[i] && restPosUv[i * 3 + 2] > 0.05) {
-          const [bx, by] = [Math.abs(restPosUv[i * 3]), restPosUv[i * 3 + 1]];
-          if (by > 0.29 && by < 0.35 && bx < 0.075) {
-            let best = 1;
-            let along = 0;
-            for (let k = 0; k < 7; k++) {
-              const [ax, ay] = [browLine[k].x, browLine[k].y + browLift(k / 7)];
-              const [sx, sy] = [browLine[k + 1].x - ax, browLine[k + 1].y + browLift((k + 1) / 7) - ay];
-              const t = clamp(((bx - ax) * sx + (by - ay) * sy) / Math.max(sx * sx + sy * sy, 1e-9), 0, 1);
-              const d = Math.hypot(bx - ax - sx * t, by - ay - sy * t);
-              if (d < best) { best = d; along = (k + t) / 7; }
-            }
-            const half = browHalf * Math.max(0.24, smoothstep(0, 0.16, along) * (1 - smoothstep(0.46, 1, along) * 0.72));
-            const band = (1 - smoothstep(0.55, 1.18, best / half)) * smoothstep(-0.02, 0.1, along) * (1 - smoothstep(0.93, 1, along)) * browFill;
-            r += (activeBrowColor.r * 0.68 - r) * band;
-            g += (activeBrowColor.g * 0.68 - g) * band;
-            b += (activeBrowColor.b * 0.68 - b) * band;
-          }
-        }
-
         // Beard / stubble under-shadow (targeted by activeBeardStyle)
         const stM = beardZone * (1 - sR) * (isCardBeard ? Math.max(stubbleAmt, 0.56) : stubbleAmt);
         if (stM > 0.005) {
@@ -1748,6 +1730,29 @@ export async function loadGnmModel(textures, onProgress) {
           }
         }
 
+        // Short hairs between the strands, as step 10b in skinShader.js
+        if (browFill > 0.01 && restValidUv[i] && restPosUv[i * 3 + 2] > 0.05) {
+          const [bx, by] = [Math.abs(restPosUv[i * 3]), restPosUv[i * 3 + 1]];
+          if (by > 0.29 && by < 0.35 && bx < 0.075) {
+            let best = 1;
+            let along = 0;
+            for (let k = 0; k < 7; k++) {
+              const [ax, ay] = [browLine[k].x, browLine[k].y + browLift(k / 7)];
+              const [sx, sy] = [browLine[k + 1].x - ax, browLine[k + 1].y + browLift((k + 1) / 7) - ay];
+              const t = clamp(((bx - ax) * sx + (by - ay) * sy) / Math.max(sx * sx + sy * sy, 1e-9), 0, 1);
+              const d = Math.hypot(bx - ax - sx * t, by - ay - sy * t);
+              if (d < best) { best = d; along = (k + t) / 7; }
+            }
+            const k = Math.min(6, Math.floor(along * 7));
+            const half = browHalf * (browLine[k].z + (browLine[k + 1].z - browLine[k].z) * (along * 7 - k));
+            const band = (1 - smoothstep(0.55, 1.18, best / half)) * smoothstep(-0.02, 0.1, along) * (1 - smoothstep(0.93, 1, along)) * browFill;
+            r += (activeBrowColor.r * 0.68 - r) * band;
+            g += (activeBrowColor.g * 0.68 - g) * band;
+            b += (activeBrowColor.b * 0.68 - b) * band;
+          }
+        }
+
+
         // Baked AO + deep nostril interior cavity darkness (opaque hairline_mask.b)
         const ao = 0.28 + 0.72 * sA;
         const aoMix = 1 + (ao - 1) * 0.78;
@@ -1778,6 +1783,7 @@ export async function loadGnmModel(textures, onProgress) {
       const iPx = readImagePixels(eyeIrisImg, S, S);
 
       const eyeCol = new THREE.Color(appState.eyeColor || '#4f7386');
+      const eyeCenter = new THREE.Color(appState.eyeCenterColor || appState.eyeColor || '#4f7386');
       const pupilSize = clamp(appState.pupilSize ?? 0.44, 0.05, 0.95);
       const limbalRing = clamp(appState.limbalRing ?? 0.55, 0, 1);
       const pupilRad = 0.22 + (0.52 - 0.22) * pupilSize;
@@ -1798,6 +1804,10 @@ export async function loadGnmModel(textures, onProgress) {
           sr += (0.72 - sr) * corner * 0.45;
           sg += (0.54 - sg) * corner * 0.45;
           sb += (0.52 - sb) * corner * 0.45;
+          const white = clamp(appState.scleraBrightness ?? 0.9, 0.3, 1.2) / 0.9;
+          sr *= white;
+          sg *= white;
+          sb *= white;
 
           const ir = rr / IRIS_SIN;
           const irisMask = smoothstep(-0.05, 0.12, dz) * (1 - smoothstep(0.95, 1.06, ir));
@@ -1812,9 +1822,11 @@ export async function loadGnmModel(textures, onProgress) {
             const limbalTex = iPx ? iPx[ip + 3] / 255 : 0.7;
 
             const sf = clamp(stroma * 1.15, 0, 1);
-            let irR = eyeCol.r * (0.38 + (1.42 - 0.38) * sf) + 0.03 * sf;
-            let irG = eyeCol.g * (0.38 + (1.42 - 0.38) * sf) + 0.035 * sf;
-            let irB = eyeCol.b * (0.38 + (1.42 - 0.38) * sf) + 0.04 * sf;
+            const rim = smoothstep(0.42, 0.72, ir + (stroma - 0.5) * 0.25);
+            const own = eyeCenter.clone().lerp(eyeCol, rim);
+            let irR = own.r * (0.38 + (1.42 - 0.38) * sf) + 0.03 * sf;
+            let irG = own.g * (0.38 + (1.42 - 0.38) * sf) + 0.035 * sf;
+            let irB = own.b * (0.38 + (1.42 - 0.38) * sf) + 0.04 * sf;
 
             // Warm amber collarette
             const colW = collarette * 0.48;
@@ -2369,6 +2381,8 @@ export async function loadGnmModel(textures, onProgress) {
     clearPhotoAlbedo,
     getPhotoAlbedoState,
     getPhotoFitData,
+    getUsualBrowLine: () => usualBrowLine,
+    bindSkinPoint: (x, y) => bindFrontPoint(basePos, partMeta.skin.renderToOrig, partMeta.skin.indices, x, y),
     exportGLB,
     dispose,
   };

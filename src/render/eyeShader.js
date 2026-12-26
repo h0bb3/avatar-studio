@@ -31,6 +31,7 @@ export function createEyeInnerMaterial(textures = {}, side = 'left') {
   const uniforms = {
     uIrisTex: { value: irisTex },
     uEyeColor: { value: new THREE.Color('#4f7386') },
+    uEyeCenter: { value: new THREE.Color('#4f7386') },
     uPupilSize: { value: 0.44 },
     uLimbalRing: { value: 0.55 },
     uSclera: { value: 0.9 },
@@ -82,6 +83,7 @@ export function createEyeInnerMaterial(textures = {}, side = 'left') {
         #include <common>
         uniform sampler2D uIrisTex;
         uniform vec3 uEyeColor;
+        uniform vec3 uEyeCenter;
         uniform float uPupilSize;
         uniform float uSclera;
         uniform float uLimbalRing;
@@ -150,13 +152,15 @@ export function createEyeInnerMaterial(textures = {}, side = 'left') {
         // Subtle radial color shift inside the iris (darker deep outer ring, brighter mid-stroma,
         // natural warm amber/hazel collarette around the pupil)
         float midRing = smoothstep(pupilRad, pupilRad + 0.18, r) * (1.0 - smoothstep(0.68, 0.96, r));
-        vec3 deepEye = uEyeColor * 0.38;
-        vec3 brightEye = uEyeColor * 1.42 + vec3(0.03, 0.035, 0.04);
+        // Many irises are another colour around the pupil than at the rim
+        vec3 ownEye = mix(uEyeCenter, uEyeColor, smoothstep(0.42, 0.72, r + (stroma - 0.5) * 0.25));
+        vec3 deepEye = ownEye * 0.38;
+        vec3 brightEye = ownEye * 1.42 + vec3(0.03, 0.035, 0.04);
         vec3 irisCol = mix(deepEye, brightEye, clamp(stroma * 1.15, 0.0, 1.0));
         irisCol = mix(irisCol, irisCol * 1.18, midRing * 0.35);
 
         // Collarette warm-amber melanin fleck ring
-        vec3 amberCol = mix(vec3(0.42, 0.24, 0.08), uEyeColor * vec3(1.35, 1.05, 0.65), 0.45);
+        vec3 amberCol = mix(vec3(0.42, 0.24, 0.08), ownEye * vec3(1.35, 1.05, 0.65), 0.45);
         irisCol = mix(irisCol, amberCol, collarette * 0.48);
 
         // Crisp dark limbal ring framing the iris (signature of youthful lifelike eyes!)
@@ -256,6 +260,7 @@ export function createEyeInnerMaterial(textures = {}, side = 'left') {
     }
     if (appearanceState.eyeColor) {
       uniforms.uEyeColor.value.set(appearanceState.eyeColor);
+      uniforms.uEyeCenter.value.set(appearanceState.eyeCenterColor || appearanceState.eyeColor);
     }
     if (appearanceState.pupilSize !== undefined) {
       uniforms.uPupilSize.value = THREE.MathUtils.clamp(appearanceState.pupilSize, 0.05, 0.95);

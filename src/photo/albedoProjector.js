@@ -61,7 +61,7 @@ function linearToSrgbByte(v) {
 }
 
 /** Deform canonical GNM rest positions using exact semantic slider PCA vectors. */
-function deformCanonicalPositions(gnmData, sliders = {}, detail = null) {
+export function deformCanonicalPositions(gnmData, sliders = {}, detail = null, expressions = null) {
   const { basePos, idQ, idScales, sliderDefs, sliderVectors } = gnmData;
   const out = new Float32Array(basePos);
   if (!idQ || !idScales || !sliderDefs || !sliderVectors) return out;
@@ -83,11 +83,18 @@ function deformCanonicalPositions(gnmData, sliders = {}, detail = null) {
     const qBase = k * stride;
     for (let i = 0; i < stride; i++) out[i] += w * idQ[qBase + i];
   }
+  // What the face does at rest in the photos
+  for (const [name, weight] of Object.entries(expressions || {})) {
+    const info = gnmData.expressions.find((e) => e.name === name);
+    for (let i = info?.offset ?? 0; i < (info?.offset ?? 0) + (info?.count ?? 0); i++) {
+      for (let a = 0; a < 3; a++) out[gnmData.exprIndices[i] * 3 + a] += (weight * gnmData.exprDeltas[i * 3 + a] * info.scale) / 32767;
+    }
+  }
   return out;
 }
 
 /** Compute smooth per-orig-vertex normals for the GNM skin mesh. */
-function computeSkinNormals(pos, skinR2O, skinIdx) {
+export function computeSkinNormals(pos, skinR2O, skinIdx) {
   const norm = new Float32Array(pos.length);
   for (let t = 0; t < skinIdx.length; t += 3) {
     const a = skinR2O[skinIdx[t]];
@@ -186,6 +193,36 @@ function buildPhotoZBuffer(pos, skinR2O, skinIdx, pose, width, height, zSize, pi
     }
   }
   return { zBuf, zSize, sx, sy, rot: R };
+}
+
+/**
+ * How much of a photo is covered by spectacles, 0 to 1 per z-buffer cell. `points`
+ * lie on the frame. The margin also takes the frame's own narrow shadow.
+ */
+function frameMask(points, pose, { zSize, sx, sy, rot: R }, pivot) {
+  const mask = new Float32Array(zSize * zSize);
+  const [rx, ry] = [0.005 * pose.scale * sx, 0.005 * pose.scale * sy];
+  for (let i = 0; i < points.length; i += 3) {
+    const [x, y, z] = [points[i] - pivot[0], points[i + 1] - pivot[1], points[i + 2] - pivot[2]];
+    const pf = 1 / Math.max(0.25, 1 - (R[6] * x + R[7] * y + R[8] * z) * (pose.invD || 0));
+    const cx = (pose.scale * pf * (R[0] * x + R[1] * y + R[2] * z) + pose.tx) * sx;
+    const cy = (-pose.scale * pf * (R[3] * x + R[4] * y + R[5] * z) + pose.ty) * sy;
+    for (let v = Math.max(0, Math.floor(cy - ry)); v <= Math.min(zSize - 1, cy + ry); v++) {
+      for (let u = Math.max(0, Math.floor(cx - rx)); u <= Math.min(zSize - 1, cx + rx); u++) {
+        const c = 1 - smoothstep(0.45, 1, Math.hypot((u + 0.5 - cx) / rx, (v + 0.5 - cy) / ry));
+        if (c > mask[v * zSize + u]) mask[v * zSize + u] = c;
+      }
+    }
+  }
+  return mask;
+}
+
+function coverAt({ covered, zSize, sx, sy }, x, y) {
+  if (!covered) return 0;
+  const [u, v] = [clamp(x * sx - 0.5, 0, zSize - 1.001), clamp(y * sy - 0.5, 0, zSize - 1.001)];
+  const [i, j] = [Math.floor(u), Math.floor(v)];
+  const row = (k) => covered[k * zSize + i] * (1 - u + i) + covered[k * zSize + i + 1] * (u - i);
+  return row(j) * (1 - v + j) + row(j + 1) * (v - j);
 }
 
 /** Bilinearly sample RGBA photo in linear RGB space. */
@@ -303,7 +340,7 @@ export function projectPhotosToBuffer(photos, poses, gnmData, options = {}) {
   } = gnmData;
 
   const fittedSliders = options.sliders || gnmData.fittedSliders || {};
-  const deformedPos = deformCanonicalPositions(gnmData, fittedSliders, options.identityDetail);
+  const deformedPos = deformCanonicalPositions(gnmData, fittedSliders, options.identityDetail, options.restingFace);
   const deformedNorm = computeSkinNormals(deformedPos, skinRenderToOrig, skinIndices);
 
   const validPhotos = [];
@@ -332,6 +369,7 @@ export function projectPhotosToBuffer(photos, poses, gnmData, options = {}) {
       weight: photo.weight !== undefined ? Math.max(0.05, Number(photo.weight)) : 1.0,
       hasSmileOrOpenMouth: (photo.expressions?.smileScore || 0) > 0.30 || (photo.expressions?.jawOpen || 0) > 0.12,
       ...zInfo,
+      covered: options.framePoints ? frameMask(options.framePoints, pose, zInfo, pivot) : null,
       // 1st-order `a + b·N` delighting normal equations (4x4 for R, G, B)
       ata: new Float64Array(16),
       atbR: new Float64Array(4),
@@ -364,6 +402,7 @@ export function projectPhotosToBuffer(photos, poses, gnmData, options = {}) {
   const texPos = new Float32Array(totalPx * 3);  // deformed 3D position
   const texNorm = new Float32Array(totalPx * 3); // deformed 3D normal
   const texFaceEligible = new Uint8Array(totalPx);
+  const texScalp = new Float32Array(totalPx); // where hair may grow, when the avatar is bald
 
   const hlSample = new Float32Array(3);
   const rgbTmp = new Float32Array(3);
@@ -440,9 +479,11 @@ export function projectPhotosToBuffer(photos, poses, gnmData, options = {}) {
         //  - lower neck & back of head
         const mouthFade = 1 - smoothstep(0.05, 0.25, ms);
         const nostrilFade = 1 - smoothstep(0.06, 0.45, hlSample[2]);
-        const hairlineFade = hairlineMaskData
+        const hairline = hairlineMaskData
           ? 1 - smoothstep(0.18, 0.72, Math.max(hlSample[0], hlSample[1] * 0.9))
           : 1 - smoothstep(0.352, 0.376, rpy);
+        const hairlineFade = options.bald ? 1 - smoothstep(0.38, 0.41, rpy) : hairline;
+        if (options.bald) texScalp[ti] = 1 - hairline;
         const earFade = 1 - smoothstep(0.068, 0.085, Math.abs(rpx)) * (1 - smoothstep(0.008, 0.036, rpz));
         const neckFade = smoothstep(0.165, 0.205, rpy);
         const backFade = smoothstep(-0.015, 0.035, rpz);
@@ -497,7 +538,7 @@ export function projectPhotosToBuffer(photos, poses, gnmData, options = {}) {
           const zy = clamp(Math.floor(vPx * vp.sy), 0, vp.zSize - 1);
           if (rz < vp.zBuf[zy * vp.zSize + zx] - zEps) continue;
 
-          const w = Math.pow(ncz, 3) * vp.weight * texAlpha[ti];
+          const w = Math.pow(ncz, 3) * vp.weight * texAlpha[ti] * (1 - coverAt(vp, uPx, vPx));
           if (w < 0.01) continue;
 
           samplePhotoLinear(vp.imageData, uPx, vPx, rgbTmp);
@@ -538,6 +579,8 @@ export function projectPhotosToBuffer(photos, poses, gnmData, options = {}) {
         clamp(vp.fitG[0] + vp.fitG[3], 0.04, 0.95),
         clamp(vp.fitB[0] + vp.fitB[3], 0.04, 0.95),
       ];
+      const front = (f) => f[0] + f[3];
+      vp.skinLum = 0.2126 * front(vp.fitR) + 0.7152 * front(vp.fitG) + 0.0722 * front(vp.fitB); // unclamped, for dim photos
       target[0] += vp.baseMean[0] * vp.sumW;
       target[1] += vp.baseMean[1] * vp.sumW;
       target[2] += vp.baseMean[2] * vp.sumW;
@@ -631,7 +674,7 @@ export function projectPhotosToBuffer(photos, poses, gnmData, options = {}) {
         smoothstep(0, 8, iw - 1 - uPx) *
         smoothstep(0, 8, vPx) *
         smoothstep(0, 8, ih - 1 - vPx);
-      const w = Math.pow(ncz, 4) * edgeFade * vp.weight;
+      const w = Math.pow(ncz, 4) * edgeFade * vp.weight * (1 - coverAt(vp, uPx, vPx));
       if (w < 1e-4) continue;
 
       // Smooth elliptical mouth feather when smiling/open mouth so procedural lips blend naturally (no hard box or teeth bake!)
@@ -642,9 +685,15 @@ export function projectPhotosToBuffer(photos, poses, gnmData, options = {}) {
         mouthFadeSmile = smoothstep(0.55, 1.35, Math.hypot(mx, my));
         if (mouthFadeSmile < 1e-3) continue;
       }
-      const viewWeight = w * mouthFadeSmile;
-
       samplePhotoLinear(vp.imageData, uPx, vPx, rgbTmp);
+      let viewWeight = w * mouthFadeSmile;
+      if (texScalp[ti] > 0 && vp.sumW >= 2.0) {
+        // The person may have hair even if the avatar has none: take only what is as light as the skin
+        const shade = (0.2126 * rgbTmp[0] + 0.7152 * rgbTmp[1] + 0.0722 * rgbTmp[2]) /
+          Math.max(1e-3, vp.skinLum);
+        viewWeight *= 1 - texScalp[ti] * (1 - smoothstep(0.4, 0.65, shade));
+        if (viewWeight < 1e-4) continue;
+      }
       let cr = rgbTmp[0];
       let cg = rgbTmp[1];
       let cb = rgbTmp[2];

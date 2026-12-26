@@ -48,14 +48,26 @@ const VISEME_SHAPES = Object.freeze({
     jaw_drop: 0.09,
   },
   rounded: {
-    lip_funneler_lt: 0.68,
-    lip_funneler_rt: 0.68,
-    lip_funneler_lb: 0.56,
-    lip_funneler_rb: 0.56,
-    lip_pucker_l: 0.56,
-    lip_pucker_r: 0.56,
+    lip_funneler_lt: 0.34,
+    lip_funneler_rt: 0.34,
+    lip_funneler_lb: 0.30,
+    lip_funneler_rb: 0.30,
+    lip_pucker_l: 0.60,
+    lip_pucker_r: 0.60,
     jaw_drop: 0.22,
     tongue_down: 0.10,
+  },
+  // oo, u, w: a small round opening. The funnel shapes bare the teeth.
+  puckered: {
+    lip_funneler_lt: 0.08,
+    lip_funneler_rt: 0.08,
+    lip_funneler_lb: 0.08,
+    lip_funneler_rb: 0.08,
+    lip_pucker_l: 0.92,
+    lip_pucker_r: 0.92,
+    jaw_drop: 0.08,
+    lips_toward: 0.10,
+    tongue_down: 0.06,
   },
   wide: {
     lip_stretcher_l: 0.56,
@@ -69,11 +81,11 @@ const VISEME_SHAPES = Object.freeze({
     jaw_drop: 0.18,
   },
   open: {
-    jaw_drop: 0.54,
-    lower_lip_depressor_l: 0.22,
-    lower_lip_depressor_r: 0.22,
-    upper_lip_raiser_l: 0.16,
-    upper_lip_raiser_r: 0.16,
+    jaw_drop: 0.42,
+    lower_lip_depressor_l: 0.16,
+    lower_lip_depressor_r: 0.16,
+    upper_lip_raiser_l: 0.07,
+    upper_lip_raiser_r: 0.07,
     tongue_down: 0.26,
   },
   alveolar: {
@@ -101,6 +113,7 @@ const VISEME_DURATION_SEC = Object.freeze({
   bilabial: 0.088,
   labiodental: 0.090,
   rounded: 0.118,
+  puckered: 0.118,
   wide: 0.104,
   open: 0.124,
   alveolar: 0.068,
@@ -108,6 +121,10 @@ const VISEME_DURATION_SEC = Object.freeze({
   velar: 0.072,
   rest: 0.070,
 });
+
+// How early the lips start on a sound, and how late they let go, in seconds.
+// Rounding begins already in the sound before it.
+const VISEME_LEAD_SEC = Object.freeze({ bilabial: 0.042, labiodental: 0.045, rounded: 0.085, puckered: 0.095 });
 
 const DIGRAPH_RULES = [
   ['ph', 'labiodental', 0.95],
@@ -118,13 +135,13 @@ const DIGRAPH_RULES = [
   ['kj', 'sibilant', 0.90],
   ['th', 'alveolar', 0.85],
   ['ng', 'velar', 0.72],
-  ['qu', 'rounded', 0.92],
+  ['qu', 'puckered', 0.92],
   ['ee', 'wide', 1.0],
   ['ea', 'wide', 0.92],
   ['ie', 'wide', 0.90],
   ['ey', 'wide', 0.88],
-  ['oo', 'rounded', 1.0],
-  ['ou', 'rounded', 0.92],
+  ['oo', 'puckered', 1.0],
+  ['ou', 'puckered', 0.92],
   ['ow', 'rounded', 0.90],
   ['aa', 'open', 1.0],
   ['ae', 'open', 0.92],
@@ -139,8 +156,8 @@ const CHAR_VISEME_MAP = Object.freeze({
   f: ['labiodental', 0.96],
   v: ['labiodental', 0.90],
   o: ['rounded', 0.94],
-  u: ['rounded', 0.88],
-  w: ['rounded', 0.92],
+  u: ['puckered', 0.88],
+  w: ['puckered', 0.92],
   å: ['rounded', 0.94],
   ö: ['rounded', 0.88],
   ø: ['rounded', 0.88],
@@ -483,7 +500,7 @@ export function buildVisemeTimeline(text, rate = 1.0, lang) {
     const lengthMul = matched.isDigraph ? 1.18 : matched.isDoubled ? 1.24 : 1.0;
     const dur = baseDur * lengthMul;
     const isVowel =
-      matched.viseme === 'open' || matched.viseme === 'wide' || matched.viseme === 'rounded';
+      matched.viseme === 'open' || matched.viseme === 'wide' || matched.viseme === 'rounded' || matched.viseme === 'puckered';
     const emphasis = isVowel && syllableIndex === 0 ? 0.65 : isVowel ? 0.28 : 0.0;
     if (isVowel) syllableIndex += 1;
 
@@ -588,20 +605,22 @@ function sampleTimelineAtTime(timeline, t) {
 
   for (const seg of timeline.segments) {
     // Coarticulation bleed window (tighter on bilabials so p/b/m snap crisply)
-    const pad = seg.isBilabial ? 0.028 : 0.048;
+    const pad = VISEME_LEAD_SEC[seg.viseme] ?? 0.062;
     const winStart = seg.start - pad;
-    const winEnd = seg.end + pad;
+    const fade = Math.min(pad, Math.max(0.001, timeline.duration - seg.end)); // back at rest when the line ends
+    const winEnd = seg.end + fade;
     if (time < winStart || time > winEnd) continue;
 
     let env = 0;
+    const edge = seg.isBilabial ? 0.88 : 0.68;
     if (time < seg.start) {
-      env = raisedCosine((time - winStart) / pad);
+      env = edge * raisedCosine((time - winStart) / pad);
     } else if (time > seg.end) {
-      env = 1 - raisedCosine((time - seg.end) / pad);
+      env = edge * (1 - raisedCosine((time - seg.end) / fade));
     } else {
-      // Sustain plateau with slight raised-cosine peak for organic motion
+      // A vowel opens towards its middle instead of standing still
       const u = (time - seg.start) / Math.max(0.001, seg.duration);
-      env = seg.isBilabial ? 0.88 + 0.12 * Math.sin(Math.PI * u) : 0.82 + 0.18 * Math.sin(Math.PI * u);
+      env = seg.isBilabial ? 0.88 + 0.12 * Math.sin(Math.PI * u) : 0.68 + 0.32 * Math.sin(Math.PI * u);
     }
 
     const w = env * seg.weight;
@@ -626,7 +645,7 @@ function sampleTimelineAtTime(timeline, t) {
       }
     }
 
-    if (seg.viseme === 'open' || seg.viseme === 'rounded' || seg.viseme === 'wide') {
+    if (seg.viseme === 'open' || seg.viseme === 'rounded' || seg.viseme === 'puckered' || seg.viseme === 'wide') {
       energy = Math.max(energy, env * seg.weight);
     } else {
       energy = Math.max(energy, env * seg.weight * 0.45);

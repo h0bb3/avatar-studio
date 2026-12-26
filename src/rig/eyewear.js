@@ -25,6 +25,7 @@ export function createEyewear(gnmModel) {
   let shapeKey = null;
   let styleKey = '';
   let shape = null;
+  let shadows = false; // a thin wire so near the skin only leaves scraps of a shadow
 
   function identityShape(z) {
     const pos = Float32Array.from(data.basePos);
@@ -63,7 +64,7 @@ export function createEyewear(gnmModel) {
   function add(geometry, material, name) {
     const mesh = new THREE.Mesh(geometry, material);
     mesh.name = name;
-    mesh.castShadow = material === frame;
+    mesh.castShadow = shadows && material === frame;
     mesh.receiveShadow = material === frame;
     if (material === lens) mesh.renderOrder = 6;
     group.add(mesh);
@@ -94,8 +95,9 @@ export function createEyewear(gnmModel) {
     const middle = (near[0].x + near[1].x) / 2;
     const scale = state.size * (half / 0.0309);
     const rx = style.rx * scale;
-    const ry = style.ry * scale;
+    const ry = style.ry * scale * state.lensHeight;
     const wire = style.wire * state.thickness;
+    shadows = wire >= 0.0016;
     const y = (near[0].y + near[1].y) / 2 - 0.001 + state.height * 0.01;
     // Keep room for the bridge between large lenses.
     const cx = Math.max(half + 0.0005, rx + 0.0065);
@@ -196,7 +198,7 @@ export function createEyewear(gnmModel) {
       shapeKey = Float32Array.from(z);
       shape = identityShape(z);
     }
-    const key = [state.style, state.size, state.thickness, state.height].join();
+    const key = [state.style, state.size, state.lensHeight, state.thickness, state.height].join();
     if (moved || key !== styleKey) {
       styleKey = key;
       build(state);
@@ -208,11 +210,17 @@ export function createEyewear(gnmModel) {
     lens.opacity = state.lensOpacity;
   }
 
+  /** Points on the frame at rest, for leaving it out of the skin read from photos. */
+  function framePoints() {
+    if (!group.visible) return null;
+    return group.children.filter((m) => m.material === frame).flatMap((m) => Array.from(m.geometry.attributes.position.array));
+  }
+
   function dispose() {
     clear();
     frame.dispose();
     lens.dispose();
   }
 
-  return { group, update, dispose };
+  return { group, update, framePoints, dispose };
 }

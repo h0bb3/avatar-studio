@@ -145,9 +145,9 @@ export function createSkinMaterial(textures = {}, opts = {}) {
     uLipOpacity: { value: 0.42 },
     uLipGloss: { value: 0.40 },
     uBrowTint: { value: 0.52 },
-    uBrowLine: { value: Array.from({ length: 8 }, () => new THREE.Vector2()) },
+    uBrowLine: { value: Array.from({ length: 8 }, () => new THREE.Vector3()) }, // x, y and half height,
     uBrowFill: { value: 0 },
-    uBrowHalf: { value: 0.003 },
+    uBrowHalf: { value: 1 },
     uBrowShape: { value: new THREE.Vector3() },
     uBrowColor: { value: new THREE.Color('#34251d') },
     uHairlineTint: { value: 0.0 },
@@ -198,7 +198,7 @@ export function createSkinMaterial(textures = {}, opts = {}) {
     envMapIntensity: 0.66,
   });
 
-  material.customProgramCacheKey = () => 'avatar-studio-skin-v12';
+  material.customProgramCacheKey = () => 'avatar-studio-skin-v14';
 
   material.onBeforeCompile = (shader) => {
     Object.assign(shader.uniforms, uniforms);
@@ -262,7 +262,7 @@ export function createSkinMaterial(textures = {}, opts = {}) {
         uniform float uLipOpacity;
         uniform float uLipGloss;
         uniform float uBrowTint;
-        uniform vec2 uBrowLine[8];
+        uniform vec3 uBrowLine[8];
         uniform float uBrowFill;
         uniform float uBrowHalf;
         uniform vec3 uBrowShape;
@@ -682,27 +682,6 @@ export function createSkinMaterial(textures = {}, opts = {}) {
         // Lowered to match real GNM orbital brow bone (~y = 0.315-0.321)
         float browZone = smoothstep(0.311, 0.315, vSkinRestPos.y);
         baseCol = mix(baseCol, uBrowColor * 0.82, browLashMask * browZone * uBrowTint * 0.72);
-        // 6a. Short hairs and their shadow between the strands of a full brow
-        if (uBrowFill > 0.01 && browLashMask + browZone > 0.0 && vSkinRestPos.z > 0.05) {
-          vec2 bp = vec2(abs(vSkinRestPos.x), vSkinRestPos.y);
-          float best = 1.0;
-          float across = 0.0;
-          float along = 0.0;
-          for (int i = 0; i < 7; i++) {
-            vec2 from = uBrowLine[i] + vec2(0.0, browLift(float(i) / 7.0));
-            vec2 seg = uBrowLine[i + 1] + vec2(0.0, browLift(float(i + 1) / 7.0)) - from;
-            float t = clamp(dot(bp - from, seg) / max(dot(seg, seg), 1e-9), 0.0, 1.0);
-            vec2 off = bp - from - seg * t;
-            float d = length(off);
-            if (d < best) { best = d; across = off.y; along = (float(i) + t) / 7.0; }
-          }
-          float halfBand = uBrowHalf * max(0.24, smoothstep(0.0, 0.16, along) * (1.0 - smoothstep(0.46, 1.0, along) * 0.72));
-          vec2 grain = vec2((bp.x - across * 0.9) * 2600.0, (bp.y + bp.x * 0.45) * 420.0);
-          float hairs = valueNoise(grain) * 0.6 + valueNoise(grain * 2.1 + 7.0) * 0.4;
-          float band = 1.0 - smoothstep(0.55, 1.18, best / halfBand + (hairs - 0.5) * 0.7);
-          band *= smoothstep(-0.02, 0.10, along + hairs * 0.05) * (1.0 - smoothstep(0.93, 1.0, along));
-          baseCol = mix(baseCol, uBrowColor * mix(0.42, 0.95, hairs), band * uBrowFill);
-        }
         // Subtle baseline darkening along eyelids even with eyeliner = 0
         baseCol = mix(baseCol, uBrowColor * 0.42, lashMask * 0.36);
 
@@ -774,6 +753,28 @@ export function createSkinMaterial(textures = {}, opts = {}) {
           float photoMask = (1.0 - mouthSockMask) * (1.0 - scalpUnder) * (1.0 - nostrilDark);
           float photoBlend = clamp(photoCol.a * uPhotoAlbedoStrength * photoMask, 0.0, 1.0);
           baseCol = mix(baseCol, photoCol.rgb, photoBlend);
+        }
+
+        // 10b. Short hairs and their shadow between the strands of a full brow
+        if (uBrowFill > 0.01 && vSkinRestPos.z > 0.05) {
+          vec2 bp = vec2(abs(vSkinRestPos.x), vSkinRestPos.y);
+          float best = 1.0;
+          float across = 0.0;
+          float along = 0.0;
+          float halfBand = 0.003;
+          for (int i = 0; i < 7; i++) {
+            vec2 from = uBrowLine[i].xy + vec2(0.0, browLift(float(i) / 7.0));
+            vec2 seg = uBrowLine[i + 1].xy + vec2(0.0, browLift(float(i + 1) / 7.0)) - from;
+            float t = clamp(dot(bp - from, seg) / max(dot(seg, seg), 1e-9), 0.0, 1.0);
+            vec2 off = bp - from - seg * t;
+            float d = length(off);
+            if (d < best) { best = d; across = off.y; along = (float(i) + t) / 7.0; halfBand = uBrowHalf * mix(uBrowLine[i].z, uBrowLine[i + 1].z, t); }
+          }
+          vec2 grain = vec2((bp.x - across * 0.9) * 2600.0, (bp.y + bp.x * 0.45) * 420.0);
+          float hairs = valueNoise(grain) * 0.6 + valueNoise(grain * 2.1 + 7.0) * 0.4;
+          float band = 1.0 - smoothstep(0.55, 1.18, best / halfBand + (hairs - 0.5) * 0.7);
+          band *= smoothstep(-0.02, 0.10, along + hairs * 0.05) * (1.0 - smoothstep(0.93, 1.0, along));
+          baseCol = mix(baseCol, uBrowColor * mix(0.42, 0.95, hairs), band * uBrowFill);
         }
 
         baseCol *= mix(1.0, bakedAO, 0.78);
@@ -1014,11 +1015,12 @@ export function createSkinMaterial(textures = {}, opts = {}) {
     if (appearanceState.browTint !== undefined) {
       uniforms.uBrowTint.value = THREE.MathUtils.clamp(appearanceState.browTint, 0, 1);
     }
+    appearanceState.browLine?.forEach((knot, k) => uniforms.uBrowLine.value[k].fromArray(knot));
     if (appearanceState.browShape) uniforms.uBrowShape.value.fromArray(appearanceState.browShape);
     if (appearanceState.browThickness !== undefined) {
       const t = appearanceState.browThickness;
       uniforms.uBrowFill.value = 0.25 + 0.6 * THREE.MathUtils.smoothstep(t, 0.9, 1.8);
-      uniforms.uBrowHalf.value = 0.0029 * t;
+      uniforms.uBrowHalf.value = t;
     }
     if (appearanceState.browColor || appearanceState.hairColor) {
       uniforms.uBrowColor.value.set(appearanceState.browColor || appearanceState.hairColor);

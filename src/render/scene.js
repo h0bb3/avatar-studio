@@ -21,9 +21,9 @@ THREE.ShaderChunk.shadowmap_pars_fragment = THREE.ShaderChunk.shadowmap_pars_fra
     float reach = clamp( spread * 0.03, 2.0 / mapSize.x, 0.013 );
     float sum = 0.0;
     float hits = 0.0;
-    for ( int i = 0; i < 16; i ++ ) {
+    for ( int i = 0; i < 32; i ++ ) {
       float a = float( i ) * 2.3999632 + turn;
-      float d = unpackRGBAToDepth( texture2D( map, p.xy + reach * sqrt( ( float( i ) + 0.5 ) / 16.0 ) * vec2( cos( a ), sin( a ) ) ) );
+      float d = unpackRGBAToDepth( texture2D( map, p.xy + reach * sqrt( ( float( i ) + 0.5 ) / 32.0 ) * vec2( cos( a ), sin( a ) ) ) );
       if ( d < p.z ) { sum += d; hits += 1.0; }
     }
     if ( hits < 0.5 ) return 1.0;

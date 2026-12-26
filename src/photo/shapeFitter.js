@@ -36,14 +36,13 @@ const PRIOR_YAW_LIMIT = (62 * Math.PI) / 180;
 
 // A good fit ends near 2 mm. Far above that the points do not belong to the shape.
 const MAX_ERROR_MM = 6;
-const BROW_ROWS = [[[107, 55], [336, 285]], [[105, 52], [334, 282]], [[70, 46], [300, 276]]];
 
 /**
  * @param {Array} photos `{ points478: [[x, y], ...], pose }` in pixels, with a start pose
  * @param {Object} gnm from `gnmModel.getPhotoFitData()`
  * @param {Object} table contents of face_points.json
  * @param {Object} [options] `{ start: Float64Array(K), iterations, strength }`
- * @returns {{ identity, expressions, poses, errorMm, browShift } | null} null when it found no believable face
+ * @returns {{ identity, expressions, poses, errorMm } | null} null when it found no believable face
  */
 export function fitShape(photos, gnm, table, options = {}) {
   const { basePos, idQ, idScales, expressions, exprIndices, exprDeltas } = gnm;
@@ -96,7 +95,7 @@ export function fitShape(photos, gnm, table, options = {}) {
       if (!Number.isFinite(pt?.[0]) || !Number.isFinite(pt[1]) || va < 0 || vb < 0) continue;
       const mm = (1 - f) * table.spread[y][l] + f * table.spread[y + 1][l];
       const sigma = 0.0012 + mm * 0.001;
-      out.push({ l, a: slot.get(va), b: slot.get(vb), f, x: pt[0], y: pt[1], w: 1 / (sigma * sigma * POINTS_PER_OBSERVATION) });
+      out.push({ a: slot.get(va), b: slot.get(vb), f, x: pt[0], y: pt[1], w: 1 / (sigma * sigma * POINTS_PER_OBSERVATION) });
     }
     return out;
   };
@@ -120,8 +119,10 @@ export function fitShape(photos, gnm, table, options = {}) {
   const jx = new Float64Array(K + E);
   const jy = new Float64Array(K + E);
   let errorMm = Infinity;
+  let settled = false;
 
-  for (let it = 0; it < iterations; it++) {
+  // The last round only measures the final shape.
+  for (let it = 0; it <= iterations; it++) {
     const H = new Float64Array(M * M);
     const g = new Float64Array(M);
     let sum = 0;
@@ -176,6 +177,8 @@ export function fitShape(photos, gnm, table, options = {}) {
         }
       });
     }
+    errorMm = (1000 * sum) / Math.max(1, count);
+    if (settled || it === iterations) break;
     for (let a = 0; a < M; a++) for (let b = 0; b < a; b++) H[a * M + b] = H[b * M + a];
     for (let a = 0; a < M; a++) {
       const sigma = a < K ? 1 : shapes[(a - K) % E].sigma;
@@ -189,39 +192,15 @@ export function fitShape(photos, gnm, table, options = {}) {
       largest = Math.max(largest, Math.abs(next - x[a]));
       x[a] = next;
     }
-    errorMm = (1000 * sum) / Math.max(1, count);
-    if (largest < 0.004) break;
+    settled = largest < 0.004;
   }
 
-  // Where the brow hair sits is not part of the head model. What is left of the
-  // error at the inner, middle and outer brow, in mm upwards, goes to the hair.
-  const browShift = BROW_ROWS.map((sides) => {
-    let sum = 0;
-    let weight = 0;
-    for (let p = 0; p < P; p++) {
-      const pose = poses[p];
-      buildRotationYXZ(pose.yaw, pose.pitch, pose.roll, R);
-      for (const o of observations(p)) {
-        const side = sides.findIndex((rows) => rows.includes(o.l));
-        // The far brow is foreshortened in a turned face.
-        if (side < 0 || (side === 0 ? pose.yaw < -0.35 : pose.yaw > 0.35)) continue;
-        point(o, p, q);
-        const [px, py, pz] = [q[0] - HEAD_PIVOT[0], q[1] - HEAD_PIVOT[1], q[2] - HEAD_PIVOT[2]];
-        const pf = 1 / Math.max(0.25, 1 - (R[6] * px + R[7] * py + R[8] * pz) * pose.invD);
-        const seen = -(o.y - pose.ty) / pose.scale;
-        sum += ((seen - pf * (R[3] * px + R[4] * py + R[5] * pz)) / pf) * 1000;
-        weight++;
-      }
-    }
-    return weight ? Number(Math.max(-5, Math.min(5, sum / weight)).toFixed(2)) : 0;
-  });
   if (!x.every(Number.isFinite) || !(errorMm < MAX_ERROR_MM)) return null;
   return {
     identity: Array.from(x.subarray(0, K)),
     expressions: photos.map((_, p) => Object.fromEntries(shapes.map((s, e) => [s.name, x[K + p * E + e]]))),
     poses,
     errorMm,
-    browShift,
   };
 }
 

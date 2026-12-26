@@ -17,7 +17,7 @@ const VALID_APPEARANCE_KEYS = new Set([
   'stubble', 'stubbleColor',
   'lipColor', 'lipStrength', 'lipOpacity', 'lipGloss',
   'blush', 'blushColor',
-  'eyeColor', 'eyeHue', 'irisDetail', 'eyeDetail', 'limbalRing', 'pupilSize', 'scleraBrightness',
+  'eyeColor', 'eyeCenterColor', 'eyeHue', 'irisDetail', 'eyeDetail', 'limbalRing', 'pupilSize', 'scleraBrightness',
   'browColor', 'makeupEye', 'eyeshadow', 'eyeshadowColor', 'eyeliner',
   'pedestalColor', 'collarColor',
 ]);

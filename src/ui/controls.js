@@ -941,6 +941,7 @@ export function createStudioUI({
         browGrid,
         browPicker.root,
         addHairSlider('browThickness', 'Brow Thickness', { min: 0.5, max: 1.6, defaultValue: 1.0 }),
+        addHairSlider('lashLength', 'Lash Length', { min: 0.2, max: 1.5, defaultValue: 1.0 }),
       ),
     );
 
@@ -1081,6 +1082,7 @@ export function createStudioUI({
     panel.appendChild(createSection('Eyewear', null, grid, color.root,
       slider('metalness', 'Metal', 0, 1, 1),
       slider('size', 'Lens Size', 0.7, 1.3, 1),
+      slider('lensHeight', 'Lens Height', 0.6, 1.5, 1),
       slider('thickness', 'Frame Thickness', 0.5, 2.5, 1),
       slider('height', 'Height on Nose', -1, 1, 0),
       slider('lensOpacity', 'Lens Tint', 0, 0.95, 0.06)));
@@ -1092,7 +1094,7 @@ export function createStudioUI({
       chip.setAttribute('aria-pressed', String(id === e.style));
     }
     if (e.color) eyewearControls.color?.setValue(e.color);
-    for (const k of ['metalness', 'size', 'thickness', 'height', 'lensOpacity']) eyewearControls[k]?.setValue(e[k]);
+    for (const k of ['metalness', 'size', 'lensHeight', 'thickness', 'height', 'lensOpacity']) eyewearControls[k]?.setValue(e[k]);
   }
 
   function buildExpressionsPanel() {
@@ -1925,7 +1927,7 @@ export function createStudioUI({
       hairControls.colorPicker?.setValue(currentHairHex);
       hairControls.colorSwatches?.setActive(currentHairHex);
     }
-    for (const k of ['density', 'gray', 'browThickness', 'beardDensity']) {
+    for (const k of ['density', 'gray', 'browThickness', 'lashLength', 'beardDensity']) {
       if (h[k] !== undefined && hairControls[k]) hairControls[k].setValue(h[k]);
     }
     if (h.browStyle !== undefined && hairControls.browChips) {
