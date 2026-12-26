@@ -284,6 +284,8 @@ export async function loadGnmModel(textures, onProgress) {
   const rawIdentity = new Float32Array(idK);
   const rawIdentityOverride = new Float32Array(idK);
   let hasRawOverride = false;
+  // Shape beyond the semantic sliders (from photo fitting), in the same PCA space.
+  const identityDetail = new Float32Array(idK);
 
   const exprWeights = new Float32Array(numExpr);
   const exprDict = {};
@@ -332,6 +334,20 @@ export async function loadGnmModel(textures, onProgress) {
 
   // Create materials via Worker A's exact contract
   const skinMatCtrl = createSkinMaterial(textures, { side: THREE.FrontSide });
+  {
+    // Centre line of the brow at rest, smoothed like the strands in hairSystem.js
+    const pts = (anchors?.brows?.left || []).map((v) => [Math.abs(basePos[v * 3]), basePos[v * 3 + 1]]);
+    for (let pass = 0; pass < 4; pass++) {
+      for (let i = 1; i < pts.length - 1; i++) pts[i] = [0, 1].map((q) => 0.25 * pts[i - 1][q] + 0.5 * pts[i][q] + 0.25 * pts[i + 1][q]);
+    }
+    if (pts.length > 1) {
+      skinMatCtrl.uniforms.uBrowLine.value.forEach((p, k, all) => {
+        const u = (k / (all.length - 1)) * (pts.length - 1);
+        const i = Math.min(pts.length - 2, Math.floor(u));
+        p.set(...[0, 1].map((q) => pts[i][q] + (pts[i + 1][q] - pts[i][q]) * (u - i)));
+      });
+    }
+  }
   const bustMatCtrl = createBustPedestalMaterial();
   const eyeLeftInnerCtrl = createEyeInnerMaterial(textures, 'left');
   const eyeRightInnerCtrl = createEyeInnerMaterial(textures, 'right');
@@ -500,7 +516,7 @@ export async function loadGnmModel(textures, onProgress) {
       rawIdentity.set(rawIdentityOverride);
       return;
     }
-    rawIdentity.fill(0);
+    rawIdentity.set(identityDetail);
     for (const s of sliderDefs) {
       const val = semanticValues[s.id];
       if (!val) continue;
@@ -977,6 +993,19 @@ export async function loadGnmModel(textures, onProgress) {
     identityDirty = true;
   }
 
+  /** Set the PCA shape that lies outside the sliders. Null clears it. Sliders add to it. */
+  function setIdentityDetail(arr) {
+    for (let k = 0; k < idK; k++) {
+      const v = Number(arr?.[k]);
+      identityDetail[k] = Number.isFinite(v) ? clamp(v, -4, 4) : 0;
+    }
+    identityDirty = true;
+  }
+
+  function getIdentityDetail() {
+    return Array.from(identityDetail);
+  }
+
   function getRawIdentity() {
     if (identityDirty) recomputeRawIdentity();
     return new Float32Array(rawIdentity);
@@ -1422,6 +1451,9 @@ export async function loadGnmModel(textures, onProgress) {
 
       const lipCol = new THREE.Color(appState.lipColor || '#b56468');
       const lipOp = clamp(appState.lipOpacity ?? appState.lipStrength ?? 0.42, 0, 1);
+      const { uBrowLine, uBrowFill, uBrowHalf, uBrowShape } = skinMatCtrl.uniforms;
+      const [browLine, browFill, browHalf, bs] = [uBrowLine.value, uBrowFill.value, uBrowHalf.value, uBrowShape.value];
+      const browLift = (u) => 0.001 * (u < 0.5 ? bs.x + (bs.y - bs.x) * u * 2 : bs.y + (bs.z - bs.y) * (u * 2 - 1));
       const browTintAmt = clamp(appState.browTint ?? 0.55, 0, 1);
       const stubbleAmt = hasStubble ? clamp(appState.stubble ?? 0.48, 0.25, 1.0) : 0.0;
       const hairShadeCol = activeHairColor.clone().lerp(new THREE.Color('#84888e'), activeHairGray * 0.72);
@@ -1638,6 +1670,27 @@ export async function loadGnmModel(textures, onProgress) {
           r += (activeBrowColor.r * 0.82 - r) * bAmt;
           g += (activeBrowColor.g * 0.82 - g) * bAmt;
           b += (activeBrowColor.b * 0.82 - b) * bAmt;
+        }
+
+        // Short hairs between the strands, as step 6a in skinShader.js
+        if (browFill > 0.01 && restValidUv[i] && restPosUv[i * 3 + 2] > 0.05) {
+          const [bx, by] = [Math.abs(restPosUv[i * 3]), restPosUv[i * 3 + 1]];
+          if (by > 0.29 && by < 0.35 && bx < 0.075) {
+            let best = 1;
+            let along = 0;
+            for (let k = 0; k < 7; k++) {
+              const [ax, ay] = [browLine[k].x, browLine[k].y + browLift(k / 7)];
+              const [sx, sy] = [browLine[k + 1].x - ax, browLine[k + 1].y + browLift((k + 1) / 7) - ay];
+              const t = clamp(((bx - ax) * sx + (by - ay) * sy) / Math.max(sx * sx + sy * sy, 1e-9), 0, 1);
+              const d = Math.hypot(bx - ax - sx * t, by - ay - sy * t);
+              if (d < best) { best = d; along = (k + t) / 7; }
+            }
+            const half = browHalf * Math.max(0.24, smoothstep(0, 0.16, along) * (1 - smoothstep(0.46, 1, along) * 0.72));
+            const band = (1 - smoothstep(0.55, 1.18, best / half)) * smoothstep(-0.02, 0.1, along) * (1 - smoothstep(0.93, 1, along)) * browFill;
+            r += (activeBrowColor.r * 0.68 - r) * band;
+            g += (activeBrowColor.g * 0.68 - g) * band;
+            b += (activeBrowColor.b * 0.68 - b) * band;
+          }
         }
 
         // Beard / stubble under-shadow (targeted by activeBeardStyle)
@@ -2136,6 +2189,16 @@ export async function loadGnmModel(textures, onProgress) {
           alphaTest: bakedHairTex ? 0.35 : 0.0,
           transparent: false,
         });
+      } else if (n.startsWith('eyewear')) {
+        mat = new THREE.MeshStandardMaterial({
+          name: n === 'eyewear_lens' ? 'EyewearLens' : 'EyewearFrame',
+          color: srcMat.color.clone(),
+          roughness: srcMat.roughness,
+          metalness: srcMat.metalness,
+          transparent: srcMat.transparent,
+          opacity: srcMat.opacity,
+          side: srcMat.side,
+        });
       } else {
         mat = new THREE.MeshStandardMaterial({
           name: n || 'Part',
@@ -2165,7 +2228,7 @@ export async function loadGnmModel(textures, onProgress) {
         }
         const clone = new THREE.Mesh(geom, toStandardMaterial(obj));
         clone.name = obj.name;
-        if (obj.userData?.isSculptedHairCard) {
+        if (obj.userData?.isSculptedHairCard || n.startsWith('eyewear')) {
           obj.updateWorldMatrix(true, false);
           clone.matrixAutoUpdate = true;
           clone.applyMatrix4(obj.matrixWorld);
@@ -2184,6 +2247,7 @@ export async function loadGnmModel(textures, onProgress) {
 
     cloneHierarchy(group, exportRoot);
     if (extraGroup) cloneHierarchy(extraGroup, exportRoot);
+    if (exportOptions?.eyewear?.visible) cloneHierarchy(exportOptions.eyewear, exportRoot);
 
     const exporter = new GLTFExporter();
     try {
@@ -2216,6 +2280,10 @@ export async function loadGnmModel(textures, onProgress) {
       idScales,
       sliderDefs,
       sliderVectors,
+      mirrorIndices,
+      expressions,
+      exprIndices,
+      exprDeltas,
       skinRenderToOrig: skinPM?.renderToOrig || null,
       skinUvs: skinPM?.geom?.attributes?.uv?.array || null,
       skinIndices: skinPM?.indices || null,
@@ -2254,6 +2322,8 @@ export async function loadGnmModel(textures, onProgress) {
     getSemanticSliders,
     setRawIdentity,
     getRawIdentity,
+    setIdentityDetail,
+    getIdentityDetail,
     setAsymmetry,
     getAsymmetry,
     setSkinMarks,

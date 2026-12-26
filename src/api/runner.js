@@ -1,8 +1,10 @@
 /**
  * Avatar Studio — MCP Tool Runner
- * Executes the 14 MCP tools from src/api/schema.js against the live studio controller
+ * Executes the 15 MCP tools from src/api/schema.js against the live studio controller
  * with strict enum/key validation and compact GLB export metadata by default.
  */
+
+import { TOOLS } from './schema.js';
 
 const ANGLE_RAD_TO_DEG = 180 / Math.PI;
 // 23 MiB raw base64-encodes to ~30.7 MiB, safely under the 32 MB WS/HTTP relay envelope cap.
@@ -109,6 +111,21 @@ function normalizeStudioArgs(args = {}) {
   return out;
 }
 
+/** The relay does not enforce the schema, so check keys, types, ranges and colours here. */
+function checkAgainstSchema(tool, args) {
+  const { properties } = TOOLS.find((t) => t.name === tool).inputSchema;
+  for (const [key, value] of Object.entries(args)) {
+    const rule = properties[key];
+    if (!rule) return `Unknown ${tool} key "${key}".`;
+    if (rule.type === 'number' && !(Number.isFinite(value) && value >= rule.minimum && value <= rule.maximum)) {
+      return `"${key}" must be a number between ${rule.minimum} and ${rule.maximum}.`;
+    }
+    if (rule.type === 'string' && typeof value !== 'string') return `"${key}" must be a string.`;
+    if (/color$/i.test(key) && !/^#[0-9a-f]{6}$/i.test(value)) return `"${key}" must be a hex color like "#8a6a3a".`;
+  }
+  return null;
+}
+
 export function createToolRunner(studio) {
   return async function runTool(name, args = {}) {
     try {
@@ -205,6 +222,9 @@ export function createToolRunner(studio) {
 
         case 'set_hair': {
           const p = presetsInfo();
+          if (args.browShape !== undefined && !(Array.isArray(args.browShape) && args.browShape.length === 3 && args.browShape.every((v) => Math.abs(v) <= 8 && typeof v === 'number'))) {
+            return { ok: false, error: 'browShape must be three numbers in millimetres, each between -8 and 8.' };
+          }
           if (args.style !== undefined && !p.hairStyles.includes(args.style)) {
             return { ok: false, error: `Unknown hair style "${args.style}". Valid: ${p.hairStyles.join(', ')}` };
           }
@@ -222,6 +242,18 @@ export function createToolRunner(studio) {
               hair: studio.getHairState(),
             },
           };
+        }
+
+        case 'set_eyewear': {
+          const problem = checkAgainstSchema('set_eyewear', args);
+          if (problem) return { ok: false, error: problem };
+          const styles = presetsInfo().eyewearStyles;
+          if (args.style !== undefined && !styles.includes(args.style)) {
+            return { ok: false, error: `Unknown eyewear style "${args.style}". Valid: ${styles.join(', ')}` };
+          }
+          studio.setEyewear(args);
+          studio.renderNow();
+          return { ok: true, result: { eyewear: studio.getEyewearState() } };
         }
 
         case 'set_expressions': {

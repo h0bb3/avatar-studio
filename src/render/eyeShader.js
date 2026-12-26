@@ -33,6 +33,7 @@ export function createEyeInnerMaterial(textures = {}, side = 'left') {
     uEyeColor: { value: new THREE.Color('#4f7386') },
     uPupilSize: { value: 0.44 },
     uLimbalRing: { value: 0.55 },
+    uSclera: { value: 0.9 },
     uBlink: { value: 0.0 },
     uSideSign: { value: sideSign },
     uKeyLightDir: { value: new THREE.Vector3(0.45, 0.35, 0.82).normalize() },
@@ -82,6 +83,7 @@ export function createEyeInnerMaterial(textures = {}, side = 'left') {
         uniform sampler2D uIrisTex;
         uniform vec3 uEyeColor;
         uniform float uPupilSize;
+        uniform float uSclera;
         uniform float uLimbalRing;
         uniform float uBlink;
         uniform float uSideSign;
@@ -194,6 +196,8 @@ export function createEyeInnerMaterial(textures = {}, side = 'left') {
         float limbalBleed = smoothstep(1.22, 0.96, r) * (1.0 - irisMask) * front;
         scleraCol = mix(scleraCol, vec3(0.50, 0.46, 0.45), limbalBleed * 0.32);
 
+        // The white of an eye is a wet, slightly grey tissue in the shade of its lids.
+        scleraCol *= 0.74 * uSclera / 0.9;
         vec3 finalCol = mix(scleraCol, irisCol, irisMask);
         // Delicate wet lower eyelid meniscus tear-line shimmer
         float tearLine = exp(-pow((eyeDir.y + 0.33) / 0.032, 2.0)) * smoothstep(0.78, 0.18, abs(eyeDir.x)) * front * (1.0 - clamp(uBlink, 0.0, 1.0));
@@ -247,6 +251,9 @@ export function createEyeInnerMaterial(textures = {}, side = 'left') {
   };
 
   function update(appearanceState = {}, blinkAmount = 0, keyLightDir = null, keyLightColor = null) {
+    if (Number.isFinite(appearanceState.scleraBrightness)) {
+      uniforms.uSclera.value = THREE.MathUtils.clamp(appearanceState.scleraBrightness, 0.3, 1.2);
+    }
     if (appearanceState.eyeColor) {
       uniforms.uEyeColor.value.set(appearanceState.eyeColor);
     }

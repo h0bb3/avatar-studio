@@ -336,6 +336,7 @@ export function createStudioUI({
   hairColors = [],
   browStyles = [],
   beardStyles = [],
+  eyewearStyles = {},
   lightingPresets = [],
   expressionStore,
   initialState,
@@ -366,6 +367,7 @@ export function createStudioUI({
   const asymmetryControls = {};
   const appearanceControls = {};
   const hairControls = {};
+  const eyewearControls = {};
   const exprPresetChips = new Map();
   const exprSliderControls = new Map();
   const lightingPresetCards = new Map();
@@ -1058,6 +1060,39 @@ export function createStudioUI({
       );
       savedListEl.appendChild(row);
     }
+  }
+
+  function buildEyewearSection(panel) {
+    const e0 = initialState?.eyewear || {};
+    const grid = el('div', { class: 'chip-grid' });
+    const chips = new Map();
+    for (const s of normalizeEntries(eyewearStyles)) {
+      const chip = el('button', { type: 'button', class: 'chip', onClick: () => callbacks.onEyewearChange({ style: s.id }) }, s.label);
+      chips.set(s.id, chip);
+      grid.appendChild(chip);
+    }
+    const color = createColorPickerRow({ label: 'Frame Color', value: e0.color || '#8a6a3a', onChange: (hex) => callbacks.onEyewearChange({ color: hex }) });
+    const slider = (id, label, min, max, defaultValue) => {
+      const row = createSliderControl({ label, min, max, step: 0.01, value: e0[id] ?? defaultValue, defaultValue, onInput: (v) => callbacks.onEyewearChange({ [id]: v }) });
+      eyewearControls[id] = row;
+      return row.root;
+    };
+    Object.assign(eyewearControls, { chips, color });
+    panel.appendChild(createSection('Eyewear', null, grid, color.root,
+      slider('metalness', 'Metal', 0, 1, 1),
+      slider('size', 'Lens Size', 0.7, 1.3, 1),
+      slider('thickness', 'Frame Thickness', 0.5, 2.5, 1),
+      slider('height', 'Height on Nose', -1, 1, 0),
+      slider('lensOpacity', 'Lens Tint', 0, 0.95, 0.06)));
+  }
+
+  function syncEyewear(e = {}) {
+    for (const [id, chip] of eyewearControls.chips?.entries() || []) {
+      chip.classList.toggle('is-active', id === e.style);
+      chip.setAttribute('aria-pressed', String(id === e.style));
+    }
+    if (e.color) eyewearControls.color?.setValue(e.color);
+    for (const k of ['metalness', 'size', 'thickness', 'height', 'lensOpacity']) eyewearControls[k]?.setValue(e[k]);
   }
 
   function buildExpressionsPanel() {
@@ -2107,6 +2142,7 @@ export function createStudioUI({
   buildIdentityPanel();
   buildAppearancePanel();
   buildHairPanel();
+  buildEyewearSection(panels.hair);
   buildExpressionsPanel();
   buildPhotoPanel();
   buildStudioPanel();
@@ -2116,6 +2152,7 @@ export function createStudioUI({
     if (initialState.asymmetry) syncAsymmetry(initialState.asymmetry);
     syncAppearance(initialState.appearance);
     syncHair(initialState.hair);
+    syncEyewear(initialState.eyewear);
     syncExpressions(initialState.expressions, initialState.expressionPresetId);
     syncStudio(initialState.studio, initialState.cameraState);
     syncAnimationOptions(initialState.animation);
@@ -2130,6 +2167,7 @@ export function createStudioUI({
     syncAsymmetry,
     syncAppearance,
     syncHair,
+    syncEyewear,
     syncExpressions,
     syncStudio,
     syncCameraPreset,

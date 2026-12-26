@@ -145,6 +145,10 @@ export function createSkinMaterial(textures = {}, opts = {}) {
     uLipOpacity: { value: 0.42 },
     uLipGloss: { value: 0.40 },
     uBrowTint: { value: 0.52 },
+    uBrowLine: { value: Array.from({ length: 8 }, () => new THREE.Vector2()) },
+    uBrowFill: { value: 0 },
+    uBrowHalf: { value: 0.003 },
+    uBrowShape: { value: new THREE.Vector3() },
     uBrowColor: { value: new THREE.Color('#34251d') },
     uHairlineTint: { value: 0.0 },
     uDebugScalpMagenta: { value: 0.0 },
@@ -195,7 +199,7 @@ export function createSkinMaterial(textures = {}, opts = {}) {
     envMapIntensity: 0.66,
   });
 
-  material.customProgramCacheKey = () => 'avatar-studio-skin-v8';
+  material.customProgramCacheKey = () => 'avatar-studio-skin-v12';
 
   material.onBeforeCompile = (shader) => {
     Object.assign(shader.uniforms, uniforms);
@@ -259,6 +263,10 @@ export function createSkinMaterial(textures = {}, opts = {}) {
         uniform float uLipOpacity;
         uniform float uLipGloss;
         uniform float uBrowTint;
+        uniform vec2 uBrowLine[8];
+        uniform float uBrowFill;
+        uniform float uBrowHalf;
+        uniform vec3 uBrowShape;
         uniform vec3 uBrowColor;
         uniform float uHairlineTint;
         uniform float uDebugScalpMagenta;
@@ -282,6 +290,11 @@ export function createSkinMaterial(textures = {}, opts = {}) {
         varying vec2 vSkinUv;
         varying vec3 vSkinRestPos;
         varying float vMouthSock;
+
+        // Height of the brow hair against the head model, in metres
+        float browLift(float u) {
+          return 0.001 * (u < 0.5 ? mix(uBrowShape.x, uBrowShape.y, u * 2.0) : mix(uBrowShape.y, uBrowShape.z, u * 2.0 - 1.0));
+        }
 
         // Compact deterministic 2D hash / value noise for freckles, mottled skin tone, stubble
         float hash21(vec2 p) {
@@ -324,7 +337,8 @@ export function createSkinMaterial(textures = {}, opts = {}) {
           vec3 T = dp2perp * duv1.x + dp1perp * duv2.x;
           vec3 B = dp2perp * duv1.y + dp1perp * duv2.y;
           float maxLen = max(dot(T, T), dot(B, B));
-          float invmax = maxLen > 1e-10 ? inversesqrt(maxLen) : 0.0;
+          // Pixel steps are around 1e-4 m here, so these squares are near 1e-12.
+          float invmax = maxLen > 1e-24 ? inversesqrt(maxLen) : 0.0;
           return mat3(T * invmax, B * invmax, N);
         }
 
@@ -519,7 +533,7 @@ export function createSkinMaterial(textures = {}, opts = {}) {
         float microMottle = fbm2(vSkinUv * 42.0 + seedOff * 1.9 + 4.3) - 0.5;
         float capNoise = fbm2(vSkinUv * 96.0 + seedOff * 2.7 + 9.1) - 0.5;
         float varAmp = 0.25 + 0.95 * uSkinVariation;
-        baseCol *= 1.0 + (macroMottle * 0.085 + mottle * 0.095 + microMottle * 0.042) * varAmp;
+        baseCol *= 1.0 + (macroMottle * 0.13 + mottle * 0.16 + microMottle * 0.13 + capNoise * 0.09) * varAmp;
         // Separate warm hemoglobin vs melanin shift across mid-scale mottling
         vec3 mottleHue = mix(vec3(1.045, 0.97, 0.94), vec3(0.955, 1.015, 1.025), smoothstep(-0.28, 0.28, mottle));
         baseCol *= mix(vec3(1.0), mottleHue, uSkinVariation * 0.58);
@@ -677,6 +691,27 @@ export function createSkinMaterial(textures = {}, opts = {}) {
         // Lowered to match real GNM orbital brow bone (~y = 0.315-0.321)
         float browZone = smoothstep(0.311, 0.315, vSkinRestPos.y);
         baseCol = mix(baseCol, uBrowColor * 0.82, browLashMask * browZone * uBrowTint * 0.72);
+        // 6a. Short hairs and their shadow between the strands of a full brow
+        if (uBrowFill > 0.01 && browLashMask + browZone > 0.0 && vSkinRestPos.z > 0.05) {
+          vec2 bp = vec2(abs(vSkinRestPos.x), vSkinRestPos.y);
+          float best = 1.0;
+          float across = 0.0;
+          float along = 0.0;
+          for (int i = 0; i < 7; i++) {
+            vec2 from = uBrowLine[i] + vec2(0.0, browLift(float(i) / 7.0));
+            vec2 seg = uBrowLine[i + 1] + vec2(0.0, browLift(float(i + 1) / 7.0)) - from;
+            float t = clamp(dot(bp - from, seg) / max(dot(seg, seg), 1e-9), 0.0, 1.0);
+            vec2 off = bp - from - seg * t;
+            float d = length(off);
+            if (d < best) { best = d; across = off.y; along = (float(i) + t) / 7.0; }
+          }
+          float halfBand = uBrowHalf * max(0.24, smoothstep(0.0, 0.16, along) * (1.0 - smoothstep(0.46, 1.0, along) * 0.72));
+          vec2 grain = vec2((bp.x - across * 0.9) * 2600.0, (bp.y + bp.x * 0.45) * 420.0);
+          float hairs = valueNoise(grain) * 0.6 + valueNoise(grain * 2.1 + 7.0) * 0.4;
+          float band = 1.0 - smoothstep(0.55, 1.18, best / halfBand + (hairs - 0.5) * 0.7);
+          band *= smoothstep(-0.02, 0.10, along + hairs * 0.05) * (1.0 - smoothstep(0.93, 1.0, along));
+          baseCol = mix(baseCol, uBrowColor * mix(0.42, 0.95, hairs), band * uBrowFill);
+        }
         // Subtle baseline darkening along eyelids even with eyeliner = 0
         baseCol = mix(baseCol, uBrowColor * 0.42, lashMask * 0.36);
 
@@ -799,9 +834,11 @@ export function createSkinMaterial(textures = {}, opts = {}) {
           * smoothstep(0.365, 0.335, vSkinRestPos.y)
           * smoothstep(0.095, 0.135, vSkinRestPos.z);
         roughnessFactor -= tZone * 0.12;
+        // Skin is a patchwork of drier and oilier areas
+        roughnessFactor += (fbm2(vSkinUv * 34.0 + 3.7) - 0.45) * 0.22;
 
         // Micro roughness variation from pore_normal alpha channel
-        roughnessFactor += (poreR.a - 0.50) * 0.14 * uPoreStrength;
+        roughnessFactor += (poreR.a - 0.50) * 0.24 * uPoreStrength;
 
         // Matte velvet hair roughness on Buzz Cut & root-shadowed scalp zone (zero glossy skin shine under hair)
         float scalpUnderR = evalScalpUnder(hMaskR, vSkinRestPos, mouthR, uHairlineTint);
@@ -863,10 +900,16 @@ export function createSkinMaterial(textures = {}, opts = {}) {
           // Softer pores on lips, eyelids & buzz-cut scalp, crisp subtle relief on nose/cheeks/forehead
           float poreMask = (1.0 - sMaskN.r * 0.72) * (1.0 - mouthM * 0.90) * (1.0 - buzzN * 0.65) * (0.65 + 0.35 * sMaskN.a);
           vec3 mapN = texture2D(uPoreNormal, vSkinUv * uPoreTile).xyz * 2.0 - 1.0;
-          mapN.xy *= uPoreStrength * 0.34 * poreMask;
+          mapN.xy *= uPoreStrength * 0.30 * poreMask;
           mapN = normalize(mapN);
           mat3 TBN = buildCotangentFrame(normal, -vViewPosition, vSkinUv * uPoreTile);
-          normal = normalize(TBN * mapN);
+          // Coarser grain, turned so the two layers never line up. It is what
+          // still shows of skin at portrait distance.
+          vec2 grainUv = mat2(0.82, 0.57, -0.57, 0.82) * vSkinUv * uPoreTile * 0.38;
+          vec3 grainN = texture2D(uPoreNormal, grainUv).xyz * 2.0 - 1.0;
+          grainN.xy *= uPoreStrength * 0.15 * poreMask * smoothstep(0.17, 0.22, vSkinRestPos.y);
+          mat3 grainTBN = buildCotangentFrame(normal, -vViewPosition, grainUv);
+          normal = normalize(TBN * mapN + grainTBN * normalize(grainN) - normal);
 
           // Smooth analytical wrinkle height derivative (zero lines at young settings!)
           vec4 wSmoothN = evalSmoothWrinkles(vSkinRestPos, vSkinUv);
@@ -1006,6 +1049,12 @@ export function createSkinMaterial(textures = {}, opts = {}) {
     }
     if (appearanceState.browTint !== undefined) {
       uniforms.uBrowTint.value = THREE.MathUtils.clamp(appearanceState.browTint, 0, 1);
+    }
+    if (appearanceState.browShape) uniforms.uBrowShape.value.fromArray(appearanceState.browShape);
+    if (appearanceState.browThickness !== undefined) {
+      const t = appearanceState.browThickness;
+      uniforms.uBrowFill.value = 0.25 + 0.6 * THREE.MathUtils.smoothstep(t, 0.9, 1.8);
+      uniforms.uBrowHalf.value = 0.0029 * t;
     }
     if (appearanceState.browColor || appearanceState.hairColor) {
       uniforms.uBrowColor.value.set(appearanceState.browColor || appearanceState.hairColor);

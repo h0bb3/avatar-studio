@@ -899,7 +899,7 @@ export function createHairSystem(argA, argB) {
   }
   initBrows();
 
-  function updateBrows(origPos, origNorm, style, thickness, headMatrix) {
+  function updateBrows(origPos, origNorm, style, thickness, headMatrix, shape = [0, 0, 0]) {
     const browMesh = browMeshRef.mesh;
     if (!browMesh || browStrokes.length === 0) return;
     headQuat.setFromRotationMatrix(headMatrix);
@@ -931,6 +931,16 @@ export function createHairSystem(argA, argB) {
     };
     smoothBrowArc(browPtsL);
     smoothBrowArc(browPtsR);
+    // Height of the hair against the head model at the inner, middle and outer brow, in mm
+    for (const [pts, norms] of [[browPtsL, browNormsL], [browPtsR, browNormsR]]) {
+      pts.forEach((p, i) => {
+        const u = (2 * i) / (pts.length - 1);
+        const k = u < 1 ? 0 : 1;
+        // Along the skin, not straight up through it
+        tmpA.copy(upDir).addScaledVector(norms[i], -upDir.dot(norms[i]));
+        p.addScaledVector(tmpA, 0.001 * mixNum(shape[k], shape[k + 1], u - k));
+      });
+    }
 
     const styleHeight = style === 'thick' ? 1.38 : style === 'thin' ? 0.58 : style === 'arched' ? 0.96 : 1.0;
     const thickMul = clamp(thickness ?? 1.0, 0.5, 1.6) * styleHeight;
@@ -1172,6 +1182,7 @@ export function createHairSystem(argA, argB) {
     const density = clamp(hairState?.density ?? 1.0, 0.35, 1.5);
     const browStyle = hairState?.browStyle ?? 'natural';
     const browThickness = hairState?.browThickness ?? 1.0;
+    const browShape = hairState?.browShape ?? [0, 0, 0];
     const browColorHex = hairState?.browColor ?? hairColorHex;
     const beardStyle = hairState?.beardStyle ?? 'none';
     const beardColorHex = hairState?.beardColor ?? hairColorHex;
@@ -1232,7 +1243,7 @@ export function createHairSystem(argA, argB) {
     const basePos = gnmModel.getBaseOrigVertices?.() || null;
     const deformVersion = gnmModel.getDeformVersion ? gnmModel.getDeformVersion() : -1;
     const meshDeformed = deformVersion !== lastDeformVersion;
-    const nextBrowKey = `${browStyle}_${browThickness.toFixed(2)}`;
+    const nextBrowKey = `${browStyle}_${browThickness.toFixed(2)}_${browShape.join()}`;
     const browKeyChanged = nextBrowKey !== currentBrowKey;
 
     // Sparse k=3 canonical skin deformation ONLY when active mesh is dirty
@@ -1250,7 +1261,7 @@ export function createHairSystem(argA, argB) {
     }
 
     if (meshDeformed || browKeyChanged) {
-      updateBrows(origPos, origNorm, browStyle, browThickness, headMatrix);
+      updateBrows(origPos, origNorm, browStyle, browThickness, headMatrix, browShape);
       currentBrowKey = nextBrowKey;
     }
     if (meshDeformed) {

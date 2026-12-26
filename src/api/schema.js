@@ -1,13 +1,15 @@
 /**
  * Avatar Studio — MCP Tool Schema
- * Defines the 14 browser-tab tools, read-only annotations, and client instructions
+ * Defines the 15 browser-tab tools, read-only annotations, and client instructions
  * advertised through the Avatar Studio MCP relay (bridge/tab-relay.cjs).
  */
+
+import { EYEWEAR_STYLES } from './eyewearStyles.js';
 
 export const INSTRUCTIONS = [
   'Avatar Studio is a photorealistic parametric 3D avatar bust studio running in the user\'s browser tab (Google GNM OpenXR Head v4).',
   'Use list_presets and get_state to inspect the current avatar before editing.',
-  'Use apply_preset, set_identity, set_appearance, set_hair, set_expressions, and set_studio to sculpt and style the bust.',
+  'Use apply_preset, set_identity, set_appearance, set_hair, set_eyewear, set_expressions, and set_studio to sculpt and style the bust.',
   'Use speak_text to preview lip-sync speech animation with bilabial closure.',
   'Use upload_photos and fit_avatar_from_photos (default applyAlbedo: false) to fit 3D facial geometry and clean PBR base tone without baking photo lighting onto the skin.',
   'When matching a person from reference photos, prefer clean parametric PBR sculpting: start with fit_avatar_from_photos (applyAlbedo: false), then refine set_identity, set_appearance (skinTone, undertone, skinRedness, underEyeShadow, moles, blemishes, ageSpots, freckles, birthmark, skinMarks), and set_hair, iterating visually with render_image so photo lighting is never mixed with 3D studio lighting.',
@@ -251,10 +253,29 @@ export const TOOLS = [
         density: { type: 'number', minimum: 0.2, maximum: 2.0, description: 'Strand density multiplier.' },
         browStyle: { type: 'string', enum: BROW_STYLE_IDS, description: 'Eyebrow style ID.' },
         browThickness: { type: 'number', minimum: 0.3, maximum: 2.0, description: 'Eyebrow thickness multiplier.' },
+        browShape: { type: 'array', items: { type: 'number', minimum: -8, maximum: 8 }, minItems: 3, maxItems: 3, description: 'Height of the brow hair at its inner end, middle and tail, in millimetres up (+) or down (-). [-2, 0, 0] lowers the inner ends.' },
         browColor: { type: 'string', description: 'Hex eyebrow color.' },
         beardStyle: { type: 'string', enum: BEARD_STYLE_IDS, description: 'Facial hair style ID.' },
         beardColor: { type: 'string', description: 'Hex beard/mustache color.' },
         beardDensity: { type: 'number', minimum: 0, maximum: 2.0, description: 'Beard density multiplier.' },
+      },
+      additionalProperties: false,
+    },
+  },
+  {
+    name: 'set_eyewear',
+    description: 'Put spectacles on the avatar, fitted to its nose, eyes and ears, or take them off. Only supplied fields are changed.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        style: { type: 'string', enum: Object.keys(EYEWEAR_STYLES), description: 'Frame style ID; "none" removes the spectacles.' },
+        color: { type: 'string', description: 'Hex frame color (e.g. "#8a6a3a" for old gold, "#1c1a19" for black acetate).' },
+        metalness: { type: 'number', minimum: 0, maximum: 1, description: '1 for metal wire, 0 for acetate.' },
+        size: { type: 'number', minimum: 0.7, maximum: 1.3, description: 'Lens size multiplier.' },
+        thickness: { type: 'number', minimum: 0.5, maximum: 2.5, description: 'Frame thickness multiplier.' },
+        height: { type: 'number', minimum: -1, maximum: 1, description: 'Moves the frame up or down the nose, in centimetres.' },
+        lensColor: { type: 'string', description: 'Hex lens tint.' },
+        lensOpacity: { type: 'number', minimum: 0, maximum: 0.95, description: 'Lens tint strength; 0.06 is clear glass.' },
       },
       additionalProperties: false,
     },

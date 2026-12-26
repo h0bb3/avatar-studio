@@ -27,6 +27,11 @@ import { createExpressionStore } from './anim/expressionStore.js';
 import { createStudioUI } from './ui/controls.js';
 import { loadImageData, detectFace } from './photo/faceDetector.js';
 import { fitPhotos } from './photo/photoFitter.js';
+import { createEyewear } from './rig/eyewear.js';
+import { defaultEyewearState, EYEWEAR_STYLES } from './api/eyewearStyles.js';
+import { fitShape, splitIdentity } from './photo/shapeFitter.js';
+import { readAppearance } from './photo/appearance.js';
+import { HEAD_PIVOT, buildRotationYXZ } from './photo/landmarkMap.js';
 import { projectPhotosToAlbedo } from './photo/albedoProjector.js';
 import { createBridge } from './api/bridge.js';
 import { createToolRunner } from './api/runner.js';
@@ -44,7 +49,7 @@ const TEXTURE_MANIFEST = [
 ];
 
 const CAMERA_KEY_ALIASES = {
-  bust: ['bust', 'default', 'hero'],
+  bust: ['bust', 'default', 'hero', 'front'],
   face: ['face', 'closeup', 'closeUp', 'portrait'],
   eyes: ['eyes', 'eye', 'macroEyes'],
   mouth: ['mouth', 'lips', 'jaw'],
@@ -373,6 +378,7 @@ function defaultHairState() {
     browStyle: 'natural',
     browColor: '#3a2d24',
     browThickness: 1.0,
+    browShape: [0, 0, 0],
     beardStyle: 'none',
     beardColor: '#3a2d24',
     beardDensity: 0.85,
@@ -413,6 +419,8 @@ async function init() {
   let studioCam = null;
   let gnmModel = null;
   let hairSystem = null;
+  let eyewear = null;
+  let avatarRevision = 0; // counts presets, so that a slow photo fit does not land on another avatar
   let ui = null;
 
   const state = {
@@ -421,9 +429,11 @@ async function init() {
     asymmetry: defaultAsymmetryState(),
     appearance: defaultAppearanceState(),
     hair: defaultHairState(),
+    eyewear: defaultEyewearState(),
     studio: defaultStudioState(),
     expressionPresetId: 'neutral',
     expressions: {},
+    restingFace: {},
     animation: {
       enabled: true,
       blinks: true,
@@ -499,6 +509,8 @@ async function init() {
     studioScene.scene.add(hairSystem.group);
   }
   await hairSystem.waitForReady?.();
+  eyewear = createEyewear(gnmModel);
+  studioScene.scene.add(eyewear.group);
 
   // Initialize expression map cleanly
   for (const name of gnmModel.expressionNames || []) {
@@ -594,6 +606,14 @@ async function init() {
     ui?.syncHair(state.hair);
   }
 
+  function applyEyewearState(partial = {}) {
+    if (partial.style !== undefined && !EYEWEAR_STYLES[partial.style]) return false;
+    Object.assign(state.eyewear, partial);
+    eyewear.update(state.eyewear);
+    ui?.syncEyewear?.(state.eyewear);
+    return true;
+  }
+
   function buildShaderAppearance() {
     const hs = state.hair || {};
     const bs = hs.beardStyle;
@@ -604,6 +624,8 @@ async function init() {
       stubble: isCardBeard
         ? Math.max(state.appearance.stubble ?? 0, bs === 'fullBeard' ? 0.72 : bs === 'shortBoxed' ? 0.62 : 0.48)
         : (state.appearance.stubble ?? 0),
+      browShape: hs.browShape,
+      browThickness: Math.min(1.6, hs.browThickness ?? 1) * ({ thick: 1.38, thin: 0.58 }[hs.browStyle] ?? 1),
       stubbleColor: isCardBeard
         ? (hs.beardColor || hs.color || state.appearance.stubbleColor)
         : state.appearance.stubbleColor,
@@ -631,7 +653,10 @@ async function init() {
 
   function applyExpressionsMap(map = {}, clearPreset = true) {
     for (const [k, v] of Object.entries(map)) {
-      if (k in state.expressions) state.expressions[k] = clamp01(Number(v) || 0);
+      if (!(k in state.expressions)) continue;
+      // An explicit weight is absolute, so it replaces what the photos gave at rest.
+      delete state.restingFace[k];
+      state.expressions[k] = clamp01(Number(v) || 0);
     }
     if (clearPreset) state.expressionPresetId = null;
     ui?.syncExpressions(state.expressions, state.expressionPresetId);
@@ -687,6 +712,9 @@ async function init() {
     }
 
     // Reset identity sliders & asymmetry so presets are deterministic
+    avatarRevision++;
+    gnmModel.setIdentityDetail(null);
+    state.restingFace = {};
     const resetId = {};
     for (const s of gnmModel.sliders || []) resetId[s.id] = s.default ?? 0;
     state.identity = { ...resetId, ...(preset.identity || {}) };
@@ -699,6 +727,8 @@ async function init() {
     if (!preset.hair?.browColor && preset.appearance?.browColor) {
       state.hair.browColor = preset.appearance.browColor;
     }
+
+    applyEyewearState({ ...defaultEyewearState(), ...(preset.eyewear || {}) });
 
     // Reset appearance to defaults + normalized preset override
     state.appearance = normalizePresetAppearance(preset.appearance || {}, state.hair);
@@ -784,7 +814,7 @@ async function init() {
     const allNames = gnmModel.expressionNames || [];
     for (let i = 0; i < allNames.length; i++) {
       const name = allNames[i];
-      let v = state.expressions[name] || 0;
+      let v = clamp01((state.expressions[name] || 0) + (state.restingFace[name] || 0));
       if (state.animation.enabled && perfExpr[name]) {
         v += perfExpr[name];
       }
@@ -859,6 +889,7 @@ async function init() {
     const shaderAppearance = buildShaderAppearance();
     gnmModel.update(shaderAppearance, keyLightDir);
     hairSystem?.update?.(state.hair, gnmModel, keyLightDir);
+    eyewear?.update(state.eyewear);
 
     if (lipActive) {
       ui?.updateLipSyncStatus({
@@ -910,15 +941,83 @@ async function init() {
     return png;
   }
 
+  // A camera that stands where the photographer stood. `pose` comes from the photo
+  // fit: pinhole distance 1/invD, focal length scale/invD pixels, and the pivot
+  // projected to (tx, ty). `orbit` turns the camera further (radians).
+  const photoCamera = new THREE.PerspectiveCamera();
+  photoCamera.matrixAutoUpdate = false;
+  function aimPhotoCamera(pose, photoW, photoH, orbit = {}) {
+    const invD = Math.max(pose.invD || 0, 0.05);
+    const dist = 1 / invD;
+    const focal = pose.scale * dist;
+    const R = buildRotationYXZ(pose.yaw, pose.pitch, pose.roll);
+    // Rows of the head rotation are the camera axes expressed in head space.
+    const view = new THREE.Matrix4().set(
+      R[0], R[3], R[6], 0,
+      R[1], R[4], R[7], 0,
+      R[2], R[5], R[8], 0,
+      0, 0, 0, 1,
+    );
+    const turn = new THREE.Matrix4().makeRotationFromEuler(new THREE.Euler(orbit.pitch || 0, orbit.yaw || 0, 0, 'YXZ'));
+    const pivot = new THREE.Vector3(...HEAD_PIVOT);
+    photoCamera.matrix.makeTranslation(pivot.x, pivot.y, pivot.z).multiply(turn).multiply(view)
+      .multiply(new THREE.Matrix4().makeTranslation(0, 0, dist));
+    photoCamera.updateMatrixWorld(true);
+    const near = Math.max(0.02, dist - 0.6);
+    const far = dist + 9;
+    photoCamera.projectionMatrix.set(
+      (2 * focal) / photoW, 0, 1 - (2 * pose.tx) / photoW, 0,
+      0, (2 * focal) / photoH, (2 * pose.ty) / photoH - 1, 0,
+      0, 0, -(far + near) / (far - near), (-2 * far * near) / (far - near),
+      0, 0, -1, 0,
+    );
+    photoCamera.projectionMatrixInverse.copy(photoCamera.projectionMatrix).invert();
+    return photoCamera;
+  }
+
+  /** Render from a solved photo pose. `frame` is the pixel size that the pose refers to. */
+  function renderPose(pose, frame, { height = 768, orbit } = {}) {
+    const outH = Math.max(128, Math.min(2048, Math.round(height)));
+    const outW = Math.max(128, Math.min(2048, Math.round((outH * frame.width) / frame.height)));
+    const rect = viewportPane.getBoundingClientRect();
+    studioScene.resize(outW, outH);
+    updateRig(0);
+    studioScene.render(aimPhotoCamera(pose, frame.width, frame.height, orbit));
+    const png = canvas.toDataURL('image/png');
+    studioScene.resize(Math.max(1, Math.floor(rect.width)), Math.max(1, Math.floor(rect.height)));
+    renderFrameNow(0);
+    return { png, width: outW, height: outH };
+  }
+
+  /** Render the avatar from the solved camera of fitted photo `index` (0-based). */
+  function renderPhotoView(index, opts) {
+    const pose = photoState.poses?.[index];
+    const photo = photoState.photos[index];
+    return pose && photo ? renderPose(pose, photo.imageData, opts) : null;
+  }
+
+  /** What the face does at rest, on average over photos without a smile or open mouth. */
+  function restingFace(photos) {
+    const calm = photos.filter((p) => !p.posed);
+    const out = {};
+    for (const name of Object.keys(calm[0]?.expressions || {})) {
+      const v = calm.reduce((s, p) => s + p.expressions[name], 0) / calm.length;
+      if (v > 0.04) out[name] = Number(Math.min(0.6, v).toFixed(3));
+    }
+    return out;
+  }
+
   // M2: Multi-photo fitting & delighted UV albedo state (in memory only!)
   let nextPhotoId = 1;
   let activePhotoAlbedo = null;
+  let facePoints = null;
   const photoState = {
     photos: [],
     fitting: false,
     hasAlbedo: false,
     albedoStrength: 0,
     lastFit: null,
+    poses: null,
     statusMessage: '',
   };
 
@@ -960,7 +1059,10 @@ async function init() {
   }
 
   async function uploadPhotos(entries = [], { clearExisting = false } = {}) {
-    if (clearExisting) photoState.photos = [];
+    if (clearExisting) {
+      photoState.photos = [];
+      photoState.poses = null;
+    }
     const remaining = Math.max(0, 10 - photoState.photos.length);
     const slice = entries.slice(0, remaining);
     for (const entry of slice) {
@@ -995,11 +1097,13 @@ async function init() {
 
   function removePhoto(id) {
     photoState.photos = photoState.photos.filter((p) => p.id !== id);
+    photoState.poses = null;
     syncPhotoUI();
   }
 
   function clearPhotos() {
     photoState.photos = [];
+    photoState.poses = null;
     photoState.statusMessage = '';
     if (photoState.hasAlbedo) {
       clearPhotoAlbedo();
@@ -1039,7 +1143,9 @@ async function init() {
     syncPhotoUI();
     try {
       const gnmData = gnmModel.getPhotoFitData();
-      const prepared = photoState.photos.map((p) => ({
+      const photos = [...photoState.photos];
+      const revision = avatarRevision;
+      const prepared = photos.map((p) => ({
         name: p.name,
         imageData: p.imageData,
         detected: p.detected.detected,
@@ -1074,8 +1180,60 @@ async function init() {
         return getPhotoFitSummary();
       }
 
-      // Apply fitted identity sliders
+      // Refine with every face point and all identity modes. Photos with explicit
+      // landmarks have no dense points and keep the slider fit.
+      const dense = fit.acceptedPhotoIndices.filter((i) => photos[i].detected.points478);
+      let detail = null;
+      let rest = {};
+      let shapeErrorMm = null;
+      let browShift = null;
+      if (dense.length > 0 && opts.dense !== false) {
+        facePoints ??= await (await fetch('./assets/face_points.json')).json();
+        const start = new Float64Array(gnmData.idScales.length);
+        for (const [id, v] of Object.entries(fit.sliders)) {
+          (gnmData.sliderVectors[id] || []).forEach((w, k) => { start[k] += v * w; });
+        }
+        const shape = fitShape(
+          dense.map((i) => ({ points478: photos[i].detected.points478, pose: fit.poses[i] })),
+          gnmData,
+          facePoints,
+          {
+            start,
+            iterations: opts.iterations,
+            // 4 is the slider solver's default weight, so the option scales both alike.
+            strength: opts.strength ?? (opts.regularization > 0 ? 1.6 / opts.regularization : undefined),
+          },
+        );
+        if (shape) {
+          const split = splitIdentity(shape.identity, gnmData.sliderDefs, gnmData.sliderVectors);
+          fit.sliders = split.sliders;
+          fit.saturatedCount = Object.values(split.sliders).filter((v) => Math.abs(v) >= 0.96).length;
+          fit.quality.saturatedCount = fit.saturatedCount;
+          detail = split.detail;
+          browShift = shape.browShift;
+          shapeErrorMm = Number(shape.errorMm.toFixed(2));
+          dense.forEach((i, n) => { fit.poses[i] = shape.poses[n]; });
+          rest = restingFace(dense.map((i, n) => ({
+            expressions: shape.expressions[n],
+            posed: (photos[i].detected.expressions?.smileScore || 0) > 0.35 ||
+              (photos[i].detected.expressions?.jawOpen || 0) > 0.14,
+          })));
+        }
+      }
+      if (photos.some((p, i) => p !== photoState.photos[i]) || photos.length !== photoState.photos.length || revision !== avatarRevision) {
+        photoState.statusMessage = 'Fit cancelled: the avatar or the photos changed meanwhile.';
+        return getPhotoFitSummary();
+      }
+
+      // Apply the fitted shape. The solved faces are symmetric, so the random
+      // asymmetry of a preset would only move them away from the photos.
+      state.asymmetry = { ...defaultAsymmetryState(), asymmetry: 0 };
+      gnmModel.setAsymmetry?.(state.asymmetry);
+      ui?.syncAsymmetry?.(state.asymmetry);
+      gnmModel.setIdentityDetail(detail);
+      state.restingFace = rest;
       applySemanticSliders(fit.sliders, true);
+      photoState.poses = fit.poses;
 
       // Apply calibrated appearance estimates
       if (fit.appearance) {
@@ -1084,6 +1242,27 @@ async function init() {
         if (fit.appearance.skinUndertone) apPatch.undertone = fit.appearance.skinUndertone;
         if (fit.appearance.eyeColor) apPatch.eyeColor = fit.appearance.eyeColor;
         if (fit.appearance.lipColor) apPatch.lipColor = fit.appearance.lipColor;
+        const seen = readAppearance(fit.acceptedPhotoIndices.map((i) => ({
+          imageData: prepared[i].imageData,
+          points478: photos[i].detected.points478,
+        })));
+        if (seen) {
+          apPatch.skinTone = Number(seen.tone.toFixed(3));
+          apPatch.undertone = seen.undertone;
+          apPatch.eyeColor = seen.eyeColor;
+          apPatch.lipColor = seen.lipColor;
+          if (seen.browThickness !== null) {
+            const thick = seen.browThickness > 1.6;
+            applyHairState({
+              browShape: browShift || [0, 0, 0],
+              browStyle: thick ? 'thick' : 'natural',
+              browThickness: Number((seen.browThickness / (thick ? 1.38 : 1)).toFixed(2)),
+              ...(seen.browColor ? { browColor: seen.browColor } : {}),
+            });
+            if (seen.browColor) apPatch.browColor = seen.browColor;
+          }
+          Object.assign(fit.appearance, { skinTone: apPatch.skinTone, skinUndertone: seen.undertone, eyeColor: seen.eyeColor, lipColor: seen.lipColor, seen });
+        }
         applyAppearanceState(apPatch);
       }
 
@@ -1093,6 +1272,7 @@ async function init() {
         const proj = projectPhotosToAlbedo(prepared, fit.poses, gnmData, {
           size: 1024,
           sliders: fit.sliders,
+          identityDetail: detail,
           skinTone: fit.appearance?.skinTone,
           undertone: fit.appearance?.skinUndertone,
           acceptedPhotoIndices: fit.acceptedPhotoIndices,
@@ -1127,6 +1307,9 @@ async function init() {
         coverage: Number(coverage.toFixed(4)),
         albedoStats,
         sliders: fit.sliders,
+        shapeErrorMm,
+        restingFace: rest,
+        identityDetail: detail ? detail.map((v) => Number(v.toFixed(3))) : null,
         appearance: fit.appearance,
       };
       photoState.statusMessage = '';
@@ -1153,7 +1336,7 @@ async function init() {
   async function exportGLBBytesInternal({ includeMorphs = true, download = false, includeBase64 = true, maxBase64Bytes = Infinity, filename } = {}) {
     renderFrameNow(0);
     const shaderAppearance = buildShaderAppearance();
-    const result = await gnmModel.exportGLB?.(hairSystem?.group, shaderAppearance, state.hair, { includeMorphs });
+    const result = await gnmModel.exportGLB?.(hairSystem?.group, shaderAppearance, state.hair, { includeMorphs, eyewear: eyewear?.group });
     let buf;
     if (result instanceof Blob) {
       buf = await result.arrayBuffer();
@@ -1214,6 +1397,7 @@ async function init() {
       asymmetry: { ...state.asymmetry },
       appearance: { ...state.appearance },
       hair: { ...state.hair },
+      eyewear: { ...state.eyewear },
       studio: { ...state.studio },
       camera: getCameraState(),
       expressionPresetId: state.expressionPresetId,
@@ -1235,6 +1419,7 @@ async function init() {
       hairStyles: Array.isArray(HAIR_STYLES) ? HAIR_STYLES.map((s) => s.id ?? s) : Object.keys(HAIR_STYLES || {}),
       browStyles: Array.isArray(BROW_STYLES) ? BROW_STYLES.map((s) => s.id ?? s) : Object.keys(BROW_STYLES || {}),
       beardStyles: Array.isArray(BEARD_STYLES) ? BEARD_STYLES.map((s) => s.id ?? s) : Object.keys(BEARD_STYLES || {}),
+      eyewearStyles: Object.keys(EYEWEAR_STYLES),
       identitySliders: (gnmModel.sliders || []).map((s) => s.id),
       expressionNames: [...(gnmModel.expressionNames || [])],
     }),
@@ -1243,6 +1428,7 @@ async function init() {
     getIdentityState: () => ({ ...state.identity }),
     getAppearanceState: () => ({ ...state.appearance }),
     getHairState: () => ({ ...state.hair }),
+    getEyewearState: () => ({ ...state.eyewear }),
     waitForHairReady: () => hairSystem?.waitForReady?.() || Promise.resolve(),
     getStudioState: () => ({ ...state.studio }),
     getCameraState,
@@ -1255,6 +1441,7 @@ async function init() {
     setSkinMarks: (marks) => applyAppearanceState({ skinMarks: Array.isArray(marks) ? marks : [] }),
     getSkinMarks: () => gnmModel.getSkinMarks?.() || [],
     setHair: (partial) => applyHairState(partial),
+    setEyewear: (partial) => applyEyewearState(partial),
     setExpressionPreset: (id) => applyExpressionPreset(id),
     setExpressions: (map) => applyExpressionsMap(map, true),
     resetExpressions: () => resetExpressions('neutral'),
@@ -1324,6 +1511,7 @@ async function init() {
     expressionLabels: EXPRESSION_LABELS,
     expressionPresets: EXPRESSION_PRESETS,
     hairStyles: HAIR_STYLES,
+    eyewearStyles: EYEWEAR_STYLES,
     hairColors: HAIR_COLORS,
     browStyles: BROW_STYLES,
     beardStyles: BEARD_STYLES,
@@ -1357,6 +1545,8 @@ async function init() {
       onResetIdentity: () => {
         const reset = {};
         for (const s of gnmModel.sliders || []) reset[s.id] = s.default ?? 0;
+        gnmModel.setIdentityDetail(null);
+        state.restingFace = {};
         applySemanticSliders(reset, true);
         applyAsymmetryState({ ...defaultAsymmetryState(), asymmetry: 0 });
         ui.toast('Identity reset to GNM neutral');
@@ -1374,6 +1564,7 @@ async function init() {
       },
       onAppearanceChange: (partial) => applyAppearanceState(partial),
       onHairChange: (partial) => applyHairState(partial),
+      onEyewearChange: (partial) => applyEyewearState(partial),
       onExpressionPreset: (id) => applyExpressionPreset(id),
       onExpressionSlider: (name, val) => applyExpressionsMap({ [name]: val }, true),
       onResetExpressions: () => resetExpressions('neutral'),
@@ -1469,6 +1660,7 @@ async function init() {
             hairSystem?.group,
             buildShaderAppearance(),
             state.hair,
+            { eyewear: eyewear?.group },
           );
           if (result instanceof Blob) {
             downloadBlob(result, `avatar-studio-${state.presetId || 'custom'}.glb`);
@@ -1610,6 +1802,11 @@ async function init() {
       applyHairState(partial);
       renderFrameNow(0);
     },
+    setEyewear: (partial) => {
+      const ok = applyEyewearState(partial);
+      renderFrameNow(0);
+      return ok;
+    },
     setStudio: (partial) => {
       if (partial?.lightingPreset) applyLightingPreset(partial.lightingPreset);
       applyStudioState(partial);
@@ -1661,6 +1858,14 @@ async function init() {
     setPhotoAlbedoStrength: (val) => setPhotoAlbedoStrength(val),
     clearPhotoAlbedo: () => clearPhotoAlbedo(),
     getPhotoFitState: () => getPhotoFitSummary(),
+    renderPhotoView: (index, opts) => renderPhotoView(index, opts),
+    renderPose: (pose, frame, opts) => renderPose(pose, frame, opts),
+    getPhotoFitData: () => gnmModel.getPhotoFitData(),
+    getAvatarState: () => ({ ...mcpStudioController.getFullState(), identityDetail: gnmModel.getIdentityDetail(), restingFace: { ...state.restingFace } }),
+    setIdentityDetail: (arr) => {
+      gnmModel.setIdentityDetail(arr);
+      renderFrameNow(0);
+    },
     mcpConnect: () => {
       mcpBridge.connect();
       return mcpBridge.state();

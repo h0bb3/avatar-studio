@@ -54,6 +54,7 @@ avatar-studio/
 │   ├── rig/                  # GNM runtime evaluator, LBS, anchored hair/beard, presets
 │   │   ├── gnmModel.js
 │   │   ├── hairSystem.js
+│   │   ├── eyewear.js
 │   │   └── presets.js
 │   ├── anim/                 # Expression map, live performance, lip-sync, store
 │   │   ├── blendshapeMap.js
@@ -64,8 +65,10 @@ avatar-studio/
 │   │   ├── landmarkMap.js
 │   │   ├── faceDetector.js
 │   │   ├── photoFitter.js
+│   │   ├── shapeFitter.js    # Second stage: 64 identity modes from 478 points
+│   │   ├── appearance.js     # Skin, eye, lip and brow colour from photos
 │   │   └── albedoProjector.js
-│   ├── api/                  # M3: MCP tool schema, WS tab bridge, 14-tool runner
+│   ├── api/                  # M3: MCP tool schema, WS tab bridge, 15-tool runner
 │   │   ├── schema.js
 │   │   ├── bridge.js
 │   │   └── runner.js
@@ -159,7 +162,7 @@ avatar-studio/
 ## M3 MCP Relay & Browser Bridge Facts (2026-12-25)
 
 - **Architecture (BoardLab Pattern):**
-  - `src/api/schema.js` & `src/api/runner.js`: 14 MCP tools with strict enum/key validation (rejects unknown presets, sliders, hair/brow/beard styles, cameras, expressions). `export_glb` returns compact metadata + triggers download by default; `includeBase64: true` is opt-in (**capped at 23 MiB raw before `btoa()`**); `includeMorphs: false` genuinely omits all 68 morph targets. `upload_photos` accepts optional `landmarks2D`/`yawEst`/`viewHint`.
+  - `src/api/schema.js` & `src/api/runner.js`: 15 MCP tools with strict enum/key validation (rejects unknown presets, sliders, hair/brow/beard styles, cameras, expressions). `export_glb` returns compact metadata + triggers download by default; `includeBase64: true` is opt-in (**capped at 23 MiB raw before `btoa()`**); `includeMorphs: false` genuinely omits all 68 morph targets. `upload_photos` accepts optional `landmarks2D`/`yawEst`/`viewHint`.
   - `src/api/bridge.js`: Connects to `wss://vibedit.app/AvatarStudio/ws` (localhost auto-detect + `?bridge=` localhost-only override), `HOME_URL = 'https://h0bb3.github.io/avatar-studio/'`, 144-bit random room code (never persisted on `*.github.io`).
   - `bridge/tab-relay.cjs` & `bridge/server.js`: Zero `fs`/`child_process` inside `tab-relay.cjs`; `Origin` check enforced on both WS upgrade and `handleMcp` POST when header is present; 32 MB limits; timeout/disconnect cleanup. **Live relay deployed & verified at `https://vibedit.app/AvatarStudio/health` (`t1157`, Done).**
 - **Verification Results (2026-12-25):**
@@ -191,6 +194,18 @@ avatar-studio/
 - **Shader Polish:** Smooth natural silvering (`Silver Sage`, no high-contrast stippling) and lifted dark beard luminance/alpha (`uAlphaTest 0.28`, `uRootDarken 0.85`). Two-pass Marschner core (`alphaTest 0.40/0.28`, included in GLB) + soft feathered edge pass (`userData.exportSkip = true`).
 - **Verification:** `bridge` **7/7 PASS**, `verify.mjs` **20/20 PASS** (`short_textured_crown_coverage`: **`0` exposed pixels** on `bust`, `profileL`, and `back`; `0` errors; `mobile_390_no_overflow: 390===390`), `verify-m2-m3.mjs` **PASS** (`warmEditorial` `1.18/1.38 mm`, `afroTexturedStudio` `1.66/1.56 mm`, `silverSage` `2.67 mm < 2.80 mm` neutral, NASA PD `applyAlbedo: false` default & 6-patch `max 27.4 / mean 23.0`).
 - **Known Minor Visual Notes (for Tobias `m138`):** `Swept Back (Profile)` (`short04`) has a slightly dark shadow/overlap in the inner ear hollow; `Medium Wavy` has two thin vertical strips hanging slightly apart on viewer-left.
+
+## Photo Likeness Facts (t1250, 2026-12-26)
+
+- **Two-stage shape fit:** `photoFitter.js` still places the photos and runs the quality gate. `src/photo/shapeFitter.js` then solves all 64 identity modes from the 478 face points, together with pose, distance and a resting expression per photo. What the 25 sliders cannot hold is kept as `identityDetail`. The prior is centred halfway to the slider fit (`strength 0.4`). A looser prior helped random heads and hurt the presets, which are made of sliders.
+- **Face points:** `public/assets/face_points.json` maps each MediaPipe point to a GNM vertex and its spread for seven yaws. It is measured on rendered heads by `tools/calibrate-landmarks.mjs`. Rerun it when the head mesh or the detector changes. Points that slide along the contour get a wide spread by themselves.
+- **Colours are read, not projected (`src/photo/appearance.js`):** The eye white gives the colour of the light, and skin tone follows from red/green alone. Brightness mostly told how the photo was exposed, and made light presets too light. The formula depends on `SKIN_STOPS` in `skinShader.js`, so refit it when those change. Lights and skin stay separate (`q8be511aa`).
+- **Brow height is hair, not bone:** `browShape` (`[inner, middle, tail]` in mm) moves strands and the fill on the skin together. A fit sets it from the brow points left over.
+- **Resting expressions:** A fit may leave a small `restingFace`. Setting an expression replaces it, so explicit weights stay absolute.
+- **Eyewear (`src/rig/eyewear.js`, `set_eyewear`, 15 tools):** Frames are built from the fitted face, never from a fixed size.
+- **Shadows:** three.js ignores `shadow.radius` for `PCFSoftShadowMap`. `scene.js` replaces the lookup with a softbox, where `radius` is the light's size as seen from the face, times 100.
+- **Skin normals:** Derivatives of UV and position are around 1e-4, so guards on their squares must be near 1e-24. The old 1e-10 switched the pores off in ordinary views.
+- **Checks:** `tools/verify-shape-fit.mjs` (unknown random heads: average 2.84 mm, sliders 2.50, both stages 2.13) and `tools/verify-appearance.mjs` (tone error 0.048 over five tones in three lights).
 
 ## Hard Rules
 

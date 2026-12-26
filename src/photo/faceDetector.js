@@ -480,6 +480,11 @@ export async function detectFace(input, options = {}) {
     height,
     source: 'mediapipe',
     rawCount: face.length,
+    // Every face point in full-image pixels, the last ten on the irises.
+    points478: face.map((pt) => [
+      (cropRect.x + pt.x * cropRect.w) * width,
+      (cropRect.y + pt.y * cropRect.h) * height,
+    ]),
     expressions: {
       smileScore: Number(smileScore.toFixed(3)),
       jawOpen: Number(jawOpen.toFixed(3)),

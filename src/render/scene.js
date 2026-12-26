@@ -4,6 +4,48 @@
  */
 import * as THREE from 'three';
 
+// The key is a softbox, not a point: a shadow is sharp where it touches its
+// caster and widens with the distance to it. three.js ignores shadow.radius for
+// PCFSoftShadowMap, so its lookup is replaced here. `shadowRadius` is the size of
+// the softbox seen from the head (its tangent) times 100.
+THREE.ShaderChunk.shadowmap_pars_fragment = THREE.ShaderChunk.shadowmap_pars_fragment.replace(
+  'float getShadow(',
+  /* glsl */ `
+  float softboxShadow( sampler2D map, vec2 mapSize, float bias, float softbox, vec4 coord ) {
+    vec3 p = coord.xyz / coord.w;
+    if ( p.z > 1.0 || any( lessThan( p.xy, vec2( 0.0 ) ) ) || any( greaterThan( p.xy, vec2( 1.0 ) ) ) ) return 1.0;
+    p.z += bias;
+    float turn = 6.2831853 * fract( 52.9829189 * fract( dot( gl_FragCoord.xy, vec2( 0.06711056, 0.00583715 ) ) ) );
+    // Depth range over map width, both set in createStudioScene.
+    float spread = softbox * 0.01 * SHADOW_DEPTH / SHADOW_WIDTH;
+    float reach = clamp( spread * 0.03, 2.0 / mapSize.x, 0.013 );
+    float sum = 0.0;
+    float hits = 0.0;
+    for ( int i = 0; i < 16; i ++ ) {
+      float a = float( i ) * 2.3999632 + turn;
+      float d = unpackRGBAToDepth( texture2D( map, p.xy + reach * sqrt( ( float( i ) + 0.5 ) / 16.0 ) * vec2( cos( a ), sin( a ) ) ) );
+      if ( d < p.z ) { sum += d; hits += 1.0; }
+    }
+    if ( hits < 0.5 ) return 1.0;
+    float width = clamp( ( p.z - sum / hits ) * spread, 1.5 / mapSize.x, 0.02 );
+    float lit = 0.0;
+    for ( int i = 0; i < 24; i ++ ) {
+      float a = float( i ) * 2.3999632 + turn;
+      lit += step( p.z, unpackRGBAToDepth( texture2D( map, p.xy + width * sqrt( ( float( i ) + 0.5 ) / 24.0 ) * vec2( cos( a ), sin( a ) ) ) ) );
+    }
+    // Few hits means a thin wire: fade it instead of leaving dots.
+    return mix( 1.0, lit / 24.0, min( hits / 3.0, 1.0 ) );
+  }
+
+  float getShadow(`,
+).replace(
+  'float shadow = 1.0;',
+  `#if defined( SHADOWMAP_TYPE_PCF_SOFT )
+    return mix( 1.0, softboxShadow( shadowMap, shadowMapSize, shadowBias, shadowRadius, shadowCoord ), shadowIntensity );
+  #endif
+  float shadow = 1.0;`,
+).replaceAll('SHADOW_DEPTH', '2.7').replaceAll('SHADOW_WIDTH', '0.52');
+
 export const LIGHTING_PRESETS = {
   studioSoft: {
     label: 'Studio Soft',
@@ -321,7 +363,7 @@ export function createStudioScene(canvas, opts = {}) {
   keyLight.shadow.camera.bottom = -0.26;
   keyLight.shadow.bias = -0.00025;
   keyLight.shadow.normalBias = 0.0032;
-  keyLight.shadow.radius = 7.0;
+  keyLight.shadow.radius = 16;
   keyLight.target.position.copy(BUST_CENTER);
   scene.add(keyLight);
   scene.add(keyLight.target);

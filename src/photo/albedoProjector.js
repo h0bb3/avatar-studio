@@ -61,7 +61,7 @@ function linearToSrgbByte(v) {
 }
 
 /** Deform canonical GNM rest positions using exact semantic slider PCA vectors. */
-function deformCanonicalPositions(gnmData, sliders = {}) {
+function deformCanonicalPositions(gnmData, sliders = {}, detail = null) {
   const { basePos, idQ, idScales, sliderDefs, sliderVectors } = gnmData;
   const out = new Float32Array(basePos);
   if (!idQ || !idScales || !sliderDefs || !sliderVectors) return out;
@@ -69,6 +69,7 @@ function deformCanonicalPositions(gnmData, sliders = {}) {
   const K = idScales.length;
   const stride = basePos.length;
   const raw = new Float64Array(K);
+  if (detail) raw.set(detail);
   for (const def of sliderDefs) {
     const val = Number(sliders[def.id]) || 0;
     if (Math.abs(val) < 1e-7) continue;
@@ -302,7 +303,7 @@ export function projectPhotosToBuffer(photos, poses, gnmData, options = {}) {
   } = gnmData;
 
   const fittedSliders = options.sliders || gnmData.fittedSliders || {};
-  const deformedPos = deformCanonicalPositions(gnmData, fittedSliders);
+  const deformedPos = deformCanonicalPositions(gnmData, fittedSliders, options.identityDetail);
   const deformedNorm = computeSkinNormals(deformedPos, skinRenderToOrig, skinIndices);
 
   const validPhotos = [];

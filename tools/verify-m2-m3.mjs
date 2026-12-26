@@ -127,9 +127,9 @@ async function run() {
   }
   console.log(`Loaded ${faceVertIndices.length} front-face canonical vertices for honest RMS scoring.`);
 
-  function deformCanonical(sliders) {
+  function deformCanonical(sliders, detail = null) {
     const out = new Float32Array(basePos);
-    const raw = new Float64Array(idK);
+    const raw = Float64Array.from({ length: idK }, (_, k) => detail?.[k] || 0);
     for (const def of sliderData.sliders) {
       const val = Number(sliders[def.id]) || 0;
       const vec = sliderData.vectors[def.id] || [];
@@ -401,7 +401,7 @@ async function run() {
       const fit1 = parseToolJson(await mcpClient.callTool({ name: 'fit_avatar_from_photos', arguments: { applyAlbedo: true } }));
       const lf1 = fit1.lastFit;
       const rms1 = lf1.quality?.status !== 'rejected'
-        ? alignedFaceVertexRmsMm(targetPos, deformCanonical(lf1.sliders || {}), faceVertIndices)
+        ? alignedFaceVertexRmsMm(targetPos, deformCanonical(lf1.sliders || {}, lf1.identityDetail), faceVertIndices)
         : Infinity;
       const cap1 = await sampleCurrentCheekRgb();
       console.log(`  INFO  ${pid} [1-view]: status=${lf1.quality?.status} err=${lf1.normalizedError} sat=${lf1.saturatedCount} rms=${rms1.toFixed(2)}mm (neutral ${neutralRms.toFixed(2)}mm) cheekDist=${rgbDist(cap1.cheekRgb, captured.cheekRgb).toFixed(1)} (neutral ${neutralCheekDist.toFixed(1)})`);
@@ -415,7 +415,7 @@ async function run() {
       const fit3 = parseToolJson(await mcpClient.callTool({ name: 'fit_avatar_from_photos', arguments: { applyAlbedo: true } }));
       const lf3 = fit3.lastFit;
       const rms3 = lf3.quality?.status !== 'rejected'
-        ? alignedFaceVertexRmsMm(targetPos, deformCanonical(lf3.sliders || {}), faceVertIndices)
+        ? alignedFaceVertexRmsMm(targetPos, deformCanonical(lf3.sliders || {}, lf3.identityDetail), faceVertIndices)
         : Infinity;
       const cap3 = await sampleCurrentCheekRgb();
       const cheekDist3 = rgbDist(cap3.cheekRgb, captured.cheekRgb);
@@ -670,7 +670,7 @@ async function run() {
     const fitSage = parseToolJson(await mcpClient.callTool({ name: 'fit_avatar_from_photos', arguments: { applyAlbedo: true } }));
     const lfSage = fitSage.lastFit;
     const sageRms3 = lfSage.quality?.status !== 'rejected'
-      ? alignedFaceVertexRmsMm(sageTargetPos, deformCanonical(lfSage.sliders || {}), faceVertIndices)
+      ? alignedFaceVertexRmsMm(sageTargetPos, deformCanonical(lfSage.sliders || {}, lfSage.identityDetail), faceVertIndices)
       : Infinity;
     console.log(`  INFO  silverSage [3-view]: status=${lfSage.quality?.status} err=${lfSage.normalizedError} sat=${lfSage.saturatedCount} rms=${sageRms3.toFixed(2)}mm (neutral ${sageNeutralRms.toFixed(2)}mm) warnings=${JSON.stringify(lfSage.quality?.warnings || [])}`);
     assert(
