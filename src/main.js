@@ -717,9 +717,8 @@ async function init() {
     state.presetId = preset.id;
 
     // Clear any projected photo albedo so the previous subject's face never sticks onto a preset
-    if (photoState.hasAlbedo) {
-      clearPhotoAlbedo();
-    }
+    photoSkinSource = null;
+    clearPhotoAlbedo();
 
     // Reset identity sliders & asymmetry so presets are deterministic
     avatarRevision++;
@@ -1020,6 +1019,8 @@ async function init() {
   // M2: Multi-photo fitting & delighted UV albedo state (in memory only!)
   let nextPhotoId = 1;
   let activePhotoAlbedo = null;
+  let photoSkinSource = null; // the last fit, so photo skin can be chosen afterwards without fitting again
+  let photoSkinWanted = false; // the latest click on the skin choice
   let facePoints = null;
   const photoState = {
     photos: [],
@@ -1047,6 +1048,7 @@ async function init() {
       photoCount: photoState.photos.length,
       fitting: photoState.fitting,
       hasAlbedo: photoState.hasAlbedo,
+      photoSkinAvailable: Boolean(photoSkinSource),
       albedoStrength: photoState.albedoStrength,
       lastFit: photoState.lastFit ? { ...photoState.lastFit } : null,
       statusMessage: photoState.statusMessage,
@@ -1058,6 +1060,7 @@ async function init() {
       photoCount: photoState.photos.length,
       fitting: photoState.fitting,
       hasAlbedo: photoState.hasAlbedo,
+      photoSkinAvailable: Boolean(photoSkinSource),
       albedoStrength: photoState.albedoStrength,
       lastFit: photoState.lastFit ? { ...photoState.lastFit } : null,
       statusMessage: photoState.statusMessage,
@@ -1072,6 +1075,7 @@ async function init() {
     if (clearExisting) {
       photoState.photos = [];
       photoState.poses = null;
+      photoSkinSource = null;
     }
     const remaining = Math.max(0, 10 - photoState.photos.length);
     const slice = entries.slice(0, remaining);
@@ -1108,12 +1112,14 @@ async function init() {
   function removePhoto(id) {
     photoState.photos = photoState.photos.filter((p) => p.id !== id);
     photoState.poses = null;
+    photoSkinSource = null;
     syncPhotoUI();
   }
 
   function clearPhotos() {
     photoState.photos = [];
     photoState.poses = null;
+    photoSkinSource = null;
     photoState.statusMessage = '';
     if (photoState.hasAlbedo) {
       clearPhotoAlbedo();
@@ -1123,9 +1129,11 @@ async function init() {
 
   function setPhotoAlbedoStrength(strength) {
     const s = clamp01(Number(strength) || 0);
-    photoState.albedoStrength = s;
     if (activePhotoAlbedo?.texture) {
+      photoState.albedoStrength = s;
       gnmModel.setPhotoAlbedo(activePhotoAlbedo.texture, s, activePhotoAlbedo.canvas);
+    } else if (s > 0) {
+      applyPhotoSkin(s);
     }
     syncPhotoUI();
     return {
@@ -1140,8 +1148,45 @@ async function init() {
     gnmModel.clearPhotoAlbedo();
     photoState.hasAlbedo = false;
     photoState.albedoStrength = 0;
+    if (photoState.lastFit) Object.assign(photoState.lastFit, { coverage: 0, albedoStats: null });
     syncPhotoUI();
     return { hasAlbedo: false, albedoStrength: 0 };
+  }
+
+  /**
+   * Take the skin from the photos of the last fit. Uses the glasses and hairstyle
+   * the avatar has now, so both can be chosen between the fit and this call.
+   */
+  function applyPhotoSkin(strength) {
+    if (!photoSkinSource) return false;
+    const { prepared, fit, gnmData, detail, rest } = photoSkinSource;
+    eyewear.update(state.eyewear); // on the current face, since the frame is left out of the skin
+    const proj = projectPhotosToAlbedo(prepared, fit.poses, gnmData, {
+      size: 1024,
+      sliders: fit.sliders,
+      identityDetail: detail,
+      restingFace: rest,
+      bald: state.hair.style === 'bald',
+      framePoints: eyewear.framePoints(),
+      skinTone: fit.appearance?.skinTone,
+      undertone: fit.appearance?.skinUndertone,
+      acceptedPhotoIndices: fit.acceptedPhotoIndices,
+      perPhotoErrors: fit.perPhotoErrors,
+      delight: true,
+    });
+    clearPhotoAlbedo();
+    if (!proj.photoCount) return false;
+    activePhotoAlbedo = proj;
+    // Lower initial blend on single-view or warned fits so uneven photo lighting never dominates base PBR skin
+    const s = strength ?? ((fit.quality?.status === 'warn' || fit.acceptedPhotoIndices.length <= 1) ? 0.55 : 0.85);
+    gnmModel.setPhotoAlbedo(proj.texture, s, proj.canvas);
+    photoState.hasAlbedo = true;
+    photoState.albedoStrength = s;
+    if (photoState.lastFit) {
+      Object.assign(photoState.lastFit, { coverage: Number(proj.coverage.toFixed(4)), albedoStats: proj.stats });
+    }
+    syncPhotoUI();
+    return true;
   }
 
   async function fitAvatarFromPhotos(opts = {}) {
@@ -1149,7 +1194,7 @@ async function init() {
       throw new Error('Upload at least 1 reference photo before fitting.');
     }
     photoState.fitting = true;
-    photoState.statusMessage = 'Optimizing multi-view shape & projecting albedo…';
+    photoState.statusMessage = 'Fitting the face to the photos…';
     syncPhotoUI();
     try {
       const gnmData = gnmModel.getPhotoFitData();
@@ -1238,7 +1283,7 @@ async function init() {
       gnmModel.setAsymmetry?.(state.asymmetry);
       ui?.syncAsymmetry?.(state.asymmetry);
       gnmModel.setIdentityDetail(detail);
-      state.restingFace = rest;
+      state.restingFace = { ...rest }; // expression edits change this copy, not the fit
       applySemanticSliders(fit.sliders, true);
       photoState.poses = fit.poses;
 
@@ -1282,38 +1327,6 @@ async function init() {
         applyAppearanceState(apPatch);
       }
 
-      let coverage = 0;
-      let albedoStats = null;
-      if (opts.applyAlbedo === true) {
-        eyewear.update(state.eyewear); // on the new face, since the frame is left out of the skin
-        const proj = projectPhotosToAlbedo(prepared, fit.poses, gnmData, {
-          size: 1024,
-          sliders: fit.sliders,
-          identityDetail: detail,
-          restingFace: rest,
-          bald: state.hair.style === 'bald',
-          framePoints: eyewear.framePoints(),
-          skinTone: fit.appearance?.skinTone,
-          undertone: fit.appearance?.skinUndertone,
-          acceptedPhotoIndices: fit.acceptedPhotoIndices,
-          perPhotoErrors: fit.perPhotoErrors,
-          delight: true,
-        });
-        if (proj.photoCount > 0) {
-          if (activePhotoAlbedo?.dispose) activePhotoAlbedo.dispose();
-          activePhotoAlbedo = proj;
-          // Lower initial blend on single-view or warned fits so uneven photo lighting never dominates base PBR skin
-          const initStrength = (fit.quality?.status === 'warn' || fit.acceptedPhotoIndices.length <= 1) ? 0.55 : 0.85;
-          gnmModel.setPhotoAlbedo(proj.texture, initStrength, proj.canvas);
-          photoState.hasAlbedo = true;
-          photoState.albedoStrength = initStrength;
-          coverage = proj.coverage;
-          albedoStats = proj.stats;
-        }
-      } else if (photoState.hasAlbedo) {
-        clearPhotoAlbedo();
-      }
-
       photoState.lastFit = {
         normalizedError: Number(fit.normalizedError.toFixed(6)),
         perPhotoErrors: fit.perPhotoErrors.map((e) => (Number.isFinite(e) ? Number(e.toFixed(6)) : null)),
@@ -1324,8 +1337,8 @@ async function init() {
         rejectedPhotos: fit.rejectedPhotos,
         saturatedCount: fit.saturatedCount,
         quality: fit.quality,
-        coverage: Number(coverage.toFixed(4)),
-        albedoStats,
+        coverage: 0,
+        albedoStats: null,
         sliders: fit.sliders,
         shapeErrorMm,
         restingFace: rest,
@@ -1333,6 +1346,8 @@ async function init() {
         appearance: fit.appearance,
       };
       photoState.statusMessage = '';
+      photoSkinSource = { prepared, fit, gnmData, detail, rest };
+      if (opts.applyAlbedo !== true || !applyPhotoSkin(opts.albedoStrength)) clearPhotoAlbedo();
       renderFrameNow(0);
       return getPhotoFitSummary();
     } catch (err) {
@@ -1700,9 +1715,10 @@ async function init() {
       },
       onRemovePhoto: (id) => removePhoto(id),
       onClearPhotos: () => clearPhotos(),
-      onFitPhotos: async (opts = {}) => {
+      onFitPhotos: async () => {
         try {
-          const res = await fitAvatarFromPhotos({ applyAlbedo: Boolean(opts.applyAlbedo) });
+          // A new fit keeps the skin the user chose after the last one. The first is always clean.
+          const res = await fitAvatarFromPhotos({ applyAlbedo: photoState.hasAlbedo, albedoStrength: photoState.hasAlbedo ? photoState.albedoStrength : undefined });
           const q = res.lastFit?.quality;
           if (q?.status === 'rejected') {
             ui.toast(`Fit rejected: ${(q.warnings || ['low quality'])[0]}`, 'error');
@@ -1716,9 +1732,17 @@ async function init() {
         }
       },
       onPhotoAlbedoStrength: (val) => setPhotoAlbedoStrength(val),
-      onClearPhotoAlbedo: () => {
-        clearPhotoAlbedo();
-        ui.toast('Photo albedo cleared');
+      onPhotoSkin: async (on) => {
+        photoSkinWanted = on;
+        if (!on) {
+          clearPhotoAlbedo();
+          return;
+        }
+        if (photoState.hasAlbedo) return;
+        ui.toast('Reading the skin from your photos…');
+        await new Promise((resolve) => setTimeout(resolve, 60)); // let the message show, since this takes a second or two
+        if (!photoSkinWanted || photoState.fitting || photoState.hasAlbedo) return;
+        if (!applyPhotoSkin()) ui.toast('No skin could be read from these photos', 'error');
       },
       onMcpToggle: () => {
         const s = mcpBridge.state();
@@ -1866,6 +1890,7 @@ async function init() {
     uploadPhotos: (entries, opts) => uploadPhotos(entries, opts),
     fitAvatarFromPhotos: (opts) => fitAvatarFromPhotos(opts),
     setPhotoAlbedoStrength: (val) => setPhotoAlbedoStrength(val),
+    applyPhotoSkin: (strength) => applyPhotoSkin(strength),
     clearPhotoAlbedo: () => clearPhotoAlbedo(),
     getPhotoFitState: () => getPhotoFitSummary(),
     renderPhotoView: (index, opts) => renderPhotoView(index, opts),

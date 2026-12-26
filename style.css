@@ -747,6 +747,17 @@ summary:focus-visible {
   border-color: var(--border-strong);
 }
 
+/* A choice the user should notice, not a setting among others */
+.segmented--choice .seg-btn {
+  padding: 10px 6px;
+  font-size: 12.5px;
+}
+
+.segmented--choice .seg-btn.is-active {
+  background: var(--accent-soft);
+  border-color: var(--accent);
+}
+
 /* Chip grids */
 .chip-grid {
   display: flex;

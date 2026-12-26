@@ -495,6 +495,46 @@ async function run() {
       const fitRealDefault = parseToolJson(await mcpClient.callTool({ name: 'fit_avatar_from_photos', arguments: {} }));
       assert(fitRealDefault.hasAlbedo === false, 'm2_default_apply_albedo_is_false', `hasAlbedo=${fitRealDefault.hasAlbedo}`);
       assert(fitRealDefault.lastFit?.quality?.status === 'warn', 'm2_default_fit_real_pd_warns_smile', JSON.stringify(fitRealDefault.lastFit?.quality));
+      // The choice after the fit: photo skin on, clean again, on over MCP, kept by a new fit, gone with a preset
+      const skin = await page.evaluate(async () => {
+        const studio = window.__avatarStudio;
+        const button = (label) => [...document.querySelectorAll('#panel-photo button')].find((b) => b.textContent === label);
+        const read = () => {
+          const { hasAlbedo, photoSkinAvailable, albedoStrength, lastFit } = studio.getPhotoFitState();
+          return { hasAlbedo, photoSkinAvailable, albedoStrength, coverage: lastFit?.coverage, pressed: button('Skin from photos').getAttribute('aria-pressed') };
+        };
+        const out = { afterFit: read() };
+        button('Skin from photos').click();
+        for (let i = 0; i < 600 && !studio.getPhotoFitState().hasAlbedo; i++) await new Promise((r) => setTimeout(r, 50));
+        out.photo = read();
+        button('Clean skin').click();
+        out.clean = read();
+        studio.setPhotoAlbedoStrength(0.4);
+        out.strength = read();
+        button('Fit Avatar').click();
+        while (studio.getPhotoFitState().fitting) await new Promise((r) => setTimeout(r, 50));
+        out.refit = read();
+        studio.setPhotoAlbedoStrength(0);
+        button('Fit Avatar').click();
+        while (studio.getPhotoFitState().fitting) await new Promise((r) => setTimeout(r, 50));
+        out.zero = read();
+        button('Clean skin').click();
+        button('Skin from photos').click();
+        button('Clean skin').click();
+        await new Promise((r) => setTimeout(r, 400));
+        out.changedMind = read();
+        return out;
+      });
+      assert(
+        skin.afterFit.photoSkinAvailable && !skin.afterFit.hasAlbedo && skin.afterFit.pressed === 'false' &&
+          skin.photo.hasAlbedo && skin.photo.pressed === 'true' && skin.photo.coverage > 0.35 &&
+          !skin.clean.hasAlbedo && skin.clean.coverage === 0 &&
+          skin.strength.hasAlbedo && skin.strength.albedoStrength === 0.4 &&
+          skin.refit.hasAlbedo && skin.refit.albedoStrength === 0.4 &&
+          skin.zero.hasAlbedo && skin.zero.albedoStrength === 0 && !skin.changedMind.hasAlbedo,
+        'm2_skin_choice_after_fit',
+        JSON.stringify(skin),
+      );
       // Explicit opt-in { applyAlbedo: true } still works for users who want projected texture
       const fitReal = parseToolJson(await mcpClient.callTool({ name: 'fit_avatar_from_photos', arguments: { applyAlbedo: true } }));
       const lfReal = fitReal.lastFit;
@@ -684,6 +724,13 @@ async function run() {
     });
     const afterClear = await page.evaluate(() => window.__avatarStudio.getPhotoFitState());
     assert(afterClear.hasAlbedo === false, 'm2_clear_albedo_works');
+
+    const afterReset = await page.evaluate(() => {
+      window.__avatarStudio.applyPreset('nordicStudio');
+      window.__avatarStudio.setPhotoAlbedoStrength(0.5);
+      return window.__avatarStudio.getPhotoFitState();
+    });
+    assert(!afterReset.photoSkinAvailable && !afterReset.hasAlbedo && afterReset.albedoStrength === 0, 'm2_preset_withdraws_photo_skin', JSON.stringify([afterReset.photoSkinAvailable, afterReset.hasAlbedo, afterReset.albedoStrength]));
 
     if (realFaceRow) comparisonRows.push(realFaceRow);
 

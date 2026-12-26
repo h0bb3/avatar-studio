@@ -455,7 +455,7 @@ export const TOOLS = [
   {
     name: 'set_photo_albedo_strength',
     description:
-      'Adjust the blend strength [0, 1] of the projected photo albedo texture over the procedural PBR skin shader.',
+      'Blend [0, 1] of skin taken from the photos over the clean PBR skin. After a fit, a value above 0 also puts the photo skin on without fitting again (opt-in: closer likeness, but photo lighting can come along). Set glasses and hairstyle first.',
     inputSchema: {
       type: 'object',
       properties: {

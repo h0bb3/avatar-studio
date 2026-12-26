@@ -1489,28 +1489,13 @@ export function createStudioUI({
     const thumbGrid = el('div', { class: 'photo-thumb-grid', hidden: true });
     const countLabel = el('span', { class: 'hud-meta' }, '0 / 10');
 
-    const projectAlbedoCheckbox = el('input', {
-      type: 'checkbox',
-      checked: false,
-      style: 'margin-top: 2px; flex-shrink: 0;',
-    });
-    const projectAlbedoRow = el(
-      'label',
-      {
-        class: 'section-subtitle',
-        style: 'display: flex; align-items: flex-start; gap: 8px; margin: 8px 0 4px; cursor: pointer; line-height: 1.35;',
-      },
-      projectAlbedoCheckbox,
-      el('span', {}, 'Project photo skin texture (experimental — may mix photo lighting)'),
-    );
-
     const fitBtn = el(
       'button',
       {
         type: 'button',
         class: 'btn btn--primary',
         disabled: true,
-        onClick: () => callbacks.onFitPhotos?.({ applyAlbedo: projectAlbedoCheckbox.checked }),
+        onClick: () => callbacks.onFitPhotos?.(),
       },
       'Fit Avatar',
     );
@@ -1532,31 +1517,37 @@ export function createStudioUI({
         dropzone,
         fileInput,
         thumbGrid,
-        projectAlbedoRow,
         el('div', { class: 'btn-row' }, fitBtn, clearPhotosBtn),
       ),
     );
 
+    // The choice comes after the fit, when both skins can be compared on the face
+    const skinBtn = (label, on) => el(
+      'button',
+      { type: 'button', class: 'seg-btn', onClick: () => callbacks.onPhotoSkin?.(on) },
+      label,
+    );
+    const cleanSkinBtn = skinBtn('Clean skin', false);
+    const photoSkinBtn = skinBtn('Skin from photos', true);
+    const skinNote = el('p', { class: 'section-subtitle' });
     const blendCtrl = createSliderControl({
-      label: 'Photo Albedo Blend',
+      label: 'Photo skin amount',
       min: 0,
       max: 1,
       step: 0.01,
       value: 0,
-      defaultValue: 0,
+      defaultValue: 0.85,
       onInput: (val) => callbacks.onPhotoAlbedoStrength?.(val),
     });
-
-    const clearAlbedoBtn = el(
-      'button',
-      {
-        type: 'button',
-        class: 'btn btn--sm',
-        disabled: true,
-        onClick: () => callbacks.onClearPhotoAlbedo?.(),
-      },
-      'Clear Albedo',
+    const skinChoice = createSection(
+      'Choose the Skin',
+      null,
+      el('div', { class: 'segmented segmented--choice', role: 'group', 'aria-label': 'Skin' }, cleanSkinBtn, photoSkinBtn),
+      skinNote,
+      blendCtrl.root,
     );
+    skinChoice.hidden = true;
+    panel.appendChild(skinChoice);
 
     const statusText = el('p', { class: 'section-subtitle' }, 'Fits 3D shape & clean PBR skin tone without mixing photo lighting. Connect an AI agent (Studio tab) to refine details from photos.');
     const metricsGrid = el(
@@ -1570,10 +1561,8 @@ export function createStudioUI({
 
     panel.appendChild(
       createSection(
-        'Projected Skin Albedo',
+        'Fit Result',
         null,
-        blendCtrl.root,
-        el('div', { class: 'btn-row' }, clearAlbedoBtn),
         metricsGrid,
         statusText,
       ),
@@ -1593,8 +1582,7 @@ export function createStudioUI({
     photoUI.countLabel = countLabel;
     photoUI.fitBtn = fitBtn;
     photoUI.clearPhotosBtn = clearPhotosBtn;
-    photoUI.blendCtrl = blendCtrl;
-    photoUI.clearAlbedoBtn = clearAlbedoBtn;
+    Object.assign(photoUI, { skinChoice, cleanSkinBtn, photoSkinBtn, skinNote, blendCtrl });
     photoUI.statusText = statusText;
     photoUI.metricsGrid = metricsGrid;
   }
@@ -2072,7 +2060,20 @@ export function createStudioUI({
     });
 
     const hasAlbedo = Boolean(ps.hasAlbedo);
-    photoUI.clearAlbedoBtn.disabled = !hasAlbedo;
+    const offerSkin = Boolean(ps.photoSkinAvailable) || hasAlbedo;
+    const changed = offerSkin && (photoUI.skinChoice.hidden || photoUI.blendCtrl.root.hidden === hasAlbedo);
+    photoUI.skinChoice.hidden = !offerSkin;
+    for (const [btn, on] of [[photoUI.cleanSkinBtn, !hasAlbedo], [photoUI.photoSkinBtn, hasAlbedo]]) {
+      btn.classList.toggle('is-active', on);
+      btn.setAttribute('aria-pressed', String(on));
+      btn.disabled = Boolean(ps.fitting);
+    }
+    photoUI.photoSkinBtn.disabled ||= !ps.photoSkinAvailable;
+    photoUI.blendCtrl.root.hidden = !hasAlbedo;
+    photoUI.skinNote.textContent = hasAlbedo
+      ? 'If light or shadows from the photos show on the face, lower the amount or go back to clean skin.'
+      : 'Skin from photos looks more like the person, but light and shadows in the photos can come along. Pick glasses and hairstyle first.';
+    if (changed) photoUI.skinChoice.scrollIntoView({ block: 'nearest', behavior: 'smooth' });
     if (ps.albedoStrength !== undefined) {
       photoUI.blendCtrl.setValue(ps.albedoStrength);
     }
