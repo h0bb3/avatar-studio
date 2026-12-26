@@ -105,10 +105,10 @@
    "kind": "groom",
    "label": "High Bun",
    "bin": "highBun.bin",
-   "numCards": 6140,
+   "numCards": 6096,
    "pointsPerCard": 11,
-   "numTris": 122800,
-   "binBytes": 1166640,
+   "numTris": 121920,
+   "binBytes": 1158280,
    "inHeadPct": 0.0,
    "author": "Avatar Studio",
    "license": "Apache-2.0",
@@ -209,7 +209,7 @@
    "origObj": "clothes/grinsegold_moustache/moustache.obj"
   }
  ],
- "totalBytes": 9845613,
+ "totalBytes": 9837253,
  "cage": [
   12398,
   12358,

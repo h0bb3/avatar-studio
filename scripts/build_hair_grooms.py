@@ -867,8 +867,8 @@ def style_highBun(gr):
     out.append(baby_hair(gr, 109, 1100, comb))
 
     # Loose hair along the hairline and at the nape
-    near = lambda q: (inside(q) < 0.012) * 1.0
-    i, rng = gr.roots(130, 105, where=near, edge=0.003, edge_min=0.6)
+    near = lambda q: (inside(q) < 0.012) * (q[:, 2] < 0.070) * 1.0
+    i, rng = gr.roots(110, 105, where=near, edge=0.003, edge_min=0.6)
     p, n = gr.p[i], gr.n[i]
     m = len(i)
 
@@ -1016,7 +1016,7 @@ def write_hairline_mask(head):
     ax = np.abs(pos[..., 0])
     ear = smoothstep(0.0775, 0.0800, ax) * (pos[..., 1] < 0.318) * (pos[..., 2] > -0.035) * (pos[..., 2] < 0.055)
     ok = (hit > 0) * (pos[..., 1] > 0.2) * (1 - ear)
-    img[..., 0] = np.round(gaussian_filter(smoothstep(-0.0040, 0.006, ins) * ok, 1.8) * 255)
+    img[..., 0] = np.round(gaussian_filter(smoothstep(-0.0030, 0.013, ins) * ok, 1.8) * 255)
     img[..., 1] = np.round(gaussian_filter(smoothstep(0.006, 0.010, ins) * ok, 0.6) * 255)
     Image.fromarray(img, "RGBA").save(f, optimize=True)
 

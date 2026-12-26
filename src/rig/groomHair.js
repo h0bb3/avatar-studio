@@ -595,7 +595,7 @@ export function createGroomHair() {
     const { position, aSide, aNrm, aVisB, uv, aVisA, aTan, aRoot } = g.attributes;
     const cards = Math.min(n, g.drawRange.count / ((k - 1) * 6));
     // Only the cards in use, and every other point of the long ones: a GLB must stay easy to send
-    const rows = Array.from({ length: k }, (_, j) => j).filter((j) => k < 16 || j % 2 === 0 || j === k - 1);
+    const rows = Array.from({ length: k }, (_, j) => j).filter((j) => k < 9 || j % 2 === 0 || j === k - 1);
     const R = rows.length, V = cards * R * 2;
     const outP = new Float32Array(V * 3), outN = new Float32Array(V * 3), outC = new Uint8Array(V * 4), outUv = new Uint16Array(V * 2);
     const H = shared.uHeadMat.value, b = shared.uHeadBase.value, width = own.uWidth.value, move = own.uRoots.value.image.data;
