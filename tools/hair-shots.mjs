@@ -104,7 +104,10 @@ async function sheet(name, viewport, w, h) {
   console.log(file, res.gpu, res.canvas.join('x'), JSON.stringify(res.stats));
   await page.close();
 }
-if (ONLY !== 'mobile') await sheet('desktop', { width: 1440, height: 900, deviceScaleFactor: 1 }, W, H);
-if (ONLY !== 'desktop') await sheet("mobile-390", { width: 390, height: 844, deviceScaleFactor: 3, isMobile: true, hasTouch: true }, 780, 876);
-await browser.close();
-server.close();
+try {
+  if (ONLY !== 'mobile') await sheet('desktop', { width: 1440, height: 900, deviceScaleFactor: 1 }, W, H);
+  if (ONLY !== 'desktop') await sheet("mobile-390", { width: 390, height: 844, deviceScaleFactor: 3, isMobile: true, hasTouch: true }, 780, 876);
+} finally {
+  await browser.close();
+  server.close();
+}

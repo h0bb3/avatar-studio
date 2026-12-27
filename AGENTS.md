@@ -216,6 +216,7 @@ avatar-studio/
 - **Publishing (`m100`):** This is Tobias's own project (`h0bb3/avatar-studio`). Agents push directly to `main` and deploy GitHub Pages without asking user approval.
 - **Review (`m150`):** Visible changes are reviewed by a separate agent using a strong model from another family (Opus for Gemini builds) on desktop and 390px screenshots before closing a milestone. **Workflow rule:** Do NOT attach `task: "t1141"` when starting reviewer agents; reviewers report back solely via `message_agent` (never `task_done`), and the owner agent reports task progress/completion on `t1141`.
 - **Machine Safety (`mira-ai`, `m121`, `m131`):** No `sudo`. Never touch `llama-server` or `fredde`'s processes. Wrap heavy Python jobs with `systemd-run --user --scope -p MemoryMax=40G`.
+- **Close what a check starts (`t1384`):** Every script that launches a browser or a server closes both in `try/finally`, and a run you interrupt is followed by a look for leftover `chromium --headless` processes of your own. A forgotten SwiftShader browser once used 16 of 32 cores for two days.
 - **GitHub CLI:** Use `~/.local/bin/gh-h0bb3` for `h0bb3` operations (see `/home/hobbe/jobb/README-github.md`). Never print or log tokens.
 - **Simplicity (`m167`):** Build the cleanest solution that meets the stated goals without invented restrictions or legacy scaffolding.
 - **Visual Quality (`m138`):** Tobias judges visual/3D quality himself — always include live links and screenshots; AI review is supporting evidence.
