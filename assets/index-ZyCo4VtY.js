@@ -5030,6 +5030,8 @@ void main() {
     vec4 own = texelFetch(uLocks, ivec2(lock % ${or}, lock / ${or}), 0);
     vec4 r = rnd(uint(gl_InstanceID) + 77u), q = rnd(uint(gl_InstanceID) * 3u + 990017u);
     // Airy locks and single wisps hold fewer hairs
+    // Those that begin at the hairline, which the groom draws out to a point
+    float edge = (1.0 - uBeard) * (1.0 - smoothstep(0.38, 0.66, texelFetch(uPoints, cell(lock, 0), 0).w / texelFetch(uPoints, cell(lock, 1), 0).w));
     float share = own.z < 2.5 ? 1.0 : own.z < 5.5 ? 0.55 : own.z < 6.5 ? 0.22 : 1.0;
     if (lock >= uShown || float(hair) >= max(1.0, float(uHairs) * share)) {
       gl_Position = vec4(2.0, 2.0, 2.0, 1.0);
@@ -5043,6 +5045,7 @@ void main() {
     cut = mix(cut, min(1.0, uTrim * mix(0.4, 1.0, r.x) / len), stub);
     // Long hair does not start on one line: each hair has its root somewhere in the first millimetres
     float start = (1.0 - uBeard) * smoothstep(0.03, 0.08, len) * r.y * r.y * 0.009 / len;
+    start = mix(start, r.y * min(0.010, 0.22 * len) / len, edge);
     float v = mix(start, cut, t);
     float at = v * float(uK - 1);
     int i1 = min(int(at), uK - 2);
@@ -5063,10 +5066,10 @@ void main() {
     float lone = step(5.5, own.z) * step(own.z, 6.5); // single hairs along the hairline
     float shorn = (1.0 - uBeard) * max(uBuzz, 1.0 - smoothstep(0.020, 0.050, len)); // short hair stands evenly, not in tufts
     float w = mix(p1.w, p2.w, f) * uWiden * (1.0 + 0.9 * shorn);
-    w = mix(w, max(w, 0.0042), lone);
+    w = mix(w, max(w, 0.0056), max(lone * 0.6, edge));
     vec4 g = rnd(uint(lock) * 5u + uint(hair % 4) + 5000011u);
     vec2 me = r.yz * 2.0 - 1.0, us = (g.xy * 2.0 - 1.0) * 0.72;
-    float gather = mix(0.05, mix(0.72, 0.48, uBeard), g.z) * smoothstep(0.05, 0.85, v) * (1.0 - 0.75 * max(lone, shorn));
+    float gather = mix(0.05, mix(0.72, 0.48, uBeard), g.z) * smoothstep(0.05, 0.85, v) * (1.0 - 0.75 * max(max(lone, edge), shorn));
     vec2 o = mix(me, us, gather);
     float rise = smoothstep(0.0, 0.30, v);
     // Roots of neighbouring locks mix, so that the skin does not show in between
@@ -5092,12 +5095,12 @@ void main() {
     vec3 V = toEye / dist;
 
     // Thickness: the single hairs along the hairline are the finest
-    float real = uThick * mix(0.70, 1.25, r.w) * (1.0 - 0.80 * t * t * uSoft) * mix(1.0, 0.62, lone);
+    float real = uThick * mix(0.70, 1.25, r.w) * (1.0 - 0.80 * t * t * uSoft) * mix(1.0, 0.62, max(lone, 0.8 * edge));
     // One distance for the whole hair, or it would be torn where the choice below changes
     float px = uPixel * distance(cameraPosition, (uHeadMat * vec4(0.0, 0.30, 0.04, 1.0)).xyz);
     float wide = max(real * mix(1.0, 1.2, uSoft), px * mix(0.9, 2.0, uSoft));
     // Too thin for the screen: fewer solid hairs of a visible width, not all of them in pieces
-    if (uSoft < 0.5 && (lone > 0.5 || wild > 0.0 || q.w * 1.12 > real / wide * mix(mix(1.25, 2.4, shorn), 0.45, stub))) {
+    if (uSoft < 0.5 && (lone > 0.5 || wild > 0.0 || q.w * 1.12 > real / wide * mix(mix(1.25, 2.4, shorn), 0.45, max(stub, 0.6 * edge)))) {
       gl_Position = vec4(2.0, 2.0, 2.0, 1.0);
       return;
     }
