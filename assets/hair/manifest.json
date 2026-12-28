@@ -116,6 +116,20 @@
  ],
  "beards": [
   {
+   "id": "stubble",
+   "kind": "beard",
+   "label": "Stubble",
+   "bin": "beard-stubble.bin",
+   "numCards": 17000,
+   "pointsPerCard": 3,
+   "numTris": 68000,
+   "binBytes": 918040,
+   "inHeadPct": 0.012,
+   "author": "Avatar Studio",
+   "license": "Apache-2.0",
+   "source": "scripts/build_hair_grooms.py"
+  },
+  {
    "id": "shortBoxed",
    "kind": "beard",
    "label": "Short Boxed",
@@ -172,7 +186,7 @@
    "source": "scripts/build_hair_grooms.py"
   }
  ],
- "totalBytes": 13378705,
+ "totalBytes": 14296745,
  "cage": [
   12398,
   12358,
