@@ -42,13 +42,13 @@ const MAX_ERROR_MM = 6;
  * @param {Object} gnm from `gnmModel.getPhotoFitData()`
  * @param {Object} table contents of face_points.json
  * @param {Object} [options] `{ start: Float64Array(K), iterations, strength }`
- * @returns {{ identity, expressions, poses, errorMm } | null} null when it found no believable face
+ * @returns {{ identity, expressions, poses, errorMm, photoErrorsMm } | null} null when it found no believable face
  */
 export function fitShape(photos, gnm, table, options = {}) {
-  const { basePos, idQ, idScales, expressions, exprIndices, exprDeltas } = gnm;
+  const { meanPos, idQ, idScales, expressions, exprIndices, exprDeltas } = gnm;
   const K = idScales.length;
-  const stride = basePos.length;
-  const strength = options.strength ?? 0.4;
+  const stride = meanPos.length;
+  const strength = options.strength ?? 6; // measured on people the model never saw: weaker is no truer, only blander
   const iterations = options.iterations ?? 14;
   const lean = 0.5; // the prior is centred halfway between the average face and the slider fit
 
@@ -60,7 +60,7 @@ export function fitShape(photos, gnm, table, options = {}) {
   const idDir = new Float64Array(n * 3 * K);
   for (const [v, i] of slot) {
     for (let a = 0; a < 3; a++) {
-      base[i * 3 + a] = basePos[v * 3 + a];
+      base[i * 3 + a] = meanPos[v * 3 + a];
       for (let k = 0; k < K; k++) idDir[(i * 3 + a) * K + k] = (idQ[k * stride + v * 3 + a] * idScales[k]) / 32767;
     }
   }
@@ -76,6 +76,9 @@ export function fitShape(photos, gnm, table, options = {}) {
   });
 
   const P = photos.length;
+  // Closed lips are closed: a millimetre of open jaw would show the teeth
+  const JAW = shapes.findIndex((s) => s.name === 'jaw_drop');
+  const shut = photos.map(({ points478: q }) => Math.hypot(q[13][0] - q[14][0], q[13][1] - q[14][1]) < 0.045 * Math.hypot(q[61][0] - q[291][0], q[61][1] - q[291][1]));
   const M = K + P * E;
   const x = new Float64Array(M);
   if (options.start) x.set(options.start);
@@ -119,6 +122,7 @@ export function fitShape(photos, gnm, table, options = {}) {
   const jx = new Float64Array(K + E);
   const jy = new Float64Array(K + E);
   let errorMm = Infinity;
+  const photoErrorsMm = new Array(P).fill(Infinity);
   let settled = false;
 
   // The last round only measures the final shape.
@@ -128,6 +132,7 @@ export function fitShape(photos, gnm, table, options = {}) {
     let sum = 0;
     let count = 0;
     for (let p = 0; p < P; p++) {
+      const [sumBefore, countBefore] = [sum, count];
       const obs = observations(p);
       const coords = new Float64Array(obs.length * 3);
       obs.forEach((o, i) => {
@@ -176,6 +181,7 @@ export function fitShape(photos, gnm, table, options = {}) {
           for (let b = a; b < K + E; b++) H[ca * M + col(b)] += wa * jx[b] + wb * jy[b];
         }
       });
+      photoErrorsMm[p] = (1000 * (sum - sumBefore)) / Math.max(1, count - countBefore);
     }
     errorMm = (1000 * sum) / Math.max(1, count);
     if (settled || it === iterations) break;
@@ -188,7 +194,7 @@ export function fitShape(photos, gnm, table, options = {}) {
     const step = solveLinearSystem(H, g, M);
     let largest = 0;
     for (let a = 0; a < M; a++) {
-      const next = a < K ? Math.max(-3.5, Math.min(3.5, x[a] + step[a])) : Math.max(0, Math.min(1, x[a] + step[a]));
+      const next = a < K ? Math.max(-3.5, Math.min(3.5, x[a] + step[a])) : Math.max(0, Math.min((a - K) % E === JAW && shut[Math.floor((a - K) / E)] ? 0 : 1, x[a] + step[a]));
       largest = Math.max(largest, Math.abs(next - x[a]));
       x[a] = next;
     }
@@ -201,6 +207,7 @@ export function fitShape(photos, gnm, table, options = {}) {
     expressions: photos.map((_, p) => Object.fromEntries(shapes.map((s, e) => [s.name, x[K + p * E + e]]))),
     poses,
     errorMm,
+    photoErrorsMm,
   };
 }
 

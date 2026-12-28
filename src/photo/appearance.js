@@ -15,8 +15,8 @@ const BROWS = [
 ];
 const SKIN = [50, 280, 151, 5, 199, 205, 425, 108, 337];
 const LIPS = [0, 17, 37, 267, 84, 314];
-// Linear reflectance of the visible sclera, relative to green.
-const SCLERA = [1.06, 1, 0.95];
+// How the white of the eye reads in white light, relative to green (tools/calibrate-landmarks.mjs).
+const SCLERA = [1.28, 1, 0.85];
 // The white of the eye is small and often shaded, so it is not trusted fully.
 const LIGHT_TRUST = 0.75;
 
@@ -69,16 +69,21 @@ function readEye(img, pts, { rim, iris }) {
     if (!inside(poly, x, y)) continue;
     const d = Math.hypot(x - c[0], y - c[1]) / r;
     if (d > 1.15) white.push(pixel(img, x, y));
-    else if (d > 0.45 && d < 0.9) ring.push(pixel(img, x, y));
+    else if (d > 0.45 && d < 0.9 && y > c[1] - r * 0.1) ring.push(pixel(img, x, y)); // the lashes and lamps are above
   }
-  if (r < 4 || white.length < 30 || ring.length < 30) return null;
+  if (r < 4 || white.length < 30 || ring.length < 16) return null;
   white.sort((a, b) => luminance(a) - luminance(b));
   const lit = white.slice(Math.floor(white.length * 0.6), Math.ceil(white.length * 0.95));
   const color = medianColor(lit);
   // Sunglasses and crushed shadows tell nothing about the light.
   if (Math.min(...color) < 0.01) return null;
-  return { white: color, iris: medianColor(ring), size: r };
+  // Lamps and windows mirrored in the cornea lighten the iris; its darker half shows the colour
+  ring.sort((a, b) => luminance(a) - luminance(b));
+  return { white: color, iris: medianColor(ring.slice(Math.floor(ring.length * 0.15), Math.ceil(ring.length * 0.6))), size: r };
 }
+
+// eyeShader.js draws an iris duller than its setting
+const irisColor = (c) => c.map((v) => Math.max(0.003, luminance(c) + (v - luminance(c)) / 0.74));
 
 /** Darkness of the brow against the skin above and below, in eye widths. */
 function readBrow(img, pts, { top, bottom }, eyeWidth) {
@@ -114,7 +119,9 @@ const NEUTRAL_YELLOW = [0.08, 0.2, 0.49, 0.75, 0.64];
  */
 export function readAppearance(photos) {
   const seen = [];
-  for (const { imageData: img, points478: pts } of photos) {
+  const whites = [];
+  const lights = photos.map(() => null);
+  for (const [n, { imageData: img, points478: pts }] of photos.entries()) {
     if (!img?.data || !(pts?.length >= 478) || !pts.every((p) => Number.isFinite(p[0] + p[1]))) continue;
     const eyeWidth = Math.max(Math.hypot(pts[33][0] - pts[133][0], pts[33][1] - pts[133][1]), Math.hypot(pts[263][0] - pts[362][0], pts[263][1] - pts[362][1]));
     const eyes = EYES.map((e) => readEye(img, pts, e)).filter(Boolean);
@@ -125,15 +132,20 @@ export function readAppearance(photos) {
     const lit = medianColor(skin.slice(0, Math.ceil(skin.length * 0.6)));
     const white = medianColor(eyes.map((e) => e.white));
     const light = [0, 1, 2].map((q) => clamp(((white[q] / white[1]) / SCLERA[q]) ** LIGHT_TRUST, 0.5, 2));
+    lights[n] = light;
+    whites.push(white.map((v) => v / white[1]));
     const balance = (c) => c.map((v, q) => v / light[q]);
     const brows = BROWS.map((b) => readBrow(img, pts, b, eyeWidth)).filter(Boolean);
+    const widths = EYES.map(({ rim }) => Math.hypot(pts[rim[0]][0] - pts[rim[8]][0], pts[rim[0]][1] - pts[rim[8]][1]));
     seen.push({
+      frontal: Math.min(...widths) / Math.max(...widths),
+      light,
       skin: balance(lit),
       raw: lit,
       lips: balance(medianColor(LIPS.map((i) => patch(img, pts[i], eyeWidth * 0.05)))),
       // The iris lies in the same shade as the white around it. The gain and the
       // corneal haze come from tools/verify-appearance.mjs.
-      iris: medianColor(eyes.map((e) => balance(e.iris).map((v) => Math.max(0.004, (v / Math.max(luminance(e.white), 1e-3)) * 0.4 - 0.008)))),
+      iris: medianColor(eyes.map((e) => e.iris.map((v) => Math.max(0.004, (v / Math.max(luminance(e.white), 1e-3)) * 0.54 - 0.008)))),
       brow: brows.length ? median(brows.map((b) => b.amount)) : null,
       browColor: brows.some((b) => b.colors.length) ? balance(medianColor(brows.flatMap((b) => b.colors))) : null,
     });
@@ -143,6 +155,8 @@ export function readAppearance(photos) {
     const list = seen.map((s) => s[key]).filter(Boolean);
     return list.length ? [0, 1, 2].map((q) => list.reduce((t, c) => t + c[q], 0) / list.length) : null;
   };
+  // From the side the iris is narrow and partly behind the lid, so its colour is read from the front
+  const front = seen.reduce((a, b) => (b.frontal > a.frontal ? b : a));
   const skin = mean('skin');
   if (!skin.every((v) => v > 0)) return null;
   const tone = clamp(TONE_FROM_REDNESS[0] + TONE_FROM_REDNESS[1] * Math.log(skin[0] / skin[1]), 0, 1);
@@ -151,14 +165,17 @@ export function readAppearance(photos) {
   const yellow = Math.log(skin[1] / skin[2]) - NEUTRAL_YELLOW[i] * (1 - at + i) - NEUTRAL_YELLOW[i + 1] * (at - i);
   const undertone = yellow > 0.1 ? 'warm' : yellow < -0.1 ? 'cool' : 'neutral';
   const browList = seen.map((s) => s.brow).filter(Number.isFinite);
-  // Darker skin darkens the brow ridge too. From tools/verify-appearance.mjs.
-  const browThickness = browList.length ? clamp(1 + (median(browList) - 0.235 - 0.08 * tone) / 0.075, 0.5, 2.2) : null;
+  // On the people of tools/likeness.mjs the usual amount is 0.22.
+  const browThickness = browList.length ? clamp(1 + (median(browList) - 0.22) / 0.16, 0.6, 1.8) : null;
   return {
+    white: whites[0].map((v) => Number(v.toFixed(3))),
+    lights, // colour of the light in each photo
     browThickness,
     skinLinear: skin.map((v) => Number(v.toFixed(4))),
     tone, undertone, yellow: Number(yellow.toFixed(2)),
     skinRgb: mean('raw').map(encode),
-    eyeColor: hex(mean('iris')),
+    eyeColor: hex(irisColor(front.iris.map((v, q) => v / front.light[q]))),
+    eyeColorIn: (cast) => hex(irisColor(front.iris.map((v, q) => v / cast[q]))),
     lipColor: hex(mean('lips')),
     browAmount: browList.length ? median(browList) : null,
     browColor: mean('browColor') ? hex(mean('browColor')) : null,

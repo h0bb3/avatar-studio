@@ -24,36 +24,6 @@ function srgbToLinear(cByte) {
   return c <= 0.04045 ? c / 12.92 : Math.pow((c + 0.055) / 1.055, 2.4);
 }
 
-// Exact Fitzpatrick I-VI sRGB stops matching src/render/skinShader.js SKIN_STOPS
-const SKIN_SHADER_STOPS = [
-  { t: 0.0, r: 0xf2, g: 0xdd, b: 0xd3 },
-  { t: 0.2, r: 0xe6, g: 0xc0, b: 0xaa },
-  { t: 0.4, r: 0xd0, g: 0x9f, b: 0x80 },
-  { t: 0.6, r: 0xaf, g: 0x7a, b: 0x57 },
-  { t: 0.8, r: 0x7a, g: 0x4d, b: 0x34 },
-  { t: 1.0, r: 0x45, g: 0x29, b: 0x1c },
-];
-
-function sampleSkinShaderBaseLinear(tone, undertone = 'neutral') {
-  const t = clamp(tone ?? 0.36, 0, 1);
-  let i = 0;
-  while (i < SKIN_SHADER_STOPS.length - 2 && t > SKIN_SHADER_STOPS[i + 1].t) i++;
-  const a = SKIN_SHADER_STOPS[i];
-  const b = SKIN_SHADER_STOPS[i + 1];
-  const f = clamp((t - a.t) / (b.t - a.t), 0, 1);
-  let r = srgbToLinear(a.r) * (1 - f) + srgbToLinear(b.r) * f;
-  let g = srgbToLinear(a.g) * (1 - f) + srgbToLinear(b.g) * f;
-  let bl = srgbToLinear(a.b) * (1 - f) + srgbToLinear(b.b) * f;
-  if (undertone === 'warm') {
-    r *= 1.055; g *= 1.01; bl *= 0.89;
-  } else if (undertone === 'cool') {
-    r *= 1.01; g *= 0.965; bl *= 1.07;
-  } else if (undertone === 'olive') {
-    r *= 0.96; g *= 1.035; bl *= 0.885;
-  }
-  return [clamp(r, 0.01, 1), clamp(g, 0.01, 1), clamp(bl, 0.01, 1)];
-}
-
 function linearToSrgbByte(v) {
   const c = clamp(v, 0, 1);
   const s = c <= 0.0031308 ? c * 12.92 : 1.055 * Math.pow(c, 1 / 2.4) - 0.055;
@@ -62,12 +32,12 @@ function linearToSrgbByte(v) {
 
 /** Deform canonical GNM rest positions using exact semantic slider PCA vectors. */
 export function deformCanonicalPositions(gnmData, sliders = {}, detail = null, expressions = null) {
-  const { basePos, idQ, idScales, sliderDefs, sliderVectors } = gnmData;
-  const out = new Float32Array(basePos);
+  const { meanPos, idQ, idScales, sliderDefs, sliderVectors } = gnmData;
+  const out = new Float32Array(meanPos);
   if (!idQ || !idScales || !sliderDefs || !sliderVectors) return out;
 
   const K = idScales.length;
-  const stride = basePos.length;
+  const stride = meanPos.length;
   const raw = new Float64Array(K);
   if (detail) raw.set(detail);
   for (const def of sliderDefs) {
@@ -325,8 +295,6 @@ export function projectPhotosToBuffer(photos, poses, gnmData, options = {}) {
   // Bright studio renders scale down (~0.68..0.75) while darker/flash real photos stay near 0.90..1.15
   // so light-tan skin is never crushed to dark brown when re-lit by PBR + ACES.
   const explicitGain = Number.isFinite(options.albedoGain) ? options.albedoGain : null;
-  const targetSkinTone = Number.isFinite(options.skinTone) ? clamp(options.skinTone, 0, 1) : null;
-  const targetUndertone = options.undertone || 'neutral';
   const hasExplicitGain = explicitGain !== null;
   const defaultGain = hasExplicitGain ? explicitGain : 0.68;
 
@@ -603,7 +571,7 @@ export function projectPhotosToBuffer(photos, poses, gnmData, options = {}) {
   let gainR = defaultGain;
   let gainG = defaultGain;
   let gainB = defaultGain;
-  const baseRgb = sampleSkinShaderBaseLinear(targetSkinTone !== null ? targetSkinTone : 0.36, targetUndertone);
+  const baseRgb = options.skinBase || [0.42, 0.25, 0.17];
   if (!hasExplicitGain && validPhotos[0]?.targetMean) {
     const tm = validPhotos[0].targetMean;
     const tLum = Math.max(0.03, 0.2126 * tm[0] + 0.7152 * tm[1] + 0.0722 * tm[2]);

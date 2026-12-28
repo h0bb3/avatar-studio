@@ -8,6 +8,7 @@ import * as THREE from 'three';
 import { createStudioScene, LIGHTING_PRESETS } from './render/scene.js';
 import { createStudioCamera, CAMERA_PRESETS } from './render/camera.js';
 import { loadGnmModel } from './rig/gnmModel.js';
+import { createSkinComposer, skinSettings, faceColor } from './render/skinComposer.js';
 import {
   createHairSystem,
   HAIR_STYLES,
@@ -32,6 +33,8 @@ import { defaultEyewearState, EYEWEAR_STYLES } from './api/eyewearStyles.js';
 import { fitShape, splitIdentity } from './photo/shapeFitter.js';
 import { readBrowLine } from './photo/browReader.js';
 import { readAppearance } from './photo/appearance.js';
+import { readSkin } from './photo/skinReader.js';
+import { readDetails } from './photo/detailReader.js';
 import { HEAD_PIVOT, buildRotationYXZ } from './photo/landmarkMap.js';
 import { projectPhotosToAlbedo } from './photo/albedoProjector.js';
 import { createBridge } from './api/bridge.js';
@@ -40,10 +43,8 @@ import { INSTRUCTIONS, TOOLS } from './api/schema.js';
 
 const TEXTURE_MANIFEST = [
   { key: 'skinMasks', file: 'skin_masks.png', repeat: false },
-  { key: 'wrinkleMasks', file: 'wrinkle_masks.png', repeat: false },
   { key: 'beardMasks', file: 'beard_masks.png', repeat: false },
   { key: 'hairlineMask', file: 'hairline_mask.png', repeat: false },
-  { key: 'poreNormal', file: 'pore_normal.png', repeat: true },
   { key: 'eyeIris', file: 'eye_iris.png', repeat: false },
   { key: 'hairAtlas', file: 'hair_strand_atlas.png', repeat: false },
   { key: 'hairNormal', file: 'hair_strand_normal.png', repeat: false },
@@ -227,37 +228,45 @@ function defaultStudioState() {
 
 function defaultAppearanceState() {
   return {
-    skinTone: 0.32,
+    // Skin (render/skinComposer.js). 0.3-0.35 is what people usually have.
+    skinTone: 0.3,
     undertone: 'neutral',
-    skinVariation: 0.35,
-    freckles: 0.12,
-    poreStrength: 0.55,
+    skinWarmth: 0,
+    skinVariation: 0.6,
+    mottling: 1,
+    skinSeed: 1.0,
+    skinDetail: null,
+    skinRedness: 0.3,
+    underEyeShadow: 0.35,
+    beardShadow: 0.3,
+    lipDarkness: 0,
+    lipRedness: 0,
+    poreStrength: 0.35,
+    wrinkles: 0,
+    freckles: 0,
+    blemishes: 0,
+    ageSpots: 0,
     skinRoughness: 0.46,
     sssStrength: 0.65,
-    wrinkles: 0.15,
+    moles: 0,
+    birthmark: 'none',
+    birthmarkStrength: 0,
+    skinMarks: [],
+    stubble: 0,
+    stubbleColor: '#3a2d24',
     eyeColor: '#5d7c99',
     limbalRing: 0.55,
     pupilSize: 0.34,
     browColor: '#3a2d24',
+    // Make-up is off until somebody puts it on
     lipColor: '#b56e6b',
-    lipOpacity: 0.22,
-    lipGloss: 0.38,
-    blush: 0.14,
+    lipOpacity: 0,
+    lipGloss: 0.05,
+    blush: 0,
     blushColor: '#c97872',
-    eyeshadow: 0.08,
+    eyeshadow: 0,
     eyeshadowColor: '#5b4b52',
-    eyeliner: 0.15,
-    skinRedness: 0.22,
-    underEyeShadow: 0.20,
-    moles: 0.22,
-    blemishes: 0.12,
-    ageSpots: 0.0,
-    skinSeed: 1.0,
-    birthmark: 'none',
-    birthmarkStrength: 0.0,
-    skinMarks: [],
-    stubble: 0.0,
-    stubbleColor: '#3a2d24',
+    eyeliner: 0,
     collarColor: '#1d2028',
   };
 }
@@ -266,6 +275,8 @@ function defaultAsymmetryState() {
   return {
     asymmetry: 0.14,
     asymmetrySeed: 1,
+    faceVariation: 0,
+    faceSeed: 1,
     eyeHeightAsym: 0.0,
     browAsym: 0.0,
     noseDeviation: 0.0,
@@ -311,9 +322,6 @@ function normalizePresetAppearance(ap = {}, hair = {}) {
   const out = { ...defaultAppearanceState(), ...ap };
   if (typeof ap.skinTone === 'string') {
     out.skinTone = hexToSkinTone(ap.skinTone);
-  }
-  if (ap.undertone === undefined && typeof ap.skinWarmth === 'number') {
-    out.undertone = ap.skinWarmth > 0.14 ? 'warm' : ap.skinWarmth < -0.04 ? 'cool' : 'neutral';
   }
   if (ap.skinRoughness === undefined && typeof ap.roughness === 'number') {
     out.skinRoughness = ap.roughness;
@@ -499,10 +507,13 @@ async function init() {
 
   // Load GNM v4 model (35% -> 82%)
   setProgress(35, 'Loading Google GNM OpenXR Head v4…');
+  const skinReady = createSkinComposer(studioScene.renderer);
   gnmModel = await loadGnmModel(textures, (frac, msg) => {
     const p = typeof frac === 'number' ? (frac <= 1 ? frac * 100 : frac) : 50;
     setProgress(35 + (p / 100) * 47, msg || 'Building GNM head rig…');
   });
+  const skinComposer = await skinReady;
+  gnmModel.setSkinComposer(skinComposer);
   studioScene.scene.add(gnmModel.group);
 
   // Build sculpted hair-card + brow/lash/beard system (82% -> 94%)
@@ -634,6 +645,7 @@ async function init() {
       stubble: isCardBeard
         ? Math.max(state.appearance.stubble ?? 0, bs === 'fullBeard' ? 0.72 : bs === 'shortBoxed' ? 0.62 : 0.48)
         : (state.appearance.stubble ?? 0),
+      cardBeard: isCardBeard,
       // The painted brow of the head model has a fixed place, so a brow with its own line goes without
       browTint: hs.browLine ? 0 : state.appearance.browTint,
       browShape: hs.browShape,
@@ -646,7 +658,7 @@ async function init() {
       beardColor: hs.beardColor || hs.color || state.appearance.stubbleColor,
       hairColor: hs.color,
       hairGray: hs.gray ?? 0,
-      hairlineTint: hs.style === 'bald' ? 0.0 : 0.85 * Math.min(1, 0.25 + 0.75 * (hs.density ?? 1)), // thin hair shows the scalp
+      hairlineTint: hs.style === 'bald' ? 0.0 : 0.62 * Math.min(1, 0.25 + 0.75 * (hs.density ?? 1)), // thin hair shows the scalp
     };
   }
 
@@ -897,6 +909,7 @@ async function init() {
     syncKeyLightDir();
     const shaderAppearance = buildShaderAppearance();
     gnmModel.update(shaderAppearance, keyLightDir);
+    skinComposer.render(skinSettings({ ...shaderAppearance, stubble: shaderAppearance.cardBeard ? 0 : shaderAppearance.stubble }, skinComposer.meta.controls));
     hairSystem?.update?.(state.hair, gnmModel, keyLightDir, hairLights());
     eyewear?.update(state.eyewear);
 
@@ -996,6 +1009,30 @@ async function init() {
     studioScene.resize(Math.max(1, Math.floor(rect.width)), Math.max(1, Math.floor(rect.height)));
     renderFrameNow(0);
     return { png, width: outW, height: outH };
+  }
+
+  /** For readDetails: the bare avatar as each photo sees it, with some appearance changed. */
+  function drawnBesidePhotos(views) {
+    const c = document.createElement('canvas');
+    const g = c.getContext('2d', { willReadFrequently: true });
+    return (index, appearance) => {
+      const { frame, pose } = views[index];
+      const keep = Object.fromEntries(Object.keys(appearance).map((k) => [k, state.appearance[k]]));
+      const rect = viewportPane.getBoundingClientRect();
+      applyAppearanceState(appearance);
+      hairSystem.group.visible = false;
+      studioScene.resize(frame.width, frame.height);
+      updateRig(0);
+      hairSystem.group.visible = false;
+      studioScene.render(aimPhotoCamera(pose, frame.width, frame.height));
+      c.width = frame.width;
+      c.height = frame.height;
+      g.drawImage(canvas, 0, 0, frame.width, frame.height);
+      hairSystem.group.visible = true;
+      applyAppearanceState(keep);
+      studioScene.resize(Math.max(1, Math.floor(rect.width)), Math.max(1, Math.floor(rect.height)));
+      return g.getImageData(0, 0, frame.width, frame.height);
+    };
   }
 
   /** Render the avatar from the solved camera of fitted photo `index` (0-based). */
@@ -1168,8 +1205,7 @@ async function init() {
       restingFace: rest,
       bald: state.hair.style === 'bald',
       framePoints: eyewear.framePoints(),
-      skinTone: fit.appearance?.skinTone,
-      undertone: fit.appearance?.skinUndertone,
+      skinBase: faceColor(skinSettings(state.appearance, skinComposer.meta.controls), skinComposer.meta.controls),
       acceptedPhotoIndices: fit.acceptedPhotoIndices,
       perPhotoErrors: fit.perPhotoErrors,
       delight: true,
@@ -1255,7 +1291,7 @@ async function init() {
             start,
             iterations: opts.iterations,
             // 4 is the slider solver's default weight, so the option scales both alike.
-            strength: opts.strength ?? (opts.regularization !== undefined ? 1.6 / Math.max(0.016, opts.regularization) : undefined),
+            strength: opts.strength ?? (opts.regularization !== undefined ? 24 / Math.max(0.24, opts.regularization) : undefined),
           },
         );
         if (shape) {
@@ -1265,6 +1301,14 @@ async function init() {
           fit.quality.saturatedCount = fit.saturatedCount;
           detail = split.detail;
           shapeErrorMm = Number(shape.errorMm.toFixed(2));
+          // The gate has only seen the coarse fit; from here on this one counts. A face is about 90 mm from brow to chin.
+          dense.forEach((i, n) => { fit.perPhotoErrors[i] = shape.photoErrorsMm[n] / 90; });
+          fit.normalizedError = shape.errorMm / 90;
+          const { quality } = fit;
+          quality.normalizedError = Number(fit.normalizedError.toFixed(6));
+          quality.warnings = (quality.warnings || []).filter((w) => !w.startsWith('Moderate fit residual'));
+          if (shape.errorMm > 2.2) quality.warnings.push(`The face points are off by ${shapeErrorMm} mm on average.`);
+          quality.status = quality.warnings.length ? 'warn' : 'good';
           dense.forEach((i, n) => { fit.poses[i] = shape.poses[n]; });
           rest = restingFace(dense.map((i, n) => ({
             expressions: shape.expressions[n],
@@ -1279,7 +1323,7 @@ async function init() {
 
       // Apply the fitted shape. The solved faces are symmetric, so the random
       // asymmetry of a preset would only move them away from the photos.
-      state.asymmetry = { ...defaultAsymmetryState(), asymmetry: 0 };
+      state.asymmetry = { ...defaultAsymmetryState(), asymmetry: 0 }; // and no random face under the fitted one
       gnmModel.setAsymmetry?.(state.asymmetry);
       ui?.syncAsymmetry?.(state.asymmetry);
       gnmModel.setIdentityDetail(detail);
@@ -1322,9 +1366,31 @@ async function init() {
             });
             if (seen.browColor) apPatch.browColor = seen.browColor;
           }
-          Object.assign(fit.appearance, { skinTone: apPatch.skinTone, skinUndertone: seen.undertone, eyeColor: seen.eyeColor, lipColor: seen.lipColor, seen });
+          Object.assign(fit.appearance, { skinTone: apPatch.skinTone, skinUndertone: apPatch.undertone, eyeColor: seen.eyeColor, lipColor: seen.lipColor, seen });
+        }
+        // The skin controls, solved together with the light
+        const skin = readSkin(
+          fit.acceptedPhotoIndices.map((i) => prepared[i]),
+          fit.acceptedPhotoIndices.map((i) => fit.poses[i]),
+          gnmData,
+          skinComposer.sampleModel(gnmData.skinUvs),
+          { sliders: fit.sliders, identityDetail: detail, restingFace: rest, lights: seen?.lights },
+        );
+        if (skin) {
+          Object.assign(apPatch, skin.settings);
+          if (seen) apPatch.eyeColor = seen.eyeColorIn(skin.cast);
+          Object.assign(fit.appearance, { skinTone: skin.settings.skinTone, skinUndertone: skin.settings.undertone, skin: skin.controls });
         }
         applyAppearanceState(apPatch);
+        const details = readDetails(
+          fit.acceptedPhotoIndices.map((i) => prepared[i]),
+          fit.acceptedPhotoIndices.map((i) => fit.poses[i]),
+          gnmData,
+          { sliders: fit.sliders, identityDetail: detail, restingFace: rest },
+          drawnBesidePhotos(fit.acceptedPhotoIndices.map((i) => ({ frame: prepared[i].imageData, pose: fit.poses[i] }))),
+        );
+        applyAppearanceState(details);
+        fit.appearance.details = details;
       }
 
       photoState.lastFit = {
@@ -1342,6 +1408,7 @@ async function init() {
         sliders: fit.sliders,
         shapeErrorMm,
         restingFace: rest,
+        poses: fit.poses,
         identityDetail: detail ? detail.map((v) => Number(v.toFixed(3))) : null,
         appearance: fit.appearance,
       };
@@ -1465,7 +1532,7 @@ async function init() {
     getAppearanceState: () => ({ ...state.appearance }),
     getHairState: () => ({ ...state.hair }),
     getEyewearState: () => ({ ...state.eyewear }),
-    waitForHairReady: () => hairSystem?.waitForReady?.() || Promise.resolve(),
+    waitForHairReady: () => hairSystem?.waitForReady?.(),
     getStudioState: () => ({ ...state.studio }),
     getCameraState,
     getExpressions: () => ({ ...mergedExpr }),
@@ -1571,6 +1638,8 @@ async function init() {
       onAsymmetryChange: (partial) => applyAsymmetryState(partial),
       onRandomizeAsymmetry: () => {
         applyAsymmetryState({
+          faceSeed: Math.floor(Math.random() * 999) + 1,
+          faceVariation: state.asymmetry?.faceVariation || 0.7,
           asymmetrySeed: Math.floor(Math.random() * 999) + 1,
           eyeHeightAsym: Number(((Math.random() * 2 - 1) * 0.45).toFixed(2)),
           browAsym: Number(((Math.random() * 2 - 1) * 0.55).toFixed(2)),
@@ -1885,7 +1954,7 @@ async function init() {
       renderFrameNow(0);
     },
     getHairState: () => ({ ...state.hair }),
-    waitForHairReady: () => hairSystem?.waitForReady?.() || Promise.resolve(),
+    waitForHairReady: () => hairSystem?.waitForReady?.(),
     getAppearanceState: () => ({ ...state.appearance }),
     uploadPhotos: (entries, opts) => uploadPhotos(entries, opts),
     fitAvatarFromPhotos: (opts) => fitAvatarFromPhotos(opts),
@@ -1896,6 +1965,7 @@ async function init() {
     renderPhotoView: (index, opts) => renderPhotoView(index, opts),
     renderPose: (pose, frame, opts) => renderPose(pose, frame, opts),
     getPhotoFitData: () => gnmModel.getPhotoFitData(),
+    readAppearance, // for tools/calibrate-landmarks.mjs
     getAvatarState: () => ({ ...mcpStudioController.getFullState(), identityDetail: gnmModel.getIdentityDetail(), restingFace: { ...state.restingFace } }),
     setIdentityDetail: (arr) => {
       gnmModel.setIdentityDetail(arr);

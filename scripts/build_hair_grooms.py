@@ -451,12 +451,12 @@ def pick_tiles(rng, n, probs):
     return rng.choice(8, n, p=np.array(probs) / np.sum(probs))
 
 
-def soften_edge(gr, i, rng, width, tile):
+def soften_edge(gr, i, rng, width, tile, reach=0.021):
     """Locks that start at the hairline are finer and airier than those behind them."""
-    e = smoothstep(0.002, 0.014, gr.ins[i])
+    e = smoothstep(0.24 * reach, reach, gr.ins[i])
     fine = rng.random(len(i)) > e
-    tile = np.where(fine, rng.choice([3, 4, 5, 5, 6], len(i)), tile)
-    width = width * lerp(0.50, 1.0, e)[:, None]
+    tile = np.where(fine, rng.choice([5, 6, 6, 6, 6], len(i)), tile)
+    width = width * lerp(0.35, 1.0, e)[:, None]
     # and start as a point, so the hairline is no row of blunt ends
     width[:, 0] *= lerp(0.30, 1.0, e)
     width[:, 1] *= lerp(0.75, 1.0, e)
@@ -467,10 +467,11 @@ def baby_hair(gr, seed, count, comb, length=(0.008, 0.021), lift=(0.08, 0.32)):
     """Short fine hairs along the hairline, thinning out onto the skin."""
     rng = np.random.default_rng(seed)
     w = np.exp(-(((gr.ins - 0.0025) / 0.0040) ** 2))
-    i = poisson(gr.p, count, rng, weight=w)
+    i = poisson(gr.p, int(count * 1.8), rng, weight=w)
     m = len(i)
-    P = grow(gr.f, gr.fs, gr.p[i], gr.n[i], rng.uniform(*length, m), comb, np.full(m, 0.0022), 0.008, rng.random(m), rng.uniform(*lift, m), stiff=0.15, hug=0.3)
-    return dict(P=resample(push_out(P, gr.f, gr.fs, 0.0006), 5), width=card_width(5, rng.uniform(0.0022, 0.0042, m), root=1, tip=0.5),
+    own = rng.normal(0, 0.25, (m, 3))
+    P = grow(gr.f, gr.fs, gr.p[i], gr.n[i], rng.uniform(*length, m) * rng.uniform(0.6, 1.2, m), lambda q, u: unit(comb(q, u)) + own, np.full(m, 0.0022), 0.008, rng.random(m), rng.uniform(*lift, m), stiff=0.15, hug=0.3)
+    return dict(P=resample(push_out(P, gr.f, gr.fs, 0.0006), 5), width=card_width(5, rng.uniform(0.0008, 0.0020, m), root=1, tip=0.5),
                 tile=np.full(m, 6), root=i, roll=0.3)
 
 
@@ -520,7 +521,7 @@ def region(p):
 
 
 def style_buzz(gr):
-    i, rng = gr.roots(9500, 11, edge=0.007, edge_min=0.10)
+    i, rng = gr.roots(11500, 11, edge=0.012, edge_min=0.05)
     p, n = gr.p[i], gr.n[i]
     L = rng.uniform(0.0055, 0.0085, len(i)) * lerp(0.65, 1, smoothstep(0, 0.012, gr.ins[i]))
 
@@ -532,8 +533,142 @@ def style_buzz(gr):
         return unit(d + sw) + noise3(q, 60, 5) * 0.25 + stray_dir
 
     P = grow(gr.f, gr.fs, p, n, L, comb, 0.0016, 0.004, rng.random(len(i)), rng.uniform(0.35, 0.6, len(i)), hug=0.2)
-    w = card_width(3, rng.uniform(0.0034, 0.0056, len(i)), root=1, tip=1)
-    return [dict(P=resample(P, 3), width=w, tile=np.full(len(i), 7), root=i, roll=0.15)]
+    w = card_width(3, rng.uniform(0.0034, 0.0056, len(i)) * lerp(0.45, 1, smoothstep(0.001, 0.012, gr.ins[i])), root=1, tip=1)
+    # A whole tuft by itself on the skin is a crumb: the tufts begin behind the hairline, and single hairs lead up to them
+    far = rng.random(len(i)) < smoothstep(0.003, 0.011, gr.ins[i])
+    tufts = dict(P=resample(P, 3)[far], width=w[far], tile=np.full(far.sum(), 7), root=i[far], roll=0.15)
+    edge = np.exp(-(((gr.ins - 0.0065) / 0.0055) ** 2))
+    j = poisson(gr.p, 9000, rng, weight=edge)
+    m = len(j)
+    stray_dir = rng.normal(0, 0.45, (m, 3))
+    Q = grow(gr.f, gr.fs, gr.p[j], gr.n[j], rng.uniform(0.0035, 0.0065, m), comb, 0.0012, 0.004, rng.random(m), rng.uniform(0.3, 0.6, m), hug=0.2)
+    return [tufts, dict(P=resample(Q, 3), width=card_width(3, rng.uniform(0.0007, 0.0013, m), root=1, tip=0.6), tile=np.full(m, 6), root=j, roll=0.15)]
+
+
+# ---------------------------------------------------------------------------
+# Beards: the same locks, grown from the face
+# ---------------------------------------------------------------------------
+def beard_field(p, kind):
+    """How densely a full beard grows here, 0..1, and which part of it: moustache, chin, the rest."""
+    x, y, z = np.abs(p[:, 0]), p[:, 1], p[:, 2]
+    wob = 0.0016 * (np.sin(p[:, 0] * 610 + 1.3) + np.sin(p[:, 1] * 470 + p[:, 0] * 390)) / 2
+    # Upper edge: from the sideburn in front of the ear in a bow to the corner of the mouth
+    top = np.interp(x, [0.024, 0.030, 0.040, 0.052, 0.062, 0.068, 0.076], [0.238, 0.241, 0.2425, 0.248, 0.262, 0.285, 0.300]) + wob
+    cheek = smoothstep(0, 0.008, top - y) * smoothstep(0.020, 0.027, x + 0.3 * np.maximum(0.232 - y, 0) * (y < 0.232))
+    back = np.interp(y, [0.205, 0.240, 0.300], [0.022, 0.024, 0.029])  # in front of the ear, below it behind the jaw
+    front = smoothstep(back, back + 0.008, z + wob)
+    # Lower edge: from the ear lobe down behind the angle of the jaw to the throat
+    low = np.interp(z, [0.010, 0.022, 0.036, 0.055, 0.080], [0.226, 0.208, 0.194, 0.184, 0.181])
+    neck = smoothstep(0, 0.015, y + 2 * wob - low)
+    chin = smoothstep(0.2305, 0.2255, y + 0.30 * np.maximum(x - 0.012, 0)) * (z > 0.03)
+    soul = smoothstep(0.0075, 0.0035, x) * smoothstep(0.234, 0.231, y) * (z > 0.10)
+    tache = smoothstep(0.0025, 0.0055, y - np.interp(x, [0, 0.008, 0.018, 0.027, 0.034], [0.2400, 0.2415, 0.2390, 0.2320, 0.2250])) \
+        * smoothstep(0.0, 0.004, np.interp(x, [0, 0.010, 0.020, 0.030, 0.036], [0.2605, 0.2615, 0.2575, 0.2480, 0.2380]) - y) * smoothstep(0.036, 0.029, x) * (z > 0.09)
+    tache = tache * lerp(0.55, 1, smoothstep(0.0, 0.005, x))
+    around = smoothstep(0.036, 0.028, x)
+    if kind == "mustache":
+        return tache, tache
+    if kind == "goatee":
+        return np.maximum(tache, np.maximum(np.maximum(chin * around, soul), cheek * around) * neck * front), tache
+    return np.maximum(tache, np.maximum(np.maximum(cheek, chin), soul) * neck * front), tache
+
+
+def style_beard(gr, kind, layers, length, chin_length, curl, rise):
+    rng = np.random.default_rng(40)
+    h = gr.head
+    v, t = h["verts"], h["r2o"][h["tri_outer"]]
+    cen = v[t].mean(1)
+    t = t[(cen[:, 1] > 0.17) & (cen[:, 1] < 0.31) & (cen[:, 2] > 0.0)]
+    vn = vertex_normals(v, h["r2o"][h["tri_outer"]])
+    a, b, c = v[t[:, 0]], v[t[:, 1]], v[t[:, 2]]
+    area = np.linalg.norm(np.cross(b - a, c - a), axis=1)
+    idx = rng.choice(len(t), 220000, p=area / area.sum())
+    w = rng.dirichlet((1, 1, 1), len(idx))
+    p = (v[t[idx]] * w[..., None]).sum(1)
+    dens, tache = beard_field(p, kind)
+    lips = LIPS(p)
+    dens = dens * (1 - lips) * ~((np.abs(p[:, 0]) > 0.0735) & (p[:, 1] > 0.232))  # not on the ears
+    ok = dens > 0.02
+    g = object.__new__(Groomer)
+    g.__dict__.update(gr.__dict__)
+    g.p, g.n, g.vi = p[ok], unit((vn[t[idx]] * w[..., None]).sum(1))[ok], t[idx, np.argmax(w, 1)][ok]
+    g.ins, tache = dens[ok] * 0.014, tache[ok]
+    out = []
+    share = (1 if kind == "full" else 1.8) * dens.sum() / (beard_field(p, 'full')[0] * (1 - lips)).sum()
+    for seed, count, lay, probs, wid, k, scale in layers:
+        count = int(count * share)
+        rng = np.random.default_rng(seed)
+        i = beard_roots(g, count, rng)
+        q0, m = g.p[i], len(i)
+        x, tm = np.abs(q0[:, 0]), tache[i] > 0.3
+        chin = smoothstep(0.045, 0.015, x) * smoothstep(0.236, 0.215, q0[:, 1])
+        L = lerp(length, chin_length, chin) * rng.uniform(0.6, 1.2, m) * lerp(0.45, 1, g.ins[i] / 0.014) * scale
+        L = np.where(tm, np.minimum(L, lerp(0.007, 0.013, smoothstep(0, 0.02, x))) , L)
+        bend = rng.normal(0, curl, (m, 3))
+        phase = rng.uniform(0, 6.28, m)
+
+        def comb(q, u):
+            sx = np.sign(q[:, 0])
+            ax = np.abs(q[:, 0])
+            cheek = v3(0.10 * sx, -1.0, 0.15 + 0.0 * ax)
+            under = smoothstep(0.205, 0.19, q[:, 1])[:, None]
+            d = lerp(cheek, v3(-0.15 * sx, -0.45, 1.0), under * 0.6)
+            must = v3(sx * lerp(0.25, 1.0, smoothstep(0.001, 0.010, ax)), -0.75 + 0.0 * ax, 0.10)
+            d = np.where(tm[:, None], must, d)
+            wave = np.sin(phase + u * 7.0)[:, None] * bend
+            return unit(d) + wave + noise3(q, 45, seed) * 0.30
+
+        P = grow(gr.f, gr.fs, q0, g.n[i], L, comb, rise * lerp(0.6, 1.2, chin) * np.where(tm, 0.6, 1), 0.007, rng.uniform(*lay, m),
+                 rng.uniform(0.22, 0.55, m), stiff=0.12, hug=0.15)
+        P = push_out(P, gr.f, gr.fs, 0.0005)
+        width = card_width(k, rng.uniform(*wid, m) * lerp(0.6, 1, g.ins[i] / 0.014), root=0.7, tip=0.7)
+        out.append(dict(P=resample(P, k), width=width, tile=pick_tiles(rng, m, probs), vi=g.vi[i], root=i, roll=0.5))
+    return out
+
+
+def beard_roots(g, count, rng):
+    """Roots by density: thin at the edges, so the beard has no outline."""
+    d = g.ins / 0.014
+    pick = np.flatnonzero(rng.random(len(d)) < d**1.4)
+    pick = rng.permutation(pick)
+    tree, r = cKDTree(g.p[pick]), 0.00042 * np.sqrt(4000 / count)
+    alive = np.ones(len(pick), bool)
+    out = []
+    for j in range(len(pick)):
+        if alive[j]:
+            out.append(pick[j])
+            alive[tree.query_ball_point(g.p[pick[j]], r)] = False
+            if len(out) >= count:
+                break
+    return np.array(out)
+
+
+_LIP_UV = None
+
+
+def LIPS(p):
+    """Red of the lips at points of the skin, from the painted mask."""
+    global _LIP_UV
+    if _LIP_UV is None:
+        head = load_head()
+        img = np.array(Image.open(ASSETS / "skin" / "zones.webp").convert("RGB")).astype(float)[..., 1] / 255
+        s, uv = img.shape[0], head["uv"]
+        val = img[np.clip(((1 - uv[:, 1]) * s).astype(int), 0, s - 1), np.clip((uv[:, 0] * s).astype(int), 0, s - 1)]
+        _LIP_UV = cKDTree(head["verts"][head["r2o"]]), val
+    tree, val = _LIP_UV
+    d, i = tree.query(p, k=3)
+    w = 1 / (d + 1e-5)
+    return smoothstep(0.15, 0.5, (val[i] * w).sum(1) / w.sum(1))
+
+
+SHORT = [(41, 11500, (0.0, 0.7), [0, 0, 0, 0, 0, 0, 0, 1], (0.0030, 0.0046), 4, 1.25), (42, 9500, (0.3, 1.2), [0, 0, 0, 0, 1, 1, 3, 1], (0.0014, 0.0028), 4, 1.35)]
+FULL = [(43, 7600, (0.0, 0.6), [0, 0, 0, 1, 1, 1, 1, 5], (0.0038, 0.0060), 6, 0.8), (44, 7000, (0.4, 1.2), [0, 0, 0, 1, 1, 1, 6, 6], (0.0018, 0.0040), 6, 1.0)]
+BEARDS = {
+    "shortBoxed": ("Short Boxed", lambda gr: style_beard(gr, "full", SHORT, 0.0075, 0.0105, 0.22, 0.0024)),
+    "fullBeard": ("Full Beard", lambda gr: style_beard(gr, "full", FULL, 0.0150, 0.0300, 0.34, 0.0065)),
+    "goatee": ("Goatee", lambda gr: style_beard(gr, "goatee", SHORT, 0.0075, 0.0150, 0.24, 0.0030)),
+    "mustache": ("Mustache", lambda gr: style_beard(gr, "mustache", SHORT, 0.0100, 0.0100, 0.20, 0.0026)),
+}
 
 
 def short_side_len(p, top_len, side_len, nape_len):
@@ -578,8 +713,10 @@ def style_shortTextured(gr):
         (21, 1900, 0.0, 0.45, DENSE, (0.0062, 0.0082)),
         (22, 2300, 0.35, 1.0, MIXED, (0.0038, 0.0062)),
         (23, 700, 0.7, 1.25, AIRY, (0.0028, 0.0044)),
+        (27, 1100, 0.0, 0.9, MIXED, (0.0034, 0.0056)),  # the fringe, seen from the front, needs more than the rest
     ]:
-        i, rng = gr.roots(cnt, seed)
+        i, rng = gr.roots(cnt, seed, where=(lambda q: smoothstep(0.055, 0.075, q[:, 2]) * region(q)[0] + 1e-4) if seed == 27 else None)
+        i = i[(gr.ins[i] > 0.0045) | (gr.p[i, 2] < 0.05)]  # the outermost row is fine hair only
         p, n = gr.p[i], gr.n[i]
         top, nape = region(p)
         front = smoothstep(0.05, 0.10, p[:, 2]) * top
@@ -593,10 +730,10 @@ def style_shortTextured(gr):
             g = gr.fs.grad(q)
             sw = np.cross(g, d) * 0.35
             tp, _ = region(q)
-            fr = smoothstep(0.045, 0.10, q[:, 2]) * tp
+            fr = smoothstep(0.045, 0.085, q[:, 2]) * smoothstep(0.322, 0.350, q[:, 1])
             # The fringe goes up and to one side, the crown radiates from the whorl
-            side = v3(-0.75, 0.25, 0.35) * fr[:, None] * 1.3
-            return sideburn(q, unit(d + sw)) * (1 - 0.45 * fr[:, None]) + side + noise3(q, 19, 31) * (0.12 + 0.28 * tp[:, None])
+            side = v3(-0.80, 0.60, -0.25) * fr[:, None] * 1.5
+            return sideburn(q, unit(d + sw)) * (1 - fr[:, None]) + side + noise3(q, 19, 31) * (0.12 + 0.28 * tp[:, None])
 
         rise = lerp(0.0045, 0.0150, top) * lerp(1, 1.25, front)
         lift = lerp(0.16, 0.42, top) + 0.14 * front + rng.uniform(-0.05, 0.08, m)
@@ -607,8 +744,14 @@ def style_shortTextured(gr):
         w, tile = soften_edge(gr, i, rng, card_width(k, rng.uniform(*wid, m) * lerp(0.82, 1, top), tip=0.40), pick_tiles(rng, m, probs))
         out.append(dict(P=resample(trim_at_ears(P), k), width=w, tile=tile, root=i, roll=0.35))
     out.append(side_undercoat(gr, 26, 7))
-    out.append(baby_hair(gr, 24, 1000, comb))
+    out.append(baby_hair(gr, 24, 1000, comb, length=(0.005, 0.012), lift=(0.02, 0.10)))
     out.append(crown_patch(gr, 25, WHORL, np.array([-0.45, 0.1, 1.0]), 0.034, 7, 0.0125))
+    # A few stiff locks hanging alone on the forehead look drawn there
+    for c in out:
+        P = c['P']
+        ok = (gr.ins[c["root"]] > 0.0115) | (P[:, 0, 2] < 0.06) | (P[:, 0, 1] < 0.335) | (P[..., 1].min(1) > P[:, 0, 1] - 0.0015)
+        for key in ('P', 'width', 'tile', 'root'):
+            c[key] = c[key][ok]
     return out
 
 
@@ -710,17 +853,18 @@ def long_style(gr, *, seed, part_x, part_bend, layers, ylen, rise, wave=None, cl
         return np.tanh((q[:, 0] - part_x - part_bend * np.sin(q[:, 2] * 45)) / lerp(0.0014, 0.032, smoothstep(0.000, -0.046, q[:, 2])))
 
     def at_part(q):
-        return (np.abs(part_side(q)) < 0.86) * (q[:, 1] > 0.36) * (q[:, 2] > -0.045) * 1.0
+        return (np.abs(q[:, 0] - part_x - part_bend * np.sin(q[:, 2] * 45)) < 0.0075) * (q[:, 1] > 0.355) * (q[:, 2] > -0.045) * 1.0
 
-    layers = layers + [(460, 0.3, 0.9, [1, 1, 1, 0, 0, 0, 0, 0], (0.0040, 0.0060))]  # a close row of roots along the parting
+    # A close row of roots along the parting, and short ones below: a long lock is bare for its first centimetre
+    layers = layers + [(1500, 0.0, 0.7, [1, 1, 1, 0, 0, 0, 0, 0], (0.0030, 0.0048)), (1300, 0.0, 0.35, [1, 1, 1, 0, 0, 0, 0, 0], (0.0030, 0.0046))]
 
     for li, (cnt, lay_lo, lay_hi, probs, wid) in enumerate(layers):
-        i, rng = gr.roots(cnt, seed + li, where=at_part if li == len(layers) - 1 else None)
+        i, rng = gr.roots(cnt, seed + li, where=at_part if li >= len(layers) - 2 else None)
         p, n = gr.p[i], gr.n[i]
         top, _ = region(p)
         m = len(i)
         side0 = part_side(p)
-        parting = li == len(layers) - 1
+        parting, short = li >= len(layers) - 2, li == len(layers) - 1
         if parting:
             side0 = np.where(side0 >= 0, 1.0, -1.0)
         lay = rng.uniform(lay_lo, lay_hi, m)
@@ -734,6 +878,8 @@ def long_style(gr, *, seed, part_x, part_bend, layers, ylen, rise, wave=None, cl
         # Below the jaw the front locks fall before the shoulder, the others behind it
         fore = np.where(np.degrees(az) < split, 0.80, -0.60) * drape
         L = L * lerp(0.55, 1, baby ** 0.5) * (1 + 0.14 * drape)
+        if short:
+            L = rng.uniform(0.020, 0.034, m)
 
         def comb(q, u):
             tp = smoothstep(0.340, 0.392, q[:, 1])
@@ -774,7 +920,7 @@ def long_style(gr, *, seed, part_x, part_bend, layers, ylen, rise, wave=None, cl
         P = P + noise3(P, 13, seed + li + 60) * (0.0018 * smoothstep(0.02, 0.16, s))[..., None]
         P = guard_face(P, 1.0) if guard else P
         P = push_out(P, gr.f, gr.fs, 0.0010 + 0.0014 * rng.random((m, 1)) * smoothstep(0, 0.02, s))
-        wd, tile = soften_edge(gr, i, rng, card_width(k, rng.uniform(*wid, m), tip=tip), pick_tiles(rng, m, probs))
+        wd, tile = soften_edge(gr, i, rng, card_width(k, rng.uniform(*wid, m), tip=tip), pick_tiles(rng, m, probs), reach=0.008 if parting else 0.021)
         # Nor may a single lock stand up out of the parting
         over_part = (np.abs(P[..., 0] - part_x) < 0.016) & (P[..., 1] > 0.39) & (gr.f.val(P.reshape(-1, 3)).reshape(P.shape[:2]) > 0.0068)
         # nor run along it
@@ -790,6 +936,14 @@ def long_style(gr, *, seed, part_x, part_bend, layers, ylen, rise, wave=None, cl
         return v3(sd * 1.0, -0.35 - bk, -0.55) + noise3(q, 30, seed + 71) * 0.35
 
     out.append(baby_hair(gr, seed + 8, 950, fringe))
+
+    # Single hairs from the parting itself, to either side: without them its edge is a row of teeth
+    i, rng = gr.roots(1500, seed + 12, where=lambda q: at_part(q) * (np.abs(q[:, 0] - part_x - part_bend * np.sin(q[:, 2] * 45)) < 0.0035))
+    m = len(i)
+    way = np.where(gr.p[i, 0] - part_x - part_bend * np.sin(gr.p[i, 2] * 45) + rng.normal(0, 0.0012, m) >= 0, 1.0, -1.0)
+    own = rng.normal(0, 0.22, (m, 3))
+    P = grow(gr.f, gr.fs, gr.p[i], gr.n[i], rng.uniform(0.010, 0.024, m), lambda q, u: v3(way * 1.0, -0.15, -0.35) + own, np.full(m, 0.0016), 0.008, rng.random(m), rng.uniform(0.02, 0.10, m), stiff=0.15, hug=0.5)
+    out.append(dict(P=resample(push_out(P, gr.f, gr.fs, 0.0008), k), width=card_width(k, rng.uniform(0.0008, 0.0017, m), root=1, tip=0.6), tile=np.full(m, 6), root=i, roll=0.2))
     out.append(crown_patch(gr, seed + 9, np.array([part_x * 0.6, 0.40, -0.032]), np.array([0.0, -0.4, -1.0]), 0.075, k, 0.0050, reach=0.014))
     return out
 
@@ -935,7 +1089,7 @@ def oct8(v):
     return np.round(np.clip(np.stack([ox, oy], -1), -1, 1) * 127).astype(np.int8)
 
 
-def write_style(gr, sid, label, layers):
+def write_style(gr, sid, label, layers, kind="groom"):
     rng = np.random.default_rng(5)
     k = max(l["P"].shape[1] for l in layers)
     P, W, tile, root, side, nrm, rank = [], [], [], [], [], [], []
@@ -955,7 +1109,7 @@ def write_style(gr, sid, label, layers):
         S = unit(np.cross(T, G))
         a = rng.normal(0, l["roll"], len(p))[:, None, None] + 0.25 * l["roll"] * np.sin(np.linspace(0, 4, k))[None, :, None] * rng.normal(size=(len(p), 1, 1))
         S = unit(S * np.cos(a) + G * np.sin(a))
-        P.append(p); W.append(w); tile.append(l["tile"]); root.append(gr.vi[l["root"]]); side.append(S); nrm.append(G)
+        P.append(p); W.append(w); tile.append(l["tile"]); root.append(l["vi"] if "vi" in l else gr.vi[l["root"]]); side.append(S); nrm.append(G)
         # Draw order: the undercoat first, so Density thins the top layers and never bares the scalp
         rank.append(rng.random(len(p)) + (0 if li == 0 or l.get("under") else 0.55))
     P, W, side, nrm = map(np.concatenate, (P, W, side, nrm))
@@ -974,8 +1128,9 @@ def write_style(gr, sid, label, layers):
     buf += np.round(W / wmax * 255).astype(np.uint8).tobytes()
     buf += np.round(np.clip(vis, 0, 1) * 255).astype(np.uint8).tobytes()
     buf += tile.astype(np.uint8).tobytes()
-    (OUT / f"{sid}.bin").write_bytes(buf)
-    info = dict(id=sid, kind="groom", label=label, bin=f"{sid}.bin", numCards=n, pointsPerCard=k, numTris=n * (k - 1) * 2,
+    file = f"{sid}.bin" if kind == "groom" else f"beard-{sid}.bin"
+    (OUT / file).write_bytes(buf)
+    info = dict(id=sid, kind=kind, label=label, bin=file, numCards=n, pointsPerCard=k, numTris=n * (k - 1) * 2,
                 binBytes=len(buf), inHeadPct=round(float((d < 0).mean() * 100), 3), author="Avatar Studio", license="Apache-2.0",
                 source="scripts/build_hair_grooms.py")
     print(f"{sid:14s} cards {n:5d} x {k:2d}  tris {info['numTris']:6d}  {len(buf)/1024:6.0f} KB  in head {info['inHeadPct']}%  "
@@ -1041,18 +1196,19 @@ def cage_vertices(head, count=600):
 def main():
     head = load_head()
     gr = Groomer(head)
-    want = [a for a in sys.argv[1:] if a in STYLES] or list(STYLES)
+    want = [a for a in sys.argv[1:] if a in STYLES or a in BEARDS] or [*STYLES, *BEARDS]
     write_hairline_mask(head)
     mf = OUT / "manifest.json"
     man = json.loads(mf.read_text()) if mf.exists() else dict(version=2, hair=[], beards=[])
-    have = {e["id"]: e for e in man["hair"]}
+    have = {e["id"]: e for e in man["hair"] + man["beards"]}
     for sid in want:
-        label, fn = STYLES[sid]
-        have[sid] = write_style(gr, sid, label, fn(gr))
+        label, fn = (STYLES | BEARDS)[sid]
+        have[sid] = write_style(gr, sid, label, fn(gr), "groom" if sid in STYLES else "beard")
     man["version"] = 2
     man["cage"] = cage_vertices(head).tolist()
     man["hair"] = [have[s] for s in STYLES if s in have]
-    man["totalBytes"] = sum(e["binBytes"] + e.get("texBytes", 0) for e in man["hair"] + man["beards"])
+    man["beards"] = [have[s] for s in BEARDS if s in have]
+    man["totalBytes"] = sum(e["binBytes"] for e in man["hair"] + man["beards"])
     mf.write_text(json.dumps(man, indent=1) + "\n")
 
 

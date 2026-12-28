@@ -136,7 +136,7 @@ function sphericalDir(azimuthDeg, elevationDeg, out = new THREE.Vector3()) {
 /**
  * Create a smooth feathered softbox panel material with linear HDR intensity.
  */
-function createSoftboxPanel(colorHex, intensity, width, height, feather = 0.28) {
+function createSoftboxPanel(colorHex, intensity, width, height, feather = 0.28, round = false) {
   const col = new THREE.Color(colorHex).multiplyScalar(intensity);
   const mat = new THREE.ShaderMaterial({
     side: THREE.DoubleSide,
@@ -145,6 +145,7 @@ function createSoftboxPanel(colorHex, intensity, width, height, feather = 0.28) 
     uniforms: {
       uColor: { value: col },
       uFeather: { value: feather },
+      uRound: { value: round ? 1 : 0 },
     },
     vertexShader: /* glsl */ `
       varying vec2 vUv;
@@ -156,10 +157,11 @@ function createSoftboxPanel(colorHex, intensity, width, height, feather = 0.28) 
     fragmentShader: /* glsl */ `
       uniform vec3 uColor;
       uniform float uFeather;
+      uniform float uRound;
       varying vec2 vUv;
       void main() {
         vec2 d = abs(vUv - 0.5) * 2.0;
-        float r = max(d.x, d.y);
+        float r = mix(max(d.x, d.y), length(d), uRound);
         float edge = 1.0 - smoothstep(1.0 - uFeather, 1.0, r);
         float core = 1.0 - 0.22 * dot(d, d);
         float corner = 1.0 - smoothstep(0.92, 1.38, length(d));
@@ -206,19 +208,13 @@ function buildStudioEnvironment(pmrem) {
   envScene.add(new THREE.Mesh(roomGeo, roomMat));
 
   // Primary warm octabox key (upper front-right catchlight)
-  const keyBox = createSoftboxPanel('#fff4e4', 5.2, 4.6, 3.8, 0.32);
+  const keyBox = createSoftboxPanel('#fff4e4', 6.4, 4.4, 4.4, 0.22, true); // an octabox: round in the eyes
   keyBox.position.set(4.5, 3.4, 6.2);
   keyBox.lookAt(0, 0, 0);
   envScene.add(keyBox);
 
-  // Secondary smaller crisp catchlight specular dot for cornea sparkle
-  const glintBox = createSoftboxPanel('#ffffff', 7.5, 1.15, 1.15, 0.45);
-  glintBox.position.set(3.2, 2.2, 6.8);
-  glintBox.lookAt(0, 0, 0);
-  envScene.add(glintBox);
-
   // Cool large window fill panel (left)
-  const fillWindow = createSoftboxPanel('#cde0ff', 2.1, 6.5, 5.2, 0.25);
+  const fillWindow = createSoftboxPanel('#dfe9fb', 1.5, 6.5, 5.2, 0.7);
   fillWindow.position.set(-6.5, 1.6, 4.2);
   fillWindow.lookAt(0, 0, 0);
   envScene.add(fillWindow);
@@ -340,6 +336,10 @@ export function createStudioScene(canvas, opts = {}) {
   pmrem.compileEquirectangularShader();
   const envTarget = buildStudioEnvironment(pmrem);
   scene.environment = envTarget.texture;
+  // A lost graphics context takes the drawn surroundings with it, and the face goes dark and hard
+  renderer.domElement.addEventListener('webglcontextrestored', () => {
+    scene.environment = buildStudioEnvironment(new THREE.PMREMGenerator(renderer)).texture;
+  });
   scene.environmentIntensity = LIGHTING_PRESETS.studioSoft.envIntensity;
 
   const backdropDome = createBackdropDome(

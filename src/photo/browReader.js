@@ -13,7 +13,7 @@ import { bindFrontPoint } from '../rig/skinPoint.js';
 const X = Array.from({ length: 71 }, (_, i) => 3 + i); // mm from the middle of the face
 const Y = Array.from({ length: 131 }, (_, i) => 298 + i * 0.5);
 const KNOTS = 8;
-const LID = 312; // below this the dark band is the fold of the eyelid, not hair
+const LID = 307; // below this the dark band is the fold of the eyelid, not hair
 const START = X.indexOf(30);
 // Upper and lower edge of the brow around its middle, for the avatar's left and right
 const MARKS = { 1: [[334, 282], [293, 283]], [-1]: [[105, 52], [63, 53]] };
@@ -113,7 +113,7 @@ export function readBrowLine(photos, poses, gnmData, { sliders, identityDetail, 
   const { map, startY } = darknessMap(photos, poses, gnmData, sliders, identityDetail, restingFace);
   const first = START;
   const middle = bandAt(map[first], startY, 4);
-  if (!(middle.strength > 0.12)) return null;
+  if (!(middle.strength > 0.08)) return null;
   const found = new Map([[first, middle]]);
   for (const step of [1, -1]) {
     let [last, slope, misses] = [middle, 0, 0];

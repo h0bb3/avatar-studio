@@ -4,7 +4,7 @@
  *
  * Draws random synthetic heads, photographs them from the front and both sides
  * with unknown cameras, fits them and compares the whole front of the face with
- * the truth (mean distance in mm after a similarity alignment). Reports the average
+ * the truth (root mean square distance in mm after alignment). Reports the average
  * face, the slider fit and the dense fit. Fails unless dense is the best.
  *
  *   npm run build && node tools/verify-shape-fit.mjs [heads] [strength]
@@ -14,9 +14,10 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import puppeteer from 'puppeteer-core';
+import { alignedRmsMm } from './align.mjs';
 
 const DIST = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../dist');
-const TYPES = { '.html': 'text/html', '.js': 'text/javascript', '.css': 'text/css', '.json': 'application/json', '.wasm': 'application/wasm', '.png': 'image/png' };
+const TYPES = { '.html': 'text/html', '.js': 'text/javascript', '.css': 'text/css', '.json': 'application/json', '.wasm': 'application/wasm', '.png': 'image/png', '.webp': 'image/webp' };
 const HEADS = Number(process.argv[2]) || 6;
 const STRENGTH = Number(process.argv[3]) || undefined;
 
@@ -39,10 +40,11 @@ try {
   page.on('pageerror', (e) => console.error(e.message));
   await page.goto(`http://127.0.0.1:${server.address().port}/`);
   await page.waitForFunction(() => window.__avatarStudio?.isReady(), { timeout: 60000 });
+  await page.addScriptTag({ content: `window.__alignedRmsMm = ${alignedRmsMm}` });
   const rows = await page.evaluate(async (heads, strength) => {
     const studio = window.__avatarStudio;
     const data = studio.getPhotoFitData();
-    const { basePos, idQ, idScales, skinRenderToOrig, mouthSock, sliderVectors } = data;
+    const { basePos, meanPos, idQ, idScales, skinRenderToOrig, mouthSock, sliderVectors } = data;
     let seed = 90210;
     const rand = () => {
       seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0;
@@ -50,7 +52,7 @@ try {
     };
     const gauss = () => Math.sqrt(-2 * Math.log(rand() + 1e-9)) * Math.cos(2 * Math.PI * rand());
     const mesh = (z) => {
-      const pos = Float64Array.from(basePos);
+      const pos = Float64Array.from(meanPos);
       z.forEach((c, k) => {
         const w = (c * idScales[k]) / 32767;
         if (w) for (let i = 0; i < pos.length; i++) pos[i] += w * idQ[k * pos.length + i];
@@ -59,20 +61,7 @@ try {
     };
     const front = [...new Set(skinRenderToOrig.filter((v, i) => !mouthSock?.[i]))]
       .filter((v) => basePos[v * 3 + 2] > 0.055 && basePos[v * 3 + 1] > 0.19 && basePos[v * 3 + 1] < 0.36);
-    // Scale and translation only: both heads share the canonical orientation.
-    const distance = (a, b) => {
-      const mean = (p) => [0, 1, 2].map((q) => front.reduce((s, v) => s + p[v * 3 + q], 0) / front.length);
-      const [ma, mb] = [mean(a), mean(b)];
-      let top = 0;
-      let bottom = 0;
-      for (const v of front) for (let q = 0; q < 3; q++) {
-        const x = a[v * 3 + q] - ma[q];
-        top += x * (b[v * 3 + q] - mb[q]);
-        bottom += x * x;
-      }
-      const s = top / bottom;
-      return (1000 * front.reduce((t, v) => t + Math.hypot(...[0, 1, 2].map((q) => s * (a[v * 3 + q] - ma[q]) - b[v * 3 + q] + mb[q])), 0)) / front.length;
-    };
+    const distance = (a, b) => window.__alignedRmsMm(a, b, front);
     const fitted = () => {
       const state = studio.getAvatarState();
       const z = Array.from(state.identityDetail);
@@ -83,7 +72,7 @@ try {
     const out = [];
     for (let h = 0; h < heads; h++) {
       studio.applyPreset('nordicStudio');
-      studio.setAsymmetry({ asymmetry: 0, eyeHeightAsym: 0, browAsym: 0, noseDeviation: 0, mouthAsym: 0, jawAsym: 0 });
+      studio.setAsymmetry({ asymmetry: 0, eyeHeightAsym: 0, browAsym: 0, noseDeviation: 0, mouthAsym: 0, jawAsym: 0, faceVariation: 0 });
       studio.setSemanticSliders(Object.fromEntries(data.sliderDefs.map((s) => [s.id, 0])));
       const z = Array.from(idScales, () => Math.max(-2.2, Math.min(2.2, gauss())));
       studio.setIdentityDetail(z);
@@ -100,7 +89,7 @@ try {
         ).png,
       }));
       const truth = mesh(z);
-      const row = [distance(basePos, truth)];
+      const row = [distance(meanPos, truth)];
       await studio.uploadPhotos(photos, { clearExisting: true });
       for (const dense of [false, true]) {
         await studio.fitAvatarFromPhotos({ dense, strength });

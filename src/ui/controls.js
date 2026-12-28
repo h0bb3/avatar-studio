@@ -535,8 +535,9 @@ export function createStudioUI({
     );
     panel.appendChild(
       createSection(
-        'Natural Asymmetry',
+        'Own Features',
         randAsymBtn,
+        addAsymSlider('faceVariation', 'Face Variation', { min: 0, max: 1.2, bipolar: false }),
         addAsymSlider('asymmetry', 'Overall Asymmetry', { min: 0, max: 1, defaultValue: 0.14, bipolar: false }),
         addAsymSlider('eyeHeightAsym', 'Eye Height L/R'),
         addAsymSlider('browAsym', 'Brow Arch L/R'),
@@ -618,15 +619,17 @@ export function createStudioUI({
         'Skin',
         null,
         rampRow,
-        addApSlider('skinTone', 'Skin Tone (Fitzpatrick I–VI)', { defaultValue: 0.35 }),
+        addApSlider('skinTone', 'Skin Tone (Fitzpatrick I–VI)', { defaultValue: 0.3 }),
         el('div', { class: 'color-row-label' }, 'Undertone'),
         undertoneSeg,
-        addApSlider('skinVariation', 'Skin Variation', { defaultValue: 0.35 }),
-        addApSlider('freckles', 'Freckles', { defaultValue: 0.1 }),
-        addApSlider('poreStrength', 'Pore Detail', { defaultValue: 0.55 }),
+        addApSlider('skinWarmth', 'Warmth', { min: -1, bipolar: true }),
+        addApSlider('skinVariation', 'Individual Variation', { defaultValue: 0.6 }),
+        addApSlider('mottling', 'Uneven Tone', { defaultValue: 1, max: 2 }),
+        addApSlider('freckles', 'Freckles'),
+        addApSlider('poreStrength', 'Pores', { defaultValue: 0.35 }),
         addApSlider('skinRoughness', 'Roughness', { defaultValue: 0.48 }),
         addApSlider('sssStrength', 'Subsurface Glow (SSS)', { defaultValue: 0.65 }),
-        addApSlider('wrinkles', 'Wrinkles', { defaultValue: 0.15 }),
+        addApSlider('wrinkles', 'Wrinkles'),
       ),
     );
 
@@ -710,10 +713,13 @@ export function createStudioUI({
       createSection(
         'Complexion & Marks',
         shuffleSeedBtn,
-        addApSlider('skinRedness', 'Redness / Erythema', { defaultValue: 0.22 }),
-        addApSlider('underEyeShadow', 'Under-Eye Shadow', { defaultValue: 0.20 }),
-        addApSlider('moles', 'Moles & Nevi', { defaultValue: 0.22 }),
-        addApSlider('blemishes', 'Micro-Blemishes', { defaultValue: 0.12 }),
+        addApSlider('skinRedness', 'Redness', { defaultValue: 0.3 }),
+        addApSlider('underEyeShadow', 'Under-Eye Shadow', { defaultValue: 0.35 }),
+        addApSlider('beardShadow', 'Beard Shadow', { defaultValue: 0.3 }),
+        addApSlider('lipDarkness', 'Lip Depth', { min: -1, bipolar: true }),
+        addApSlider('lipRedness', 'Lip Redness', { min: -1, bipolar: true }),
+        addApSlider('moles', 'Moles'),
+        addApSlider('blemishes', 'Blemishes'),
         addApSlider('ageSpots', 'Age / Sun Spots', { defaultValue: 0.0 }),
         el('div', { class: 'color-row-label' }, 'Birthmark'),
         bmSeg,
@@ -786,14 +792,14 @@ export function createStudioUI({
         null,
         lipSwatches.root,
         lipPicker.root,
-        addApSlider('lipOpacity', 'Lip Opacity', { defaultValue: 0.2 }),
-        addApSlider('lipGloss', 'Lip Gloss', { defaultValue: 0.38 }),
+        addApSlider('lipOpacity', 'Lipstick'),
+        addApSlider('lipGloss', 'Lip Gloss', { defaultValue: 0.12 }),
         el('div', { class: 'group-divider' }, 'Cheeks & Lids'),
         blushPicker.root,
-        addApSlider('blush', 'Blush Intensity', { defaultValue: 0.15 }),
+        addApSlider('blush', 'Blush Intensity'),
         eyeshadowPicker.root,
-        addApSlider('eyeshadow', 'Eyeshadow Intensity', { defaultValue: 0.08 }),
-        addApSlider('eyeliner', 'Eyeliner', { defaultValue: 0.15 }),
+        addApSlider('eyeshadow', 'Eyeshadow Intensity'),
+        addApSlider('eyeliner', 'Eyeliner'),
       ),
     );
 
@@ -1837,9 +1843,9 @@ export function createStudioUI({
 
   function syncAppearance(ap = {}) {
     const toneKeys = [
-      'skinTone', 'skinVariation', 'freckles', 'poreStrength',
+      'skinTone', 'skinVariation', 'mottling', 'freckles', 'poreStrength',
       'skinRoughness', 'sssStrength', 'wrinkles',
-      'skinRedness', 'underEyeShadow', 'moles', 'blemishes', 'ageSpots', 'birthmarkStrength',
+      'skinWarmth', 'beardShadow', 'lipDarkness', 'lipRedness', 'skinRedness', 'underEyeShadow', 'moles', 'blemishes', 'ageSpots', 'birthmarkStrength',
       'limbalRing', 'pupilSize',
       'lipOpacity', 'lipGloss', 'blush', 'eyeshadow', 'eyeliner',
       'stubble',
@@ -1895,7 +1901,7 @@ export function createStudioUI({
   }
 
   function syncAsymmetry(as = {}) {
-    for (const k of ['asymmetry', 'eyeHeightAsym', 'browAsym', 'noseDeviation', 'mouthAsym', 'jawAsym']) {
+    for (const k of ['faceVariation', 'asymmetry', 'eyeHeightAsym', 'browAsym', 'noseDeviation', 'mouthAsym', 'jawAsym']) {
       if (as[k] !== undefined && asymmetryControls[k]) {
         asymmetryControls[k].setValue(as[k]);
       }

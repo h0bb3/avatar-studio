@@ -16,8 +16,10 @@ Photorealistic parametric 3D avatar bust studio in the browser (`https://h0bb3.g
 | **Google GNM Head v4** (`google/GNM`, HF `google/gnm-v4`, `gnm_openxr_head.npz`) | **Apache 2.0** | Yes | **CHOSEN PRIMARY.** 17,821 verts covering facial skin, cranial/neck surface, eyeballs (inner + outer cornea), upper/lower teeth & gums, and tongue. 253 linear identity PCA modes, 68 OpenXR blendshapes, 4-joint LBS rig (`neck`, `head`, `eye_l`, `eye_r`), UDIM UVs, `mirror_indices`, plus Apache-2.0 GNM Head Prediction fitting stack for M2. |
 | **MediaPipe Tasks Vision & Face Landmarker** (`@mediapipe/tasks-vision` v1.5.0, `face_landmarker.task`) | **Apache 2.0** | Yes | **Self-hosted in `public/assets/mediapipe/`.** SHA-256 `64184e229b263107bc2b804c6625db1341ff2bb731874b0bcc2fe6544e0bc9ff` (`float16` v1, 3.6 MB) + `vision_wasm_internal`/`module_internal` WASM runtime (unused `mask_tracker_wasm_*` removed). Runs 100% locally in the browser with zero CDN calls. |
 | **USC-ICT ICT-FaceKit** (`USC-ICT/ICT-FaceKit`) | **MIT** | Yes | Secondary reference only. 26,719 verts, 100 identity PCA modes, 53 ARKit blendshapes, Unreal-style eye occlusion/lacrimal/lash topology. |
-| **MakeHuman Community Beard Assets** (`public/assets/hair/`, 4 retargeted meshes) | **CC0 1.0** (`bodyparts05_cc0`) & **CC-BY 4.0** (`bodyparts06_cc-by`) | Yes (with attribution in `NOTICE`) | **BEARDS ONLY since `t1249`.** `grinsegold_beard_sigmund_wip`, `culturalibre_faun_beard`, `grinsegold_full_beard`, `grinsegold_moustache`, retargeted with `.mhclo` + TPS warp (`head RMS=1.94 mm`). The seven MakeHuman scalp styles and their textures are gone (deletion approved by Tobias, `qf0ec7bb7`). GPLv3 MakeHuman/MPFB2 plugin code excluded; raw zips cached only in gitignored `tmp/mh_cache/`. |
-| **FLAME** (MPI) / **BFM** (Basel Face Model) | Non-commercial / research only | **No** | **REJECTED.** License forbids open commercial/product deployment. |
+| **MakeHuman Community Beard Assets** (`public/assets/hair/`) | **CC0 1.0** & **CC-BY 4.0** | Yes (with attribution in `NOTICE`) | **NOT USED since `t1426`.** Beards are grown like the scalp hair. The files are still shipped until Tobias says they may go, so the credit in `NOTICE` stays. |
+| **Ava-256** (Meta, 256 people, 80 cameras each; `facebookresearch/ava-256`) | **CC BY-NC 4.0** | No | **TRAINING DATA for head shapes and skin since `t1426`.** Real photos in even dome light. Only statistics and mixed fine layers of many people are published, never a person. Same licence for what is derived: `public/assets/skin/LICENSE.md`, `NOTICE` section 5. |
+| **Ava256-FLAME-GNM** (`myned-ai` on Hugging Face) | **CC BY-NC 4.0** | No | The same people registered to the GNM topology. Read at build time only. |
+| **FLAME** (MPI) / **BFM** (Basel Face Model) | Non-commercial / research only | No | Allowed since `m181` (the project is for fun, teaching and research), but not needed: no textures, login required, may not be redistributed. |
 | **MetaHuman** (Epic Games) | Unreal Engine EULA | Engine-bound | Quality benchmark only — no assets copied. |
 
 ## Architecture & Directory Map
@@ -30,8 +32,9 @@ avatar-studio/
 ├── vite.config.js            # Vite config (base: './' for GitHub Pages)
 ├── scripts/
 │   ├── build_gnm_assets.py   # Converts raw GNM v4 .npz -> compact browser assets
-│   ├── build_hair_grooms.py  # Grows the 8 scalp hairstyles -> public/assets/hair/*.bin (own work)
-│   └── build_hair_assets.py  # Retargets MakeHuman CC0/CC-BY beards -> public/assets/hair/
+│   ├── build_hair_grooms.py  # Grows the 8 scalp hairstyles and 4 beards -> public/assets/hair/*.bin (own work)
+│   ├── scans/                # Learns head shapes and skin from Ava-256 (see «Learned Heads and Skin»)
+│   └── build_hair_assets.py  # The old MakeHuman beards, no longer used
 ├── public/
 │   ├── LICENSE / NOTICE      # Distributed Apache 2.0 + MIT + CC0/CC-BY 4.0 attributions
 │   └── assets/               # Generated web assets (GNM meshes, PCA, blendshapes, masks)
@@ -41,13 +44,15 @@ avatar-studio/
 │       ├── gnm_expressions.bin
 │       ├── semantic_sliders.json
 │       ├── anchors.json
-│       ├── hair/             # 8 grown AGR1 hairstyles (0.5-1.3 MB each) + 4 AHR1 beards with textures
+│       ├── skin/             # Learned skin: mean, variations, fine layers (CC BY-NC 4.0)
+│       ├── hair/             # 8 grown hairstyles and 4 grown beards (`beard-*.bin`)
 │       ├── mediapipe/        # Self-hosted Apache-2.0 Face Landmarker task + WASM
 │       └── textures/         # UV-baked skin/wrinkle/beard masks, pore normal, hair atlas
 ├── src/
 │   ├── main.js               # Entry point & window.__avatarStudio API handle
 │   ├── render/               # Three.js studio scene, lights, camera, PBR shaders
 │   │   ├── scene.js
+│   │   ├── skinComposer.js   # Mixes the learned skin map from the settings
 │   │   ├── skinShader.js
 │   │   ├── eyeShader.js
 │   │   ├── mouthShader.js
@@ -56,6 +61,7 @@ avatar-studio/
 │   │   ├── gnmModel.js
 │   │   ├── groomHair.js      # Scalp hair: loading, fit to the head, shading, GLB geometry
 │   │   ├── hairSystem.js     # Beards, brows, lashes; owns groomHair
+│   │   ├── sparseMorphs.js   # Writes the expressions of a GLB without their zeros
 │   │   ├── eyewear.js
 │   │   └── presets.js
 │   ├── anim/                 # Expression map, live performance, lip-sync, store
@@ -68,7 +74,9 @@ avatar-studio/
 │   │   ├── faceDetector.js
 │   │   ├── photoFitter.js
 │   │   ├── shapeFitter.js    # Second stage: 64 identity modes from 478 points
-│   │   ├── appearance.js     # Skin, eye, lip and brow colour from photos
+│   │   ├── appearance.js     # Eye, lip and brow colour and the light from photos
+│   │   ├── skinReader.js     # The skin controls, solved with the light
+│   │   ├── detailReader.js   # Pores, wrinkles, freckles, spots, stubble by comparing with drawn avatars
 │   │   └── albedoProjector.js
 │   ├── api/                  # M3: MCP tool schema, WS tab bridge, 15-tool runner
 │   │   ├── schema.js
@@ -81,6 +89,8 @@ avatar-studio/
 │   ├── server.js             # Standalone ESM server (PORT=8791, /AvatarStudio)
 │   └── test/relay.test.js    # 7-test MCP SDK + WS security/payload suite
 └── tools/
+    ├── likeness.mjs          # Fits photos and draws the avatar beside each photo
+    ├── face-shots.mjs        # Large portraits of the presets
     ├── hair-shots.mjs        # Contact sheets of the hairstyles (views, colour, sliders, --magenta)
     ├── verify.mjs            # M1 headless Chromium WebGL2 verifier (20 assertions; --gpu: seconds, not minutes)
     └── verify-m2-m3.mjs      # M2+M3 synthetic 5-view + real MCP SDK end-to-end verifier
@@ -191,15 +201,34 @@ avatar-studio/
 - **Styles load on demand:** the one in use first, the rest in the background. After changing style, wait for `waitForHairReady()` before a picture or an export; `runner.js`, GLB export and PNG snapshot do. It answers `false` when the style could not be loaded and the previous one is still on.
 - **Buzz is hair too.** The old shader-only buzz cut is gone.
 - **Density** scales number of locks (undercoat stays longest), width, coverage and scalp tint. **Graying** mixes an even part and a per-hair part; a purely per-hair switch looks like noise at 390 px.
-- **GLB:** cards are baked to ordinary geometry with vertex-colour shadow. Each triangle is written from both sides with a one-sided material, because `doubleSided` flips the normals and blackens hair seen from behind. Only cards in use are written, and every other point along them, to stay under the 23 MiB MCP limit (worst case measured 20.7 MiB: Medium Wavy, density 1.4, beard, glasses, all morphs).
+- **GLB:** cards are baked to ordinary geometry with vertex-colour shadow. Each triangle is written from both sides with a one-sided material, because `doubleSided` flips the normals and blackens hair seen from behind. Only cards in use are written, and every other point along long ones; a beard is written with every other lock, half as wide again. `src/rig/sparseMorphs.js` stores the expressions as sparse accessors, since three's exporter writes them in full and most of that is zeros. Worst case measured 14.0 MiB (limit over MCP 23): Medium Wavy, density 1.4, Short Boxed, glasses, all morphs. An exported beard does not follow the jaw.
 - **Coverage test:** `short_textured_crown_coverage` paints the scalp well inside the hairline magenta and allows 1 %. The hairline itself is meant to be thin.
 - **Measured (Radeon 8060S, not a phone):** 81k-193k triangles in the whole scene. Refitting on a slider step takes about 9-15 ms, 35-57 ms with the CPU slowed four times. Not measured on a real phone.
 
+## Learned Heads and Skin (`t1426`, 2026-12-28)
+
+- **What the tool is for (Tobias, `q0f24402b`):** Photoreal results come from tweaking parameters, so that an agent can bring mesh and skin close to given images. The studio must never contain an exact copy of a real person. Scans are training data. The test is a person the model never saw: `HELD_OUT` in `scripts/scans/learn_shape.py`, twelve people who must stay out of all training.
+- **Why:** The old faces looked like «smooth make up puppets». Research licences are fine here (`m181`).
+- **Build (`scripts/scans/`, cache in `tmp/ava/`):** `collect.py` (uses `ava.py`, `shape.py`, `bake.py`; hours of download) → `learn_shape.py` → `export_shape.py` → `shade.py` → `learn_skin.py` → `learn_fine.py` (uses `spots.py`). Then run `scripts/build_hair_grooms.py`, since hair grows on the average head. `face_photos.py` and `test_photos.py` make photos for calibration and for the held-out test.
+- **Shape:** 64 modes from the scans and their mirror images, in standard deviations. On unseen faces they leave 1.19 mm, GNM's own modes 2.91 mm. The rig, masks and anchors stay on GNM's template, and `gnm_identity.bin` carries the way to the average head. No camera sees into a nostril or behind the lips. `export_shape.py` therefore fills the nostrils and the inside of the mouth from the skin around them, and lets teeth and tongue follow the skin around the mouth. Before that the gums came through the chin in half of all smiles; `scripts/scans/check_mouth.py` counts it.
+- **Skin colour:** log colour = mean + ten named controls (`skin.json`: tone, warmth, rosy, redness, underEye, lidShade, beardShadow, lipDepth, lipRed, neck) + 19 free variations. `skinDetail` holds 29 numbers: the variations, then a remainder per control. `src/render/skinComposer.js` draws the skin map on the GPU when a setting changes.
+- **Shade is not colour:** The scanner's dome lights the brow ridge more than the socket. `shade.py` works this out by ray casting and `learn_skin.py` divides it away. The map of openness (`shine.webp` G) then dims indirect light in the shader.
+- **Fine layers** (`even`, `pores`, `wrinkles`, `stubble`, `uneven`, blotches) are patches of many people sewn together. `tame` leaves out what stands out from the others there: hair, tattoos, seams. Freckles and sun spots are drawn in millimetres. Half of the skin seeds show the layers mirrored, so faces do not share their marks.
+- **Eyes:** `gnmModel.js` follows both lid edges every time the face moves and hands them to `eyeShader.js`, which puts the shade, the pink and the line of tears where the lids really are. The wet lid rim and the red corner are a vertex attribute (`aLid`).
+- **Creases** are drawn at `aCrease`, not at the template position: the scans' points down the middle of the forehead sit 1 mm low, and every crease broke there.
+- **Teeth** lose their light when the lips hardly part, or a smile shows a white thread.
+- **Lost graphics context:** `scene.js` redraws the studio's surroundings when the context comes back. Without that the indirect light is gone and faces turn dark and hard. On `mira-ai` the GPU is shared, so run one GPU browser at a time and try again when a picture tool says «WebGL context lost».
+- **Beards** are grown by `build_hair_grooms.py` (`beard-*.bin`). The skin below a full one is darkened, or pink holes show.
+- **Camera colours** are `raw ** 1.4` times the matrix in `bake.py`, fitted against RealDenseFace-Ava256's sRGB photos. Ava-256 stores `K` and `T` for row vectors.
+- **Not usable:** 3D Scan Store's free head (its licence bars character makers), Digital Emily and Ira (no redistribution), FFHQ-UV-Intrinsics (no derivatives).
+
 ## Photo Likeness Facts (t1250, 2026-12-26)
 
-- **Two-stage shape fit:** `photoFitter.js` still places the photos and runs the quality gate. `src/photo/shapeFitter.js` then solves all 64 identity modes from the 478 face points, together with pose, distance and a resting expression per photo. What the 25 sliders cannot hold is kept as `identityDetail`. The prior is centred halfway to the slider fit (`strength 0.4`). A looser prior helped random heads and hurt the presets, which are made of sliders.
-- **Face points:** `public/assets/face_points.json` maps each MediaPipe point to a GNM vertex and its spread for seven yaws. It is measured on rendered heads by `tools/calibrate-landmarks.mjs`. Rerun it when the head mesh or the detector changes. Points that slide along the contour get a wide spread by themselves.
-- **Colours are read, not projected (`src/photo/appearance.js`):** The eye white gives the colour of the light, and skin tone follows from red/green alone. Brightness mostly told how the photo was exposed, and made light presets too light. The formula depends on `SKIN_STOPS` in `skinShader.js`, so refit it when those change. Lights and skin stay separate (`q8be511aa`).
+- **Two-stage shape fit:** `photoFitter.js` still places the photos and runs the quality gate. `src/photo/shapeFitter.js` then solves all 64 identity modes from the 478 face points, together with pose, distance and a resting expression per photo. What the 25 sliders cannot hold is kept as `identityDetail`. The prior is centred halfway to the slider fit (`strength 0.4`). Since `t1426` the modes are in standard deviations and `strength` is 6.
+- **Face points:** `public/assets/face_points.json` maps each MediaPipe point to a GNM vertex and its spread for seven yaws. It is measured on photos of the scanned people (`tools/calibrate-landmarks.mjs`, photos from `scripts/scans/face_photos.py`). Points that slide along the contour get a wide spread by themselves.
+- **Colours are read, not projected:** `skinReader.js` solves the ten skin controls, the free variations and the colour and strength of the light together, with the correlations between the controls (`together` in `skin.json`) as prior. Dark skin in a bright photo still reads too light, so compare the tone. The iris is read from the most frontal photo only: from the side the points lie on the lid.
+- **Quality comes from the dense fit:** after `shapeFitter.js` has succeeded, its error (per 90 mm of face) replaces the coarse one for the warnings and for which photos may give skin.
+- **Skin details are compared, not guessed:** `detailReader.js` draws the avatar from the photo's camera with and without a trait and sees where the photo lies between. Wrinkles count only as lines across the forehead. The `floor` values are the contrast smooth skin has in a photo.
 - **Brow height is hair, not bone:** A fit reads the brow line from the darkness in the photo (`src/photo/browReader.js`), eight knots of `[x, y, half height]` in mm on the resting face, kept as `browLine`. The landmarks only give the starting height, since they sit up to several mm off. Without that start the reader locked on the eyelid. A line replaces the painted pigment in the skin map (`browTint` 0). `browShape` still moves strands and fill together.
 - **Photo skin is a choice after the fit (Tobias, `q2e1d4f9c`, 2026-12-26):** It gives by far the most likeness, but photo lighting can come along, so the first fit is always clean. The Photo tab then offers «Clean skin» or «Skin from photos». A later fit keeps the choice and the amount until the photos are cleared or a preset is loaded. Over MCP, `set_photo_albedo_strength` above 0 after a fit does the same, as does `applyAlbedo: true` in the fit.
 - **Before photo skin:** Put on the glasses and choose the hairstyle. The frame is then left out of the skin, and a bald avatar has no hairline seam. The frame must be updated on the new face before it is masked. Hair in the photo is kept off a bald scalp by its darkness, so light hair can still slip through.
@@ -208,7 +237,7 @@ avatar-studio/
 - **Eyewear (`src/rig/eyewear.js`, `set_eyewear`, 15 tools):** Frames are built from the fitted face, never from a fixed size. `lensHeight` makes an oval rounder. Match the frame in the photo before choosing photo skin, or its rim stays on the cheek. Only thick frames cast a shadow, since a thin wire left broken dark lines under the shadow's `normalBias`.
 - **Shadows:** three.js ignores `shadow.radius` for `PCFSoftShadowMap`. `scene.js` replaces the lookup with a softbox, where `radius` is the light's size as seen from the face, times 100.
 - **Skin normals:** Derivatives of UV and position are around 1e-4, so guards on their squares must be near 1e-24. The old 1e-10 switched the pores off in ordinary views.
-- **Checks:** `tools/verify-shape-fit.mjs 8` (unknown random heads: average 2.84 mm, sliders 2.50, both stages 2.16) and `tools/verify-appearance.mjs` (tone error 0.059, eye colour 17 of 441, brow height 2.1 mm and ends 2.8 mm, a line read in 11 of 15). The `--gpu` flag of the browser checks timed out on a laptop with two GPUs.
+- **Checks:** `tools/verify-shape-fit.mjs 8` (unknown random heads, root mean square after alignment: average 3.50 mm, sliders 3.27, both stages 2.77) and `tools/verify-appearance.mjs` (tone error 0.038, eye colour 20 of 441, brow height 2.6 mm and ends 4.4 mm, a line read in 14 of 15). `tools/align.mjs` compares heads after the best translation, turn and scale, since people carry their heads differently. Verifiers must start from the average head (`meanPos`), not the template, and with `faceVariation` 0.
 
 ## Hard Rules
 

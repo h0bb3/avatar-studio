@@ -5,7 +5,7 @@
  * to 1-10 photographs.
  *
  * Uses the EXACT same linear PCA semantic slider basis as `gnmModel.js`:
- *   canonicalRest = basePos + sum_s theta_s * sum_k v_s[k] * (idScales[k]/32767) * idQ[k]
+ *   canonicalRest = meanPos + sum_s theta_s * sum_k v_s[k] * (idScales[k]/32767) * idQ[k]
  */
 import {
   ALL_LANDMARKS,
@@ -90,8 +90,8 @@ function huberWeight(errAbs, delta) {
  * where `basis` has layout `[landmarkIdx * numSliders * 3 + sliderIdx * 3 + axis]`.
  */
 export function buildLandmarkBasis(gnmData, landmarkDefs = ALL_LANDMARKS) {
-  const { basePos, idQ, idScales, sliderDefs, sliderVectors } = gnmData;
-  const numOrig = Math.floor(basePos.length / 3);
+  const { meanPos, idQ, idScales, sliderDefs, sliderVectors } = gnmData;
+  const numOrig = Math.floor(meanPos.length / 3);
   const K = idScales.length;
   const stride = numOrig * 3;
   const numLandmarks = landmarkDefs.length;
@@ -105,9 +105,9 @@ export function buildLandmarkBasis(gnmData, landmarkDefs = ALL_LANDMARKS) {
     const lm = landmarkDefs[l];
     nameToIdx.set(lm.name, l);
     const v3 = lm.vertexIndex * 3;
-    baseCoords[l * 3] = basePos[v3];
-    baseCoords[l * 3 + 1] = basePos[v3 + 1];
-    baseCoords[l * 3 + 2] = basePos[v3 + 2];
+    baseCoords[l * 3] = meanPos[v3];
+    baseCoords[l * 3 + 1] = meanPos[v3 + 1];
+    baseCoords[l * 3 + 2] = meanPos[v3 + 2];
   }
 
   for (let s = 0; s < numSliders; s++) {
@@ -576,7 +576,7 @@ export function estimateAppearanceFromPhotos(photos) {
  * to 1-10 photographs.
  *
  * @param {Array} photos Array of `{ landmarks2D, yawEst?, weight?, imageData?, bbox? }`
- * @param {Object} gnmData `{ basePos, idQ, idScales, sliderDefs, sliderVectors, landmarkDefs? }`
+ * @param {Object} gnmData `{ meanPos, idQ, idScales, sliderDefs, sliderVectors, landmarkDefs? }`
  * @param {Object} [options]
  * @returns {{ sliders, appearance, poses, residuals, normalizedError, perPhotoErrors, landmarksUsed, iterations }}
  */

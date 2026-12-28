@@ -1,55 +1,11 @@
 /**
- * Photorealistic PBR skin shader & sculpted studio pedestal material.
- * Built on MeshPhysicalMaterial + onBeforeCompile (WebGL2 GLSL ES 3.00 safe).
- * Features Fitzpatrick I-VI melanin ramp, vascularity SSS, backlit translucency,
- * cotangent-free pore micro-normal, dynamic expression wrinkles, fwidth-antialiased
- * stubble, lip vermilion + gloss, brow/lash root tint, freckles, makeup, and
- * jaw-responsive mouth socket occlusion.
+ * The skin material: colour and fine relief come from the painted map of skinComposer.js,
+ * which is learned from scans. This file adds what sits on the skin (make-up, moles, marks, brow
+ * and hair roots), how it shines, and how light travels through it.
  */
 import * as THREE from 'three';
 
-// Perceptually calibrated Fitzpatrick I-VI skin tone stops (sRGB hex).
-// Genuine melanin hue progression: cool-rose porcelain -> warm golden -> olive-tan -> rich espresso.
-const SKIN_STOPS = [
-  { t: 0.0, col: new THREE.Color('#f2ddd3') },
-  { t: 0.2, col: new THREE.Color('#e6c0aa') },
-  { t: 0.4, col: new THREE.Color('#d09f80') },
-  { t: 0.6, col: new THREE.Color('#af7a57') },
-  { t: 0.8, col: new THREE.Color('#7a4d34') },
-  { t: 1.0, col: new THREE.Color('#45291c') },
-];
-
 const _tmpCol = new THREE.Color();
-
-function sampleSkinTone(tone, undertone, out = new THREE.Color()) {
-  const t = THREE.MathUtils.clamp(tone ?? 0.36, 0, 1);
-  let i = 0;
-  while (i < SKIN_STOPS.length - 2 && t > SKIN_STOPS[i + 1].t) i++;
-  const a = SKIN_STOPS[i];
-  const b = SKIN_STOPS[i + 1];
-  const f = THREE.MathUtils.clamp((t - a.t) / (b.t - a.t), 0, 1);
-  // Interpolate in linear RGB (Three.js Color internal representation)
-  out.copy(a.col).lerp(b.col, f);
-
-  // Undertone shift preserving perceptual brightness
-  if (undertone === 'warm') {
-    out.r *= 1.055;
-    out.g *= 1.01;
-    out.b *= 0.89;
-  } else if (undertone === 'cool') {
-    out.r *= 1.01;
-    out.g *= 0.965;
-    out.b *= 1.07;
-  } else if (undertone === 'olive') {
-    out.r *= 0.96;
-    out.g *= 1.035;
-    out.b *= 0.885;
-  }
-  out.r = THREE.MathUtils.clamp(out.r, 0.01, 1.0);
-  out.g = THREE.MathUtils.clamp(out.g, 0.01, 1.0);
-  out.b = THREE.MathUtils.clamp(out.b, 0.01, 1.0);
-  return out;
-}
 
 function configureDataTexture(tex, repeat = false) {
   if (!tex) return null;
@@ -104,9 +60,7 @@ function resolveBirthmarkType(val) {
 
 export function createSkinMaterial(textures = {}, opts = {}) {
   const skinMasksTex = configureDataTexture(textures.skinMasks || textures.skin_masks) || makeFallbackTex(0, 0, 72, 255);
-  const wrinkleMasksTex = configureDataTexture(textures.wrinkleMasks || textures.wrinkle_masks) || makeFallbackTex(0, 0, 0, 0);
   const beardMasksTex = configureDataTexture(textures.beardMasks || textures.beard_masks) || makeFallbackTex(0, 0, 0, 0);
-  const poreNormalTex = configureDataTexture(textures.poreNormal || textures.pore_normal, true) || makeFallbackTex(128, 128, 255, 128);
   const suppliedHairlineMask = textures.hairlineMask || textures.hairline_mask;
   const hairlineMaskTex = configureDataTexture(suppliedHairlineMask) || makeFallbackTex(0, 0, 0, 0);
   const photoAlbedoFallback = makeFallbackTex(0, 0, 0, 0, THREE.SRGBColorSpace);
@@ -116,31 +70,24 @@ export function createSkinMaterial(textures = {}, opts = {}) {
 
   const uniforms = {
     uSkinMasks: { value: skinMasksTex },
-    uWrinkleMasks: { value: wrinkleMasksTex },
     uBeardMasks: { value: beardMasksTex },
-    uPoreNormal: { value: poreNormalTex },
     uHairlineMask: { value: hairlineMaskTex },
     uPhotoAlbedo: { value: photoAlbedoFallback },
     uPhotoAlbedoStrength: { value: 0.0 },
-    uSkinBaseColor: { value: sampleSkinTone(0.36, 'neutral') },
+    // Painted by skinComposer.js: colour (sRGB) with the relief in alpha, and where a face is oily
+    uSkinMap: { value: makeFallbackTex(190, 150, 130, 128) },
+    uShineMap: { value: makeFallbackTex(128, 128, 128, 128) },
     uSkinTone: { value: 0.36 },
-    uSkinVariation: { value: 0.45 },
-    uSkinRedness: { value: 0.22 },
-    uUnderEyeShadow: { value: 0.20 },
     uMoles: { value: 0.22 },
-    uBlemishes: { value: 0.12 },
-    uAgeSpots: { value: 0.0 },
     uSkinSeed: { value: 1.0 },
     uBirthmarkType: { value: 0 },
     uBirthmarkStrength: { value: 0.0 },
     uSkinMarkPos: { value: skinMarkPosArr },
     uSkinMarkCol: { value: skinMarkColArr },
     uSkinMarkCount: { value: 0 },
-    uFreckles: { value: 0.14 },
     uSSS: { value: 0.62 },
     uRoughnessOffset: { value: 0.0 },
     uPoreStrength: { value: opts.poreStrength ?? 0.65 },
-    uPoreTile: { value: opts.poreTile ?? 26.0 },
     uLipColor: { value: new THREE.Color('#b56468') },
     uLipOpacity: { value: 0.42 },
     uLipGloss: { value: 0.40 },
@@ -162,7 +109,6 @@ export function createSkinMaterial(textures = {}, opts = {}) {
     uEyeshadow: { value: 0.0 },
     uEyeshadowColor: { value: new THREE.Color('#6b5059') },
     uEyeliner: { value: 0.0 },
-    uWrinkleBase: { value: 0.28 },
     // Live expression weights driving wrinkles & mouth socket shadow
     uWrinkleExpr: { value: new THREE.Vector4(0, 0, 0, 0) }, // x=forehead, y=crows, z=nasolabial, w=glabella
     uJawOpen: { value: 0.0 },
@@ -198,7 +144,7 @@ export function createSkinMaterial(textures = {}, opts = {}) {
     envMapIntensity: 0.66,
   });
 
-  material.customProgramCacheKey = () => 'avatar-studio-skin-v14';
+  material.customProgramCacheKey = () => 'avatar-studio-skin-v17';
 
   material.onBeforeCompile = (shader) => {
     Object.assign(shader.uniforms, uniforms);
@@ -211,6 +157,10 @@ export function createSkinMaterial(textures = {}, opts = {}) {
         #include <common>
         attribute float mouthSock;
         attribute vec3 aRestPos;
+        attribute vec2 aLid;
+        attribute vec3 aCrease;
+        varying vec3 vCrease;
+        varying vec2 vLid;
         varying vec2 vSkinUv;
         varying vec3 vSkinRestPos;
         varying float vMouthSock;
@@ -222,6 +172,8 @@ export function createSkinMaterial(textures = {}, opts = {}) {
         #include <begin_vertex>
         vSkinUv = uv;
         vSkinRestPos = aRestPos;
+        vLid = aLid;
+        vCrease = aCrease;
         vMouthSock = mouthSock;
         `
       );
@@ -233,31 +185,23 @@ export function createSkinMaterial(textures = {}, opts = {}) {
         /* glsl */ `
         #include <common>
         uniform sampler2D uSkinMasks;
-        uniform sampler2D uWrinkleMasks;
         uniform sampler2D uBeardMasks;
-        uniform sampler2D uPoreNormal;
         uniform sampler2D uHairlineMask;
         uniform sampler2D uPhotoAlbedo;
         uniform float uPhotoAlbedoStrength;
-        uniform vec3 uSkinBaseColor;
+        uniform sampler2D uSkinMap;
+        uniform sampler2D uShineMap;
         uniform float uSkinTone;
-        uniform float uSkinVariation;
-        uniform float uSkinRedness;
-        uniform float uUnderEyeShadow;
         uniform float uMoles;
-        uniform float uBlemishes;
-        uniform float uAgeSpots;
         uniform float uSkinSeed;
         uniform int uBirthmarkType;
         uniform float uBirthmarkStrength;
         uniform vec4 uSkinMarkPos[8];
         uniform vec4 uSkinMarkCol[8];
         uniform int uSkinMarkCount;
-        uniform float uFreckles;
         uniform float uSSS;
         uniform float uRoughnessOffset;
         uniform float uPoreStrength;
-        uniform float uPoreTile;
         uniform vec3 uLipColor;
         uniform float uLipOpacity;
         uniform float uLipGloss;
@@ -279,13 +223,14 @@ export function createSkinMaterial(textures = {}, opts = {}) {
         uniform float uEyeshadow;
         uniform vec3 uEyeshadowColor;
         uniform float uEyeliner;
-        uniform float uWrinkleBase;
         uniform vec4 uWrinkleExpr;
         uniform float uJawOpen;
         uniform vec3 uKeyLightDir;
         uniform vec3 uKeyLightColor;
 
         varying vec2 vSkinUv;
+        varying vec2 vLid;
+        varying vec3 vCrease;
         varying vec3 vSkinRestPos;
         varying float vMouthSock;
 
@@ -324,22 +269,6 @@ export function createSkinMaterial(textures = {}, opts = {}) {
           return v;
         }
 
-        // Cotangent-free tangent frame for seamless tileable normal maps (no tangent attr needed)
-        mat3 buildCotangentFrame(vec3 N, vec3 p, vec2 uv) {
-          vec3 dp1 = dFdx(p);
-          vec3 dp2 = dFdy(p);
-          vec2 duv1 = dFdx(uv);
-          vec2 duv2 = dFdy(uv);
-          vec3 dp2perp = cross(dp2, N);
-          vec3 dp1perp = cross(N, dp1);
-          vec3 T = dp2perp * duv1.x + dp1perp * duv2.x;
-          vec3 B = dp2perp * duv1.y + dp1perp * duv2.y;
-          float maxLen = max(dot(T, T), dot(B, B));
-          // Pixel steps are around 1e-4 m here, so these squares are near 1e-12.
-          float invmax = maxLen > 1e-24 ? inversesqrt(maxLen) : 0.0;
-          return mat3(T * invmax, B * invmax, N);
-        }
-
         // Height-gradient normal perturbation for dynamic wrinkle creases
         vec3 perturbByHeight(vec3 N, vec3 surfPos, float dHdx, float dHdy, float strength) {
           vec3 sigmaX = dFdx(surfPos);
@@ -353,15 +282,18 @@ export function createSkinMaterial(textures = {}, opts = {}) {
         }
 
         // Smooth analytical facial wrinkle field (zero mesh-triangle faceting!)
-        vec4 evalSmoothWrinkles(vec3 p, vec2 uv) {
+        vec4 evalSmoothWrinkles(vec3 p) {
           float ax = abs(p.x);
-          float warp = (fbm2(uv * 16.0) - 0.5) * 0.0020;
+          // No two faces crease alike
+          vec2 own = vec2(uSkinSeed * 0.37, uSkinSeed * 0.73);
+          float warp = (fbm2(p.xy * 70.0 + own) - 0.5) * 0.0030;
+          float side = p.x > 0.0 ? 1.0 : 0.0;
           float front = smoothstep(0.072, 0.106, p.z);
 
           // x: forehead horizontal expression lines (soft undulating bands)
           float fhEnv = smoothstep(0.330, 0.342, p.y) * smoothstep(0.376, 0.358, p.y)
             * smoothstep(0.056, 0.026, ax) * front;
-          float fhCurve = (p.y - 0.336 - 0.0018 * cos(ax * 68.0) + warp) * 320.0;
+          float fhCurve = (p.y - 0.336 - 0.0018 * cos((p.x + 0.0025) * 68.0) + warp) * 320.0;
           float fh = fhEnv * pow(0.5 + 0.5 * cos(fhCurve), 2.2);
 
           // y: subtle radiating crow's feet outside outer eye corners
@@ -371,7 +303,8 @@ export function createSkinMaterial(textures = {}, opts = {}) {
           float ang = atan(oy, max(ox, 0.0005));
           float cEnv = smoothstep(0.002, 0.009, ox) * smoothstep(0.026, 0.011, rCrow)
             * smoothstep(0.85, 0.35, abs(ang)) * smoothstep(0.062, 0.098, p.z);
-          float crow = cEnv * pow(0.5 + 0.5 * cos(ang * 10.0), 1.8);
+          float crow = cEnv * pow(0.5 + 0.5 * cos(ang * mix(11.0, 19.0, hash21(own + side)) + 6.0 * hash21(own + side + 5.0) + (fbm2(p.yz * 190.0 + own) - 0.5) * 7.0), 2.4)
+            * (0.35 + 0.95 * fbm2(p.yz * 110.0 - own));
 
           // z: soft nasolabial folds sweeping smoothly from nose alae past mouth corners
           float nlX = 0.0175 + 0.0185 * smoothstep(0.268, 0.228, p.y) + 0.004 * smoothstep(0.228, 0.198, p.y);
@@ -380,7 +313,7 @@ export function createSkinMaterial(textures = {}, opts = {}) {
 
           // w: glabella soft twin vertical frown creases between brows
           float glEnv = smoothstep(0.310, 0.318, p.y) * smoothstep(0.336, 0.326, p.y) * smoothstep(0.016, 0.008, ax) * front;
-          float gl = glEnv * exp(-pow((ax - 0.0058 + warp * 0.3) / 0.0030, 2.0));
+          float gl = glEnv * exp(-pow((ax - 0.0058 + warp + 0.0016 * (hash21(own + side + 9.0) - 0.5)) / 0.0024, 2.0)) * (0.55 + 0.6 * hash21(own + side + 3.0));
 
           return vec4(fh, crow, nl, gl);
         }
@@ -491,115 +424,17 @@ export function createSkinMaterial(textures = {}, opts = {}) {
         #include <color_fragment>
 
         vec4 sMask = texture2D(uSkinMasks, vSkinUv);
-        vec4 wMask = texture2D(uWrinkleMasks, vSkinUv);
         vec4 bMask = texture2D(uBeardMasks, vSkinUv);
         vec4 hMask = texture2D(uHairlineMask, vSkinUv);
-        vec4 poreTex = texture2D(uPoreNormal, vSkinUv * uPoreTile);
 
         float mouthSockMask = smoothstep(0.12, 0.78, vMouthSock);
         float lipMask = sMask.r * (1.0 - mouthSockMask * 0.85);
         float browLashMask = sMask.g * (1.0 - mouthSockMask);
-        float vascMask = sMask.b;
-        float bakedAO = mix(0.28, 1.0, sMask.a);
-
-        // Gate vascularity & SSS warmth strictly above neck/collarbone to prevent rusty red neck blotch
-        float headVascGate = smoothstep(0.198, 0.228, vSkinRestPos.y);
-
-        // 1. Base calibrated skin tone
-        vec3 baseCol = uSkinBaseColor;
-
-        // 2. Organic multi-scale facial color zoning + melanin/hemoglobin mottling
-        //    (golden forehead, warm cheeks/nose bridge, slightly cooler/olive lower jaw & eye hollows)
         vec2 seedOff = vec2(uSkinSeed * 1.73, uSkinSeed * 2.91);
-        float foreheadZone = smoothstep(0.315, 0.355, vSkinRestPos.y) * smoothstep(0.03, 0.10, vSkinRestPos.z);
-        float jawZone = smoothstep(0.245, 0.195, vSkinRestPos.y) * smoothstep(0.01, 0.08, vSkinRestPos.z);
-        float templeZone = smoothstep(0.042, 0.068, abs(vSkinRestPos.x)) * smoothstep(0.295, 0.335, vSkinRestPos.y) * smoothstep(0.01, 0.08, vSkinRestPos.z);
-        baseCol *= mix(vec3(1.0), vec3(1.042, 1.016, 0.935), foreheadZone * uSkinVariation * 0.62);
-        baseCol *= mix(vec3(1.0), vec3(0.948, 0.986, 1.032), jawZone * uSkinVariation * 0.52);
-        baseCol *= mix(vec3(1.0), vec3(0.96, 0.94, 0.93), templeZone * uSkinVariation * 0.32);
 
-        // Multi-scale mottled melanin & hemoglobin variation (macro + mid patches + micro-capillary)
-        float macroMottle = fbm2(vSkinUv * 7.5 + seedOff * 0.37) - 0.5;
-        float mottle = fbm2(vSkinUv * 15.0 + seedOff) - 0.5;
-        float microMottle = fbm2(vSkinUv * 42.0 + seedOff * 1.9 + 4.3) - 0.5;
-        float capNoise = fbm2(vSkinUv * 96.0 + seedOff * 2.7 + 9.1) - 0.5;
-        float varAmp = 0.25 + 0.95 * uSkinVariation;
-        baseCol *= 1.0 + (macroMottle * 0.13 + mottle * 0.16 + microMottle * 0.13 + capNoise * 0.09) * varAmp;
-        // Separate warm hemoglobin vs melanin shift across mid-scale mottling
-        vec3 mottleHue = mix(vec3(1.045, 0.97, 0.94), vec3(0.955, 1.015, 1.025), smoothstep(-0.28, 0.28, mottle));
-        baseCol *= mix(vec3(1.0), mottleHue, uSkinVariation * 0.58);
-        // Very subtle micro-capillary pinkness on face
-        float faceFrontGate = smoothstep(0.055, 0.105, vSkinRestPos.z) * headVascGate * (1.0 - lipMask) * (1.0 - mouthSockMask);
-        baseCol = mix(baseCol, baseCol * vec3(1.08, 0.92, 0.90), clamp(capNoise * 1.8, 0.0, 1.0) * faceFrontGate * uSkinRedness * 0.28);
-
-        // Subtle rosy subcutaneous vascularity on nose tip, ears, cheeks (gated above neck)
-        vec3 vascTint = mix(vec3(0.86, 0.28, 0.24), vec3(0.55, 0.18, 0.14), uSkinTone);
-        float vascAmt = clamp((vascMask - 0.24) * (0.28 + 0.30 * uSSS), 0.0, 0.38) * (1.0 - lipMask * 0.7) * headVascGate;
-        baseCol = mix(baseCol, baseCol * mix(vec3(1.0), vec3(1.22, 0.80, 0.74), 0.85) + vascTint * 0.045, vascAmt);
-
-        // 2b. Erythema / skinRedness (cheek apples, nose wings/tip, ear rims)
-        if (uSkinRedness > 0.005) {
-          float earZone = smoothstep(0.068, 0.088, abs(vSkinRestPos.x)) * smoothstep(0.245, 0.268, vSkinRestPos.y) * smoothstep(0.308, 0.288, vSkinRestPos.y);
-          float noseWingL = length((vSkinRestPos.xy - vec2( 0.014, 0.263)) / vec2(0.013, 0.012));
-          float noseWingR = length((vSkinRestPos.xy - vec2(-0.014, 0.263)) / vec2(0.013, 0.012));
-          float noseRed = exp(-min(noseWingL, noseWingR) * min(noseWingL, noseWingR) * 1.35) * smoothstep(0.110, 0.132, vSkinRestPos.z);
-          float ckRedL = length((vSkinRestPos.xy - vec2( 0.039, 0.273)) / vec2(0.028, 0.022));
-          float ckRedR = length((vSkinRestPos.xy - vec2(-0.039, 0.273)) / vec2(0.028, 0.022));
-          float ckRed = exp(-min(ckRedL, ckRedR) * min(ckRedL, ckRedR) * 1.3) * smoothstep(0.072, 0.106, vSkinRestPos.z);
-          float redNoise = 0.72 + 0.56 * fbm2(vSkinUv * 28.0 + seedOff * 1.3);
-          float redAmt = clamp((ckRed * 0.68 + noseRed * 0.78 + earZone * 0.52) * redNoise * uSkinRedness, 0.0, 0.72)
-            * headVascGate * (1.0 - lipMask) * (1.0 - mouthSockMask);
-          vec3 erythemaCol = mix(vec3(0.76, 0.24, 0.20), vec3(0.36, 0.11, 0.08), uSkinTone);
-          baseCol = mix(baseCol, mix(baseCol * vec3(1.14, 0.78, 0.75), erythemaCol, 0.42), redAmt * 0.46);
-        }
-
-        // 2c. Infraorbital thin-skin under-eye shadow (subtle cool/violet translucency beneath lower lids)
-        if (uUnderEyeShadow > 0.005) {
-          float ueDx = abs(vSkinRestPos.x) - 0.03085;
-          float ueDy = vSkinRestPos.y - 0.2925;
-          float ueMask = exp(-pow(ueDx / 0.0155, 2.0) - pow(ueDy / 0.0068, 2.0))
-            * smoothstep(0.2985, 0.2940, vSkinRestPos.y)
-            * smoothstep(0.086, 0.108, vSkinRestPos.z)
-            * (1.0 - mouthSockMask);
-          vec3 ueTint = mix(vec3(0.42, 0.34, 0.42), vec3(0.14, 0.10, 0.13), uSkinTone);
-          baseCol = mix(baseCol, baseCol * vec3(0.84, 0.79, 0.88) * 0.90 + ueTint * 0.08, ueMask * uUnderEyeShadow * 0.52);
-        }
-
-        // 3. Freckles anchored across nose bridge & upper cheeks (seed-shifted)
-        if (uFreckles > 0.005) {
-          float fRegion = smoothstep(0.255, 0.278, vSkinRestPos.y) * smoothstep(0.312, 0.285, vSkinRestPos.y)
-            * smoothstep(0.075, 0.025, abs(vSkinRestPos.x)) * smoothstep(0.078, 0.118, vSkinRestPos.z)
-            * (1.0 - lipMask) * (1.0 - mouthSockMask);
-          float fn1 = smoothstep(0.68, 0.86, valueNoise(vSkinUv * 115.0 + seedOff * 3.1));
-          float fn2 = smoothstep(0.72, 0.90, valueNoise(vSkinUv * 210.0 + seedOff * 5.7 + 11.7));
-          float freckleMask = clamp((fn1 * 0.75 + fn2 * 0.65) * fRegion * uFreckles, 0.0, 0.85);
-          vec3 freckleCol = mix(vec3(0.29, 0.13, 0.06), vec3(0.08, 0.03, 0.015), uSkinTone);
-          baseCol = mix(baseCol, freckleCol, freckleMask * 0.62);
-        }
-
-        // 3b. Subtle asymmetric micro-blemishes / tiny capillary specks
-        if (uBlemishes > 0.005) {
-          float bRegion = smoothstep(0.205, 0.232, vSkinRestPos.y) * smoothstep(0.352, 0.328, vSkinRestPos.y)
-            * smoothstep(0.068, 0.030, abs(vSkinRestPos.x)) * smoothstep(0.075, 0.110, vSkinRestPos.z)
-            * (1.0 - lipMask) * (1.0 - mouthSockMask);
-          float bn1 = smoothstep(0.84, 0.95, valueNoise(vSkinUv * 68.0 + seedOff * 4.7 + 23.1));
-          float bn2 = smoothstep(0.86, 0.96, valueNoise(vSkinUv * 140.0 + seedOff * 6.3 + 5.9));
-          float bSpot = clamp((bn1 * 0.75 + bn2 * 0.55) * bRegion * uBlemishes, 0.0, 0.78);
-          vec3 blemCol = mix(vec3(0.62, 0.26, 0.22), vec3(0.24, 0.10, 0.07), uSkinTone);
-          baseCol = mix(baseCol, blemCol, bSpot * 0.42);
-        }
-
-        // 3c. Asymmetric solar lentigines (age / sun spots on forehead, temples, cheeks)
-        if (uAgeSpots > 0.005) {
-          float aRegion = (smoothstep(0.312, 0.335, vSkinRestPos.y) * smoothstep(0.370, 0.348, vSkinRestPos.y)
-            + smoothstep(0.245, 0.268, vSkinRestPos.y) * smoothstep(0.305, 0.285, vSkinRestPos.y) * smoothstep(0.025, 0.052, abs(vSkinRestPos.x)))
-            * smoothstep(0.045, 0.095, vSkinRestPos.z) * (1.0 - lipMask) * (1.0 - mouthSockMask);
-          float aPatch = fbm2(vSkinUv * 26.0 + seedOff * 2.1 + 17.4);
-          float aFine = valueNoise(vSkinUv * 58.0 + seedOff * 3.9 + 41.2);
-          float aMask = clamp(smoothstep(0.66, 0.84, aPatch * 0.6 + aFine * 0.55) * clamp(aRegion, 0.0, 1.0) * uAgeSpots, 0.0, 0.82);
-          vec3 ageCol = mix(vec3(0.34, 0.20, 0.11), vec3(0.10, 0.055, 0.03), uSkinTone);
-          baseCol = mix(baseCol, ageCol, aMask * 0.56);
-        }
+        // 1. The skin itself
+        vec3 painted = texture2D(uSkinMap, vSkinUv).rgb;
+        vec3 baseCol = mix(painted / 12.92, pow((painted + 0.055) / 1.055, vec3(2.4)), step(0.04045, painted));
 
         // 3d. Asymmetric organic birthmark patch (cafeAuLait, portWine, cheekPatch, foreheadMark)
         if (uBirthmarkType > 0 && uBirthmarkStrength > 0.005) {
@@ -682,8 +517,6 @@ export function createSkinMaterial(textures = {}, opts = {}) {
         // Lowered to match real GNM orbital brow bone (~y = 0.315-0.321)
         float browZone = smoothstep(0.311, 0.315, vSkinRestPos.y);
         baseCol = mix(baseCol, uBrowColor * 0.82, browLashMask * browZone * uBrowTint * 0.72);
-        // Subtle baseline darkening along eyelids even with eyeliner = 0
-        baseCol = mix(baseCol, uBrowColor * 0.42, lashMask * 0.36);
 
         // 6b. Smooth UV scalp root shadow (hairline_mask.r)
         float hairLum = dot(uHairColor, vec3(0.2126, 0.7152, 0.0722));
@@ -709,42 +542,29 @@ export function createSkinMaterial(textures = {}, opts = {}) {
           float d2 = follicle3D(FOLLICLE_ROT * vSkinRestPos + vec3(0.017, 0.009, 0.029), 1300.0, 0.28, 0.22);
           float dots = clamp(d1 * 0.65 + d2 * 0.60, 0.0, 1.0);
           if (stubbleMask > 0.01) {
-            float isHeavyBeard = smoothstep(0.62, 0.72, uStubble);
-            float beardToneDrop = mix(0.76, 0.88, uSkinTone);
+            float isHeavyBeard = smoothstep(0.50, 0.62, uStubble);
+            float beardToneDrop = mix(mix(0.76, 0.88, uSkinTone), 0.45, isHeavyBeard); // skin in the shade of a beard
             vec3 shadowTint = mix(uStubbleColor * vec3(0.84, 0.90, 1.02), uStubbleColor, 0.62);
             float bedMix = clamp(stubbleMask * uStubble * mix(0.72, 0.80, isHeavyBeard), 0.0, mix(0.82, 0.88, isHeavyBeard));
-            baseCol = mix(baseCol, mix(baseCol * beardToneDrop, shadowTint, 0.48), bedMix);
+            baseCol = mix(baseCol, mix(baseCol * beardToneDrop, shadowTint, mix(0.48, 0.80, isHeavyBeard)), bedMix);
             baseCol = mix(baseCol, uStubbleColor * 0.48, dots * stubbleMask * uStubble * mix(0.68, 0.76, isHeavyBeard));
           }
         }
 
-        // 8. Lip vermilion (natural melanin-harmonized undertone + user lip tint)
-        if (lipMask > 0.005) {
-          // Natural lip color harmonizes smoothly across Fitzpatrick I-VI
-          vec3 natLip = baseCol * vec3(1.06, 0.66, 0.64) + vec3(0.08, 0.012, 0.018) * (1.0 - uSkinTone * 0.65);
-          // Subtle inner lip redness + lower lip fullness warmth
-          float lowerCenter = smoothstep(0.025, 0.0, abs(vSkinRestPos.x)) * smoothstep(0.236, 0.222, vSkinRestPos.y);
-          vec3 tintedLip = mix(natLip, uLipColor, uLipOpacity);
-          tintedLip = mix(tintedLip, tintedLip * vec3(1.12, 0.92, 0.92), lowerCenter * 0.22);
-          // Subtle fine lip vertical line darkening
-          float lipLines = sin(vSkinRestPos.x * 980.0 + mottle * 6.0) * 0.5 + 0.5;
-          tintedLip *= 1.0 - 0.07 * lipLines * lipMask;
-          baseCol = mix(baseCol, tintedLip, lipMask);
-        }
+        // 8. Lipstick over the lips' own colour
+        baseCol = mix(baseCol, uLipColor, lipMask * uLipOpacity);
 
-        // 9. Smooth analytical expression wrinkle weights & soft crease AO (zero lines at young settings)
-        vec4 wSmooth = evalSmoothWrinkles(vSkinRestPos, vSkinUv);
-        float wRest = smoothstep(0.18, 0.62, uWrinkleBase);
-        vec4 wWeights = vec4(
-          max(wRest * 0.26, uWrinkleExpr.x * 0.34),
-          max(wRest * 0.18, uWrinkleExpr.y * 0.16),
-          max(wRest * 0.36, uWrinkleExpr.z * 0.34),
-          max(wRest * 0.20, uWrinkleExpr.w * 0.18)
-        );
+        // 9. Creases of the live expression (the resting ones are in the skin map)
+        vec4 wSmooth = evalSmoothWrinkles(vCrease);
+        vec4 wWeights = uWrinkleExpr * vec4(0.26, 0.09, 0.30, 0.14);
         float wrinkleDepth = dot(wSmooth, wWeights);
         baseCol *= 1.0 - clamp(wrinkleDepth * 0.09, 0.0, 0.13);
 
-        // 10. Baked AO + whole nostril interior cavity darkness (opaque hairline_mask.b!)
+        // 9b. The wet rim of the eyelids and the red corner by the nose
+        baseCol = mix(baseCol, baseCol * vec3(1.0, 0.74, 0.70), 0.62 * vLid.x);
+        baseCol = mix(baseCol, vec3(0.36, 0.150, 0.125) * mix(0.55, 1.0, smoothstep(0.02, 0.35, baseCol.r)), 0.62 * vLid.y);
+
+        // 10. Whole nostril interior cavity darkness (opaque hairline_mask.b!)
         float nostrilDark = smoothstep(0.06, 0.55, hMask.b);
 
         // 10a. Optional delighted photo-projected UV albedo overlay (SRGBColorSpace decoded by WebGL2)
@@ -777,7 +597,6 @@ export function createSkinMaterial(textures = {}, opts = {}) {
           baseCol = mix(baseCol, uBrowColor * mix(0.42, 0.95, hairs), band * uBrowFill);
         }
 
-        baseCol *= mix(1.0, bakedAO, 0.78);
         baseCol *= mix(1.0, 0.05, nostrilDark);
 
         // 11. Inner mouth socket (deep warm oral mucosa that opens naturally with jaw_drop)
@@ -791,28 +610,19 @@ export function createSkinMaterial(textures = {}, opts = {}) {
         diffuseColor.rgb = baseCol;
         `
       )
-      // --- Roughness map: T-zone sheen, cheeks matte, wet glossy lips, micro pore roughness ---
+      // --- Roughness: oily and dry areas, wet lips ---
       .replace(
         '#include <roughnessmap_fragment>',
         /* glsl */ `
         float roughnessFactor = roughness + uRoughnessOffset;
         vec4 sMaskR = texture2D(uSkinMasks, vSkinUv);
         vec4 hMaskR = texture2D(uHairlineMask, vSkinUv);
-        vec4 poreR = texture2D(uPoreNormal, vSkinUv * uPoreTile);
         float mouthR = smoothstep(0.12, 0.78, vMouthSock);
         float lipR = sMaskR.r * (1.0 - mouthR * 0.85);
 
-        // Subtle oilier sheen on nose tip/bridge & forehead T-zone (baseline 0.63 -> T-zone 0.51)
-        float tZone = smoothstep(0.028, 0.0, abs(vSkinRestPos.x))
-          * smoothstep(0.255, 0.278, vSkinRestPos.y)
-          * smoothstep(0.365, 0.335, vSkinRestPos.y)
-          * smoothstep(0.095, 0.135, vSkinRestPos.z);
-        roughnessFactor -= tZone * 0.12;
-        // Skin is a patchwork of drier and oilier areas
-        roughnessFactor += (fbm2(vSkinUv * 34.0 + 3.7) - 0.45) * 0.22;
-
-        // Micro roughness variation from pore_normal alpha channel
-        roughnessFactor += (poreR.a - 0.50) * 0.24 * uPoreStrength;
+        // Where a face is usually oily and where it is dry; the floor of a pore is duller than its rim
+        roughnessFactor -= 0.01 + (texture2D(uShineMap, vSkinUv).r - 0.5) * 0.36;
+        roughnessFactor -= (texture2D(uSkinMap, vSkinUv).a - 0.5) * 0.30;
 
         // Matte roughness on the root-shadowed scalp (zero glossy skin shine under hair)
         float scalpUnderR = evalScalpUnder(hMaskR, vSkinRestPos, mouthR, uHairlineTint);
@@ -823,12 +633,13 @@ export function createSkinMaterial(textures = {}, opts = {}) {
         roughnessFactor = mix(roughnessFactor, 0.98, nostrilR);
 
         // Smooth wet lower/upper lips driven by uLipGloss
-        float targetLipRough = mix(0.46, 0.12, uLipGloss);
+        float targetLipRough = mix(0.58, 0.12, uLipGloss);
         roughnessFactor = mix(roughnessFactor, targetLipRough, lipR);
 
         // Moist inner mouth cavity
         roughnessFactor = mix(roughnessFactor, 0.24, smoothstep(0.15, 0.8, vMouthSock));
 
+        roughnessFactor = mix(roughnessFactor, 0.34, max(vLid.x, vLid.y) * 0.7);
         roughnessFactor = clamp(roughnessFactor, 0.10, 0.98);
         `
       )
@@ -844,8 +655,8 @@ export function createSkinMaterial(textures = {}, opts = {}) {
           float scalpUnderCc = evalScalpUnder(hMaskCc, vSkinRestPos, mouthCc, uHairlineTint);
           float lipGlossMask = texture2D(uSkinMasks, vSkinUv).r * (1.0 - mouthCc);
           float skinCc = mix(0.012, 0.006, uSkinTone) * (1.0 - nostrilCc) * (1.0 - scalpUnderCc);
-          material.clearcoat = mix(skinCc, mix(0.12, 0.85, uLipGloss), lipGlossMask);
-          float targetCcRough = mix(0.58, mix(0.38, 0.09, uLipGloss), lipGlossMask);
+          material.clearcoat = mix(skinCc, mix(0.02, 0.85, uLipGloss), lipGlossMask);
+          float targetCcRough = mix(0.58, mix(0.48, 0.09, uLipGloss), lipGlossMask);
           material.clearcoatRoughness = clamp(targetCcRough + geometryRoughness, 0.0525, 1.0);
         #endif
         #ifdef USE_SHEEN
@@ -858,37 +669,21 @@ export function createSkinMaterial(textures = {}, opts = {}) {
         #endif
         `
       )
-      // --- Cotangent-free pore normal + smooth analytical wrinkle gradient normal perturbation ---
+      // --- Relief of the skin, live creases and raised moles ---
       .replace(
         '#include <normal_fragment_maps>',
         /* glsl */ `
         #include <normal_fragment_maps>
         {
-          vec4 sMaskN = texture2D(uSkinMasks, vSkinUv);
           float mouthM = smoothstep(0.12, 0.78, vMouthSock);
-          // Softer pores on lips & eyelids, crisp subtle relief on nose/cheeks/forehead
-          float poreMask = (1.0 - sMaskN.r * 0.72) * (1.0 - mouthM * 0.90) * (0.65 + 0.35 * sMaskN.a);
-          vec3 mapN = texture2D(uPoreNormal, vSkinUv * uPoreTile).xyz * 2.0 - 1.0;
-          mapN.xy *= uPoreStrength * 0.30 * poreMask;
-          mapN = normalize(mapN);
-          mat3 TBN = buildCotangentFrame(normal, -vViewPosition, vSkinUv * uPoreTile);
-          // Coarser grain, turned so the two layers never line up. It is what
-          // still shows of skin at portrait distance.
-          vec2 grainUv = mat2(0.82, 0.57, -0.57, 0.82) * vSkinUv * uPoreTile * 0.38;
-          vec3 grainN = texture2D(uPoreNormal, grainUv).xyz * 2.0 - 1.0;
-          grainN.xy *= uPoreStrength * 0.15 * poreMask * smoothstep(0.17, 0.22, vSkinRestPos.y);
-          mat3 grainTBN = buildCotangentFrame(normal, -vViewPosition, grainUv);
-          normal = normalize(TBN * mapN + grainTBN * normalize(grainN) - normal);
+          // Dark pores and creases in even light lie deeper: the photographed relief, one tap per axis
+          float h0 = texture2D(uSkinMap, vSkinUv).a;
+          float hx = texture2D(uSkinMap, vSkinUv + dFdx(vSkinUv)).a - h0;
+          float hy = texture2D(uSkinMap, vSkinUv + dFdy(vSkinUv)).a - h0;
+          normal = perturbByHeight(normal, -vViewPosition, hx, hy, 0.0005 * uPoreStrength * (1.0 - mouthM));
 
-          // Smooth analytical wrinkle height derivative (zero lines at young settings!)
-          vec4 wSmoothN = evalSmoothWrinkles(vSkinRestPos, vSkinUv);
-          float wRestN = smoothstep(0.18, 0.62, uWrinkleBase);
-          vec4 wWeightsN = vec4(
-            max(wRestN * 0.42, uWrinkleExpr.x * 0.40),
-            max(wRestN * 0.34, uWrinkleExpr.y * 0.22),
-            max(wRestN * 0.46, uWrinkleExpr.z * 0.38),
-            max(wRestN * 0.28, uWrinkleExpr.w * 0.22)
-          );
+          vec4 wSmoothN = evalSmoothWrinkles(vCrease);
+          vec4 wWeightsN = uWrinkleExpr * vec4(0.22, 0.07, 0.28, 0.13);
           float wH = -dot(wSmoothN, wWeightsN);
           // Subtle lenticular raised bump on larger procedural moles & custom beauty marks
           float mBump = max(evalProceduralMoles(vSkinRestPos, uSkinSeed, uMoles).y, evalCustomMarkBump(vSkinRestPos));
@@ -914,6 +709,10 @@ export function createSkinMaterial(textures = {}, opts = {}) {
           reflectedLight.indirectSpecular *= (1.0 - nostrilS) * (1.0 - scalpUnderS * 0.90);
           reflectedLight.directDiffuse *= mix(1.0, 0.18, nostrilS);
           reflectedLight.indirectDiffuse *= mix(1.0, 0.18, nostrilS);
+          // Folds and hollows see less of the room, but skin shines back into them, red most of all
+          float open = mix(texture2D(uShineMap, vSkinUv).g, 1.0, mouthS);
+          reflectedLight.indirectDiffuse *= open / (1.0 - min(diffuseColor.rgb * 1.25, vec3(0.9)) * (1.0 - open));
+          reflectedLight.indirectSpecular *= open * open;
           if (uDebugScalpMagenta > 0.5 && hMaskS.g > 0.98) {
             diffuseColor.rgb = vec3(1.0, 0.0, 1.0);
             reflectedLight.directDiffuse = vec3(1.0, 0.0, 1.0);
@@ -952,29 +751,11 @@ export function createSkinMaterial(textures = {}, opts = {}) {
   };
 
   function update(appearanceState = {}, exprState = null, keyLightDir = null, keyLightColor = null) {
-    const under = appearanceState.skinUndertone ?? appearanceState.undertone;
-    if (appearanceState.skinTone !== undefined || under !== undefined) {
-      const tone = appearanceState.skinTone ?? uniforms.uSkinTone.value;
-      uniforms.uSkinTone.value = THREE.MathUtils.clamp(tone, 0, 1);
-      sampleSkinTone(tone, under ?? 'neutral', uniforms.uSkinBaseColor.value);
-    }
-    if (appearanceState.skinVariation !== undefined) {
-      uniforms.uSkinVariation.value = THREE.MathUtils.clamp(appearanceState.skinVariation, 0, 1);
-    }
-    if (appearanceState.skinRedness !== undefined) {
-      uniforms.uSkinRedness.value = THREE.MathUtils.clamp(appearanceState.skinRedness, 0, 1);
-    }
-    if (appearanceState.underEyeShadow !== undefined) {
-      uniforms.uUnderEyeShadow.value = THREE.MathUtils.clamp(appearanceState.underEyeShadow, 0, 1);
+    if (appearanceState.skinTone !== undefined) {
+      uniforms.uSkinTone.value = THREE.MathUtils.clamp(appearanceState.skinTone, 0, 1);
     }
     if (appearanceState.moles !== undefined) {
       uniforms.uMoles.value = THREE.MathUtils.clamp(appearanceState.moles, 0, 1);
-    }
-    if (appearanceState.blemishes !== undefined) {
-      uniforms.uBlemishes.value = THREE.MathUtils.clamp(appearanceState.blemishes, 0, 1);
-    }
-    if (appearanceState.ageSpots !== undefined) {
-      uniforms.uAgeSpots.value = THREE.MathUtils.clamp(appearanceState.ageSpots, 0, 1);
     }
     if (appearanceState.skinSeed !== undefined && Number.isFinite(Number(appearanceState.skinSeed))) {
       uniforms.uSkinSeed.value = Number(appearanceState.skinSeed);
@@ -987,9 +768,6 @@ export function createSkinMaterial(textures = {}, opts = {}) {
     }
     if (Array.isArray(appearanceState.skinMarks)) {
       setSkinMarks(appearanceState.skinMarks);
-    }
-    if (appearanceState.freckles !== undefined) {
-      uniforms.uFreckles.value = THREE.MathUtils.clamp(appearanceState.freckles, 0, 1);
     }
     const sss = appearanceState.sss ?? appearanceState.sssStrength;
     if (sss !== undefined) {
@@ -1019,7 +797,7 @@ export function createSkinMaterial(textures = {}, opts = {}) {
     if (appearanceState.browShape) uniforms.uBrowShape.value.fromArray(appearanceState.browShape);
     if (appearanceState.browThickness !== undefined) {
       const t = appearanceState.browThickness;
-      uniforms.uBrowFill.value = 0.25 + 0.6 * THREE.MathUtils.smoothstep(t, 0.9, 1.8);
+      uniforms.uBrowFill.value = 0.42 + 0.43 * THREE.MathUtils.smoothstep(t, 0.9, 1.8);
       uniforms.uBrowHalf.value = t;
     }
     if (appearanceState.browColor || appearanceState.hairColor) {
@@ -1070,9 +848,6 @@ export function createSkinMaterial(textures = {}, opts = {}) {
     if (appearanceState.eyeliner !== undefined) {
       uniforms.uEyeliner.value = THREE.MathUtils.clamp(appearanceState.eyeliner, 0, 1);
     }
-    if (appearanceState.wrinkles !== undefined) {
-      uniforms.uWrinkleBase.value = THREE.MathUtils.clamp(appearanceState.wrinkles, 0, 1);
-    }
     if (appearanceState.photoAlbedo !== undefined) {
       if (appearanceState.photoAlbedo) {
         appearanceState.photoAlbedo.colorSpace = THREE.SRGBColorSpace;
@@ -1110,6 +885,28 @@ export function createSkinMaterial(textures = {}, opts = {}) {
       _tmpCol.set(keyLightColor);
       uniforms.uKeyLightColor.value.copy(_tmpCol);
     }
+  }
+
+  /** The maps of skinComposer.js. */
+  function setSkinMaps(skin, shine) {
+    uniforms.uSkinMap.value = skin;
+    uniforms.uShineMap.value = shine;
+  }
+
+  /** The same colours without light, drawn flat in the UV map (for the GLB). */
+  function createFlatMaterial() {
+    const flat = new THREE.MeshBasicMaterial({ side: THREE.DoubleSide, toneMapped: false, depthTest: false });
+    flat.customProgramCacheKey = () => `${material.customProgramCacheKey()}-flat`;
+    flat.onBeforeCompile = (shader) => {
+      material.onBeforeCompile(shader);
+      shader.vertexShader = shader.vertexShader.replace('#include <project_vertex>', `#include <project_vertex>
+        gl_Position = vec4(uv * 2.0 - 1.0, 0.0, 1.0);`);
+      shader.fragmentShader = shader.fragmentShader.replace('#include <opaque_fragment>', `
+        vec3 c = clamp(diffuseColor.rgb, 0.0, 1.0);
+        gl_FragColor = vec4(mix(12.92 * c, 1.055 * pow(c, vec3(1.0 / 2.4)) - 0.055, step(0.0031308, c)), 1.0);`)
+        .replace('#include <colorspace_fragment>', '');
+    };
+    return flat;
   }
 
   function setPhotoAlbedo(texture, strength = 1.0) {
@@ -1183,6 +980,8 @@ export function createSkinMaterial(textures = {}, opts = {}) {
     material,
     uniforms,
     update,
+    setSkinMaps,
+    createFlatMaterial,
     setSkinMarks,
     getSkinMarks,
     setPhotoAlbedo,

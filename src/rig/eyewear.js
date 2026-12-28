@@ -28,7 +28,7 @@ export function createEyewear(gnmModel) {
   let shadows = false; // a thin wire so near the skin only leaves scraps of a shadow
 
   function identityShape(z) {
-    const pos = Float32Array.from(data.basePos);
+    const pos = Float32Array.from(data.meanPos);
     for (let k = 0; k < z.length; k++) {
       const w = (z[k] * data.idScales[k]) / 32767;
       if (w) for (let i = 0, o = k * pos.length; i < pos.length; i++) pos[i] += w * data.idQ[o + i];

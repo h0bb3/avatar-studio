@@ -2,8 +2,7 @@
  * Avatar Studio — hair, beard, brows and lashes.
  *
  * Scalp hair: grown locks on the GPU (./groomHair.js).
- * Beards: MakeHuman Community CC0 / CC-BY 4.0 cards retargeted to the GNM head
- * (scripts/build_hair_assets.py), attached to the head matrix, k=3 skinned to the jaw.
+ * Beards: the same, grown from the face and following its skin.
  * Brows and lashes: camera-facing strands, rebuilt when the face deforms.
  */
 import * as THREE from 'three';
@@ -55,12 +54,12 @@ const EXPORT_UV_V1 = 0.98;
 
 const BROW_SEGMENTS = 3;
 const BROW_VERTS = (BROW_SEGMENTS + 1) * 2;
-const BROW_COUNT_PER_SIDE = 260;
+const BROW_COUNT_PER_SIDE = 520;
 
 const LASH_SEGMENTS = 4;
 const LASH_VERTS = (LASH_SEGMENTS + 1) * 2;
-const UPPER_LASH_COUNT = 90;
-const LOWER_LASH_COUNT = 48;
+const UPPER_LASH_COUNT = 165;
+const LOWER_LASH_COUNT = 84;
 
 const FALLBACK_EYE_LEFT = new THREE.Vector3(0.03085, 0.30314, 0.1055);
 const FALLBACK_EYE_RIGHT = new THREE.Vector3(-0.03085, 0.30314, 0.1055);
@@ -91,190 +90,6 @@ function mulberry32(seed) {
     t ^= t + Math.imul(t ^ (t >>> 7), 61 | t);
     return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
   };
-}
-
-function makeFallbackTex(r, g, b, a) {
-  const data = new Uint8Array([r, g, b, a]);
-  const tex = new THREE.DataTexture(data, 1, 1, THREE.RGBAFormat);
-  tex.colorSpace = THREE.NoColorSpace;
-  tex.needsUpdate = true;
-  return tex;
-}
-
-// ---------------------------------------------------------------------------
-// Two-Pass Marschner Hair-Card Shader (Core cutout + Soft feathered edge pass)
-// ---------------------------------------------------------------------------
-function makeHairCardMaterial(opts = {}) {
-  const isSoft = opts.blendPass === 'soft';
-  const isBeard = Boolean(opts.isBeard);
-  const fallbackColorTex = makeFallbackTex(195, 128, 180, 0);
-  const fallbackNormTex = makeFallbackTex(128, 128, 255, 255);
-
-  const mat = new THREE.ShaderMaterial({
-    name: opts.name || (isSoft ? 'hairCardSoft' : 'hairCardCore'),
-    side: THREE.DoubleSide,
-    transparent: isSoft,
-    depthWrite: !isSoft,
-    polygonOffset: isBeard,
-    polygonOffsetFactor: isBeard ? -1 : 0,
-    polygonOffsetUnits: isBeard ? -1 : 0,
-    userData: { isSculptedHairCard: !isSoft },
-    uniforms: {
-      uColorTex: { value: fallbackColorTex },
-      uNormalTex: { value: fallbackNormTex },
-      uColor: { value: new THREE.Color('#4a382c') },
-      uGray: { value: 0.0 },
-      uKeyDir: { value: new THREE.Vector3(0.55, 0.52, 0.65).normalize() },
-      uAlphaTest: { value: isSoft ? 0.02 : (isBeard ? 0.28 : 0.40) },
-      uOpacity: { value: isSoft ? (isBeard ? 0.85 : 0.90) : 1.0 },
-      uIsSoft: { value: isSoft ? 1.0 : 0.0 },
-      uIsBeard: { value: isBeard ? 1.0 : 0.0 },
-      uRootDarken: { value: isBeard ? 0.85 : 0.76 },
-      uSheen: { value: isBeard ? 0.22 : 0.50 },
-      uTRTGain: { value: isBeard ? 0.22 : 0.46 },
-      uTTGain: { value: isBeard ? 0.16 : 0.38 },
-      uAlphaScale: { value: 1.0 },
-    },
-    vertexShader: /* glsl */ `
-      attribute vec3 aTangent;
-      attribute float aRootTip;
-
-      varying vec2 vUv;
-      varying vec3 vWorldPos;
-      varying vec3 vWorldNorm;
-      varying vec3 vWorldTan;
-      varying float vRootTip;
-
-      void main() {
-        vUv = uv;
-        vRootTip = aRootTip;
-        vec4 wp = modelMatrix * vec4(position, 1.0);
-        vWorldPos = wp.xyz;
-        mat3 nMat = mat3(modelMatrix);
-        vWorldNorm = normalize(nMat * normal);
-        vWorldTan = normalize(nMat * aTangent);
-        gl_Position = projectionMatrix * viewMatrix * wp;
-      }
-    `,
-    fragmentShader: /* glsl */ `
-      uniform sampler2D uColorTex;
-      uniform sampler2D uNormalTex;
-      uniform vec3 uColor;
-      uniform float uGray;
-      uniform vec3 uKeyDir;
-      uniform float uAlphaTest;
-      uniform float uOpacity;
-      uniform float uIsSoft;
-      uniform float uIsBeard;
-      uniform float uRootDarken;
-      uniform float uSheen;
-      uniform float uTRTGain;
-      uniform float uTTGain;
-      uniform float uAlphaScale;
-
-      varying vec2 vUv;
-      varying vec3 vWorldPos;
-      varying vec3 vWorldNorm;
-      varying vec3 vWorldTan;
-      varying float vRootTip;
-
-      float gauss(float x, float sigma) {
-        float s = max(sigma, 0.02);
-        float z = x / s;
-        return exp(-0.5 * z * z);
-      }
-
-      void main() {
-        vec4 tex = texture2D(uColorTex, vUv);
-        float a = tex.a * uAlphaScale;
-        if (uIsSoft > 0.5) {
-          // Soft feathered edge pass covers translucent strands below core cutoff
-          float softA = clamp(a * uOpacity, 0.0, 1.0);
-          if (softA < uAlphaTest) discard;
-          if (a > 0.72) discard; // avoid double-brightening fully opaque interior pixels
-        } else {
-          if (a < uAlphaTest) discard;
-        }
-
-        // Normalized recolorable luminance (R), high-pass strand variation (G), AO hint (B)
-        float lum = clamp(tex.r, 0.28, 1.0);
-        float strandVar = (tex.g - 0.5);
-        float texAO = mix(0.80, 1.08, tex.b);
-        float rootAO = mix(uRootDarken, 1.0, smoothstep(0.0, 0.58, vRootTip));
-
-        // Base color with subtle melanin variation along strands
-        float lumMod = mix(uIsBeard > 0.5 ? 0.92 : 0.86, 1.34, lum) * (1.0 + strandVar * 0.24);
-        vec3 baseCol = uColor * lumMod * texAO * rootAO;
-
-        // Smooth natural silvering (avoids harsh high-contrast stippling on graying styles)
-        float graySeed = clamp(0.5 + strandVar * 0.85, 0.0, 1.0);
-        float graySoft = smoothstep(uGray + 0.42, uGray - 0.42, graySeed);
-        float grayAmt = uGray < 0.01 ? 0.0 : clamp(mix(uGray, graySoft, 0.35) * smoothstep(0.0, 0.08, uGray), 0.0, 0.94);
-        vec3 silverCol = vec3(0.52, 0.53, 0.56) * mix(0.84, 1.18, lum) * texAO * mix(0.82, 1.02, vRootTip);
-        vec3 albedo = mix(baseCol, silverCol, grayAmt);
-
-        // Two-sided normal + artist tangent-space normal map perturbation
-        vec3 N = normalize(vWorldNorm);
-        if (!gl_FrontFacing) N = -N;
-        vec3 T = normalize(vWorldTan - N * dot(vWorldTan, N));
-        vec3 B = normalize(cross(N, T));
-        vec3 nMap = texture2D(uNormalTex, vUv).rgb * 2.0 - 1.0;
-        vec3 Np = normalize(N + B * (nMap.x * 0.42) + T * (nMap.y * 0.18));
-
-        vec3 V = normalize(cameraPosition - vWorldPos);
-        vec3 L = normalize(uKeyDir);
-        vec3 rimL = normalize(vec3(-L.x * 0.85, 0.42, -0.78));
-
-        // Marschner dual-lobe highlights following baked UV flow tangent T
-        float sinTL = clamp(dot(T, L), -1.0, 1.0);
-        float sinTV = clamp(dot(T, V), -1.0, 1.0);
-        float sinTH = sinTL + sinTV;
-        vec3 Lp = L - T * sinTL;
-        vec3 Vp = V - T * sinTV;
-        float lpLen = length(Lp);
-        float vpLen = length(Vp);
-        float cosPhi = (lpLen > 1e-4 && vpLen > 1e-4) ? clamp(dot(Lp / lpLen, Vp / vpLen), -1.0, 1.0) : 0.0;
-
-        float NdotL = dot(Np, L);
-        float wrap = clamp((NdotL + 0.58) / 1.58, 0.0, 1.0);
-        float hemi = 0.5 + 0.5 * Np.y;
-        float specRootGate = smoothstep(0.05, 0.35, vRootTip);
-        float crownGate = uIsBeard > 0.5 ? 0.62 : (0.35 + 0.65 * smoothstep(-0.28, 0.68, N.y));
-
-        // Primary R cuticle glint (tight white-warm specular band)
-        float longR = gauss(sinTH - 2.0 * (-0.06), 0.125);
-        float fresR = 0.35 + 0.65 * pow(1.0 - max(0.0, dot(Np, V)), 2.2);
-        float specR = longR * (0.30 + 0.70 * max(0.0, 0.5 + 0.5 * cosPhi)) * fresR * uSheen * (0.25 + 0.75 * wrap) * crownGate * specRootGate;
-        vec3 colR = mix(vec3(0.95, 0.92, 0.89), albedo * 1.65 + vec3(0.05), uIsBeard > 0.5 ? 0.50 : 0.32);
-
-        // Secondary TRT melanin-tinted glint
-        float longTRT = gauss(sinTH - 2.0 * 0.09, 0.24);
-        float specTRT = longTRT * (0.24 + 0.76 * max(0.0, cosPhi)) * uTRTGain * (0.25 + 0.75 * wrap) * crownGate * specRootGate;
-        vec3 colTRT = clamp(pow(max(albedo, vec3(0.012)), vec3(0.84)) * vec3(1.55, 1.30, 1.08), vec3(0.0), vec3(1.5));
-
-        // Forward-scattering TT backlit halo
-        float backAlignKey = pow(clamp(-dot(L, V), 0.0, 1.0), 2.2);
-        float backAlignRim = pow(clamp(-dot(rimL, V), 0.0, 1.0), 1.8) * max(0.0, 0.55 - N.z * 0.45);
-        float fresRim = pow(1.0 - max(0.0, dot(N, V)), 2.6);
-        float lobeTT = (backAlignKey * 0.72 + backAlignRim * 0.55 + fresRim * 0.25) * uTTGain * (0.35 + 0.65 * vRootTip);
-        vec3 colTT = pow(max(albedo, vec3(0.015)), vec3(0.68)) * vec3(1.15, 0.98, 0.84);
-
-        vec3 ambCol = mix(vec3(0.24, 0.23, 0.25), vec3(0.44, 0.42, 0.46), hemi);
-        vec3 color = albedo * (ambCol + wrap * vec3(1.10, 1.06, 1.02) * 1.18);
-        color += colR * specR * (uIsBeard > 0.5 ? 0.22 : 0.36);
-        color += colTRT * specTRT * (uIsBeard > 0.5 ? 0.20 : 0.32);
-        color += colTT * lobeTT * (uIsBeard > 0.5 ? 0.12 : 0.22);
-        color = color / (1.0 + color * 0.16);
-
-        float outA = uIsSoft > 0.5 ? clamp(a * uOpacity, 0.0, 1.0) : 1.0;
-        gl_FragColor = vec4(color, outA);
-        #include <tonemapping_fragment>
-        #include <colorspace_fragment>
-      }
-    `,
-  });
-
-  return mat;
 }
 
 // ---------------------------------------------------------------------------
@@ -468,49 +283,6 @@ function makeStrandMaterial(opts = {}) {
   return mat;
 }
 
-// ---------------------------------------------------------------------------
-// Binary AHR1 parser for sculpted MakeHuman->GNM hair/beard meshes
-// ---------------------------------------------------------------------------
-function parseHairBin(buf) {
-  const dv = new DataView(buf);
-  const magic = String.fromCharCode(dv.getUint8(0), dv.getUint8(1), dv.getUint8(2), dv.getUint8(3));
-  if (magic !== 'AHR1') throw new Error(`Invalid hair binary magic: ${magic}`);
-  const numVerts = dv.getUint32(4, true);
-  const numIndices = dv.getUint32(8, true);
-
-  let off = 16;
-  const take = (byteLen, Ctor, count) => {
-    const view = new Ctor(buf, off, count);
-    off += byteLen;
-    const rem = off % 4;
-    if (rem) off += 4 - rem;
-    return view;
-  };
-
-  const restPos = new Float32Array(take(numVerts * 12, Float32Array, numVerts * 3));
-  const normals = new Float32Array(take(numVerts * 12, Float32Array, numVerts * 3));
-  const tangents = new Float32Array(take(numVerts * 12, Float32Array, numVerts * 3));
-  const uvs = new Float32Array(take(numVerts * 8, Float32Array, numVerts * 2));
-  const bindIdx = new Uint16Array(take(numVerts * 6, Uint16Array, numVerts * 3));
-  const bindW = new Uint8Array(take(numVerts * 3, Uint8Array, numVerts * 3));
-  const rootTipU8 = new Uint8Array(take(numVerts, Uint8Array, numVerts));
-  const indices = new Uint32Array(take(numIndices * 4, Uint32Array, numIndices));
-
-  const rootTip = new Float32Array(numVerts);
-  for (let i = 0; i < numVerts; i++) rootTip[i] = rootTipU8[i] / 255.0;
-
-  const geom = new THREE.BufferGeometry();
-  geom.setAttribute('position', new THREE.BufferAttribute(new Float32Array(restPos), 3));
-  geom.setAttribute('normal', new THREE.BufferAttribute(normals, 3));
-  geom.setAttribute('aTangent', new THREE.BufferAttribute(tangents, 3));
-  geom.setAttribute('uv', new THREE.BufferAttribute(uvs, 2));
-  geom.setAttribute('aRootTip', new THREE.BufferAttribute(rootTip, 1));
-  geom.setIndex(new THREE.BufferAttribute(indices, 1));
-  geom.computeBoundingSphere();
-
-  return { geom, restPos, bindIdx, bindW, numVerts };
-}
-
 function dedupeSequential(indices) {
   const out = [];
   for (let i = 0; i < indices.length; i++) {
@@ -636,39 +408,26 @@ export function createHairSystem(argA, argB) {
   group.name = 'hairSystem';
 
   // Head-attached sub-group driven purely by GPU matrix copy (0 ms CPU per frame!)
-  const headAttachedGroup = new THREE.Group();
-  headAttachedGroup.name = 'hairHeadAttached';
-  headAttachedGroup.matrixAutoUpdate = false;
-  group.add(headAttachedGroup);
-
   const scalpHair = createGroomHair();
-  group.add(scalpHair.group);
-
-  // Two-pass beard-card materials
-  const beardCoreMat = makeHairCardMaterial({ name: 'beardCardsCore', blendPass: 'cutout', isBeard: true });
-  const beardSoftMat = makeHairCardMaterial({ name: 'beardCardsSoft', blendPass: 'soft', isBeard: true });
+  const beardHair = createGroomHair({ beard: true });
+  group.add(scalpHair.group, beardHair.group);
 
   // Approved strand materials for eyebrows & eyelashes
   const browMat = makeStrandMaterial({
-    name: 'browStrandsSoft', opacity: 0.86, rootDarken: 0.68, rootFade: 0.10,
+    name: 'browStrandsSoft', opacity: 0.74, rootDarken: 0.80, rootFade: 0.10,
     tipFadeStart: 0.55, tipFadeStrength: 0.92, sheen: 0.18, trtGain: 0.22, ttGain: 0.12,
-    minPxWidth: 0.92, minCovScale: 0.56, diffuseGain: 0.84, ambientGain: 0.84, colorJitter: 0.24,
+    minPxWidth: 0.90, minCovScale: 0.30, diffuseGain: 0.84, ambientGain: 0.84, colorJitter: 0.24,
   });
   const lashMat = makeStrandMaterial({
-    name: 'lashStrandsSoft', opacity: 0.96, rootDarken: 0.85, rootFade: 0.04,
+    name: 'lashStrandsSoft', opacity: 0.60, rootDarken: 0.85, rootFade: 0.04,
     tipFadeStart: 0.58, tipFadeStrength: 0.86, sheen: 0.20, trtGain: 0.14, ttGain: 0.08,
-    minPxWidth: 1.00, minCovScale: 0.72, diffuseGain: 0.72, ambientGain: 0.68, colorJitter: 0.14,
+    minPxWidth: 0.90, minCovScale: 0.34, diffuseGain: 0.72, ambientGain: 0.68, colorJitter: 0.14,
     isLash: true,
   });
 
-  // Asset cache for the beard meshes
-  const texLoader = new THREE.TextureLoader();
-  const beardAssets = new Map(); // id -> { meta, parsed, colorTex, normalTex, coreMesh, softMesh }
   let lastDeformVersion = -1;
-  let currentBeardStyle = null;
   let currentBrowKey = '';
   let currentLashLength = null;
-  let lastModel = null;
   let ready = false;
 
   // Scratch vectors & matrices
@@ -681,7 +440,6 @@ export function createHairSystem(argA, argB) {
   const surfNorm = new THREE.Vector3();
   const flowDir = new THREE.Vector3();
   const headQuat = new THREE.Quaternion();
-  const headMatInv = new THREE.Matrix4();
   const upVec = new THREE.Vector3(0, 1, 0);
   const fwdVec = new THREE.Vector3(0, 0, 1);
   const rightVec = new THREE.Vector3(1, 0, 0);
@@ -696,143 +454,18 @@ export function createHairSystem(argA, argB) {
   const tmpEyeL2 = new THREE.Vector3();
   const tmpEyeR2 = new THREE.Vector3();
 
-  // Preload all beard binaries + textures asynchronously once on startup
-  function loadTex(url, isColor) {
-    return new Promise((resolve) => {
-      texLoader.load(
-        url,
-        (tex) => {
-          tex.colorSpace = isColor ? THREE.NoColorSpace : THREE.NoColorSpace;
-          tex.flipY = true;
-          tex.wrapS = THREE.ClampToEdgeWrapping;
-          tex.wrapT = THREE.ClampToEdgeWrapping;
-          tex.generateMipmaps = true;
-          tex.minFilter = THREE.LinearMipmapLinearFilter;
-          tex.magFilter = THREE.LinearFilter;
-          tex.needsUpdate = true;
-          resolve(tex);
-        },
-        undefined,
-        () => resolve(null)
-      );
-    });
-  }
-
-  async function loadBeard(entry) {
-    const base = './assets/hair/';
-    const [buf, colorTex, normalTex] = await Promise.all([
-      fetch(base + entry.bin).then((r) => {
-        if (!r.ok) throw new Error(`HTTP ${r.status} for ${entry.bin}`);
-        return r.arrayBuffer();
-      }),
-      loadTex(base + entry.colorMap, true),
-      loadTex(base + entry.normalMap, false),
-    ]);
-    const parsed = parseHairBin(buf);
-
-    // Clone materials per asset so each style keeps its own cached texture maps without rebinding
-    const coreMat = beardCoreMat.clone();
-    const softMat = beardSoftMat.clone();
-    coreMat.userData = { isSculptedHairCard: true };
-    softMat.userData = { isSculptedHairCard: false };
-    coreMat.uniforms = THREE.UniformsUtils.clone(beardCoreMat.uniforms);
-    softMat.uniforms = THREE.UniformsUtils.clone(beardSoftMat.uniforms);
-    if (colorTex) {
-      coreMat.uniforms.uColorTex.value = colorTex;
-      softMat.uniforms.uColorTex.value = colorTex;
-    }
-    if (normalTex) {
-      coreMat.uniforms.uNormalTex.value = normalTex;
-      softMat.uniforms.uNormalTex.value = normalTex;
-    }
-
-    const coreMesh = new THREE.Mesh(parsed.geom, coreMat);
-    coreMesh.name = 'beardCardsCore';
-    coreMesh.castShadow = false;
-    coreMesh.receiveShadow = false;
-    coreMesh.renderOrder = 2;
-    coreMesh.visible = false;
-    coreMesh.userData = {
-      isSculptedHairCard: true,
-      exportColorMap: colorTex?.image || null,
-      assetId: entry.id,
-    };
-
-    const softMesh = new THREE.Mesh(parsed.geom, softMat);
-    softMesh.name = 'beardCardsSoft';
-    softMesh.castShadow = false;
-    softMesh.receiveShadow = false;
-    softMesh.renderOrder = 3;
-    softMesh.visible = false;
-    softMesh.userData = { exportSkip: true, assetId: entry.id };
-
-    headAttachedGroup.add(coreMesh);
-    headAttachedGroup.add(softMesh);
-
-    return { meta: entry, parsed, colorTex, normalTex, coreMat, softMat, coreMesh, softMesh, lastSkinnedVer: -1 };
-  }
-
   const readyPromise = (async () => {
     try {
       const resp = await fetch('./assets/hair/manifest.json');
       if (!resp.ok) throw new Error(`manifest HTTP ${resp.status}`);
       const manifest = await resp.json();
-      await Promise.all([
-        scalpHair.start(manifest),
-        ...(manifest.beards || []).map(async (e) => beardAssets.set(e.id, await loadBeard(e))),
-      ]);
-      ready = true;
-      applyActiveVisibility();
-      if (lastModel) {
-        lastDeformVersion = -1; // force initial skinning snap once assets finish loading
-      }
+      scalpHair.start(manifest);
+      beardHair.start(manifest);
     } catch (err) {
       console.error('[HairSystem] Failed to load hair assets:', err);
-      ready = true;
     }
+    ready = true;
   })();
-
-  function applyActiveVisibility() {
-    for (const [id, rec] of beardAssets.entries()) {
-      const vis = id === currentBeardStyle;
-      rec.coreMesh.visible = vis;
-      rec.softMesh.visible = vis;
-    }
-  }
-
-  // Apply sparse k=3 GNM canonical skin deltas in head-local rest space (<0.25 ms!)
-  function skinRecordToModel(rec, origPos, basePos, headMatInvArr) {
-    const { geom, restPos, bindIdx, bindW, numVerts } = rec.parsed;
-    const posArr = geom.attributes.position.array;
-    const m = headMatInvArr;
-
-    // Cache inverse-transformed canonical vertex deltas lazily? Direct loop is tiny (~500-4800 verts)
-    for (let i = 0; i < numVerts; i++) {
-      const i3 = i * 3;
-      let dx = 0, dy = 0, dz = 0;
-      let wSum = 0;
-      for (let k = 0; k < 3; k++) {
-        const w = bindW[i3 + k];
-        if (w === 0) continue;
-        const o3 = bindIdx[i3 + k] * 3;
-        const wx = origPos[o3], wy = origPos[o3 + 1], wz = origPos[o3 + 2];
-        // Transform posed world GNM vertex back into head-local rest space
-        const lx = m[0] * wx + m[4] * wy + m[8] * wz + m[12];
-        const ly = m[1] * wx + m[5] * wy + m[9] * wz + m[13];
-        const lz = m[2] * wx + m[6] * wy + m[10] * wz + m[14];
-        dx += (lx - basePos[o3]) * w;
-        dy += (ly - basePos[o3 + 1]) * w;
-        dz += (lz - basePos[o3 + 2]) * w;
-        wSum += w;
-      }
-      const invW = wSum > 0 ? 1.0 / wSum : 0;
-      posArr[i3] = restPos[i3] + dx * invW;
-      posArr[i3 + 1] = restPos[i3 + 1] + dy * invW;
-      posArr[i3 + 2] = restPos[i3 + 2] + dz * invW;
-    }
-    geom.attributes.position.needsUpdate = true;
-    geom.computeBoundingSphere();
-  }
 
   // ---------------------------------------------------------------------------
   // Kept: Approved 520 feathered eyebrow strands
@@ -853,13 +486,13 @@ export function createHairSystem(argA, argB) {
       if (len < 2) continue;
       for (let i = 0; i < BROW_COUNT_PER_SIDE; i++) {
         const r = rng();
-        const u = clamp(Math.pow((i + r * 0.85) / BROW_COUNT_PER_SIDE, 1.05), 0.0, 0.99);
+        const u = 0.93 * clamp(Math.pow((i + r * 0.85) / BROW_COUNT_PER_SIDE, 1.22), 0.0, 1.0); // sparser towards the temple
         const vJitter = clamp((rng() + rng() - 1.0) * 1.15, -1.0, 1.0);
         browStrokes.push({
           sideIdx, u, vJitter,
-          rLen: 0.78 + rng() * 0.46,
-          width: mixNum(0.00018, 0.00032, rng()),
-          rTilt: (rng() - 0.5) * 0.18,
+          rLen: 0.7 + rng() * 0.8,
+          width: mixNum(0.00008, 0.00019, rng()),
+          rTilt: (rng() + rng() - 1) * 0.42,
           rand: rng(),
           tipAO: mixNum(0.76, 1.0, Math.abs(vJitter) * 0.35 + rng() * 0.65),
         });
@@ -882,6 +515,7 @@ export function createHairSystem(argA, argB) {
   function updateBrows(origPos, origNorm, style, thickness, headMatrix, shape = [0, 0, 0], line = null, bind = null) {
     const browMesh = browMeshRef.mesh;
     if (!browMesh || browStrokes.length === 0) return;
+    if (!browMesh.visible) return;
     headQuat.setFromRotationMatrix(headMatrix);
     upDir.copy(upVec).applyQuaternion(headQuat).normalize();
 
@@ -958,11 +592,11 @@ export function createHairSystem(argA, argB) {
       const u = st.u;
       sampleSplinePolyline(pts, norms, u, pRoot, nRoot, arcTan);
 
-      const bandEnv = smoothstep(0.0, 0.16, u) * (1.0 - smoothstep(0.46, 1.0, u) * 0.80);
+      const bandEnv = smoothstep(0.0, 0.16, u) * (1.0 - smoothstep(0.46, 1.0, u) * 0.52);
       const k = line ? Math.min(line.length - 2, Math.floor(u * (line.length - 1))) : 0;
       const halfBand = thickMul * (line
         ? 0.00085 * mixNum(line[k][2], line[k + 1][2], u * (line.length - 1) - k)
-        : 0.0029 * Math.max(0.20, bandEnv));
+        : 0.0036 * Math.max(0.42, bandEnv));
       const archLift = style === 'arched' ? Math.sin(u * Math.PI) * 0.0034 * smoothstep(0.10, 0.88, u) : 0.0;
 
       tmpA.crossVectors(nRoot, arcTan);
@@ -980,7 +614,7 @@ export function createHairSystem(argA, argB) {
       const outWeight = mixNum(0.32, 1.0, smoothstep(0.0, 0.28, u));
       flowDir.copy(arcTan).multiplyScalar(outWeight).addScaledVector(tmpA, upWeight).normalize();
 
-      const strokeLen = 0.0056 * mixNum(0.68, 1.0, smoothstep(0.0, 0.22, u)) * (1.0 - smoothstep(0.62, 1.0, u) * 0.28) * st.rLen * (style === 'thick' ? 1.16 : 1.0);
+      const strokeLen = 0.0066 * mixNum(0.68, 1.0, smoothstep(0.0, 0.22, u)) * (1.0 - smoothstep(0.62, 1.0, u) * 0.28) * st.rLen * (style === 'thick' ? 1.16 : 1.0);
       const vBase = c * BROW_VERTS;
 
       for (let s = 0; s <= BROW_SEGMENTS; s++) {
@@ -1029,13 +663,13 @@ export function createHairSystem(argA, argB) {
         const uBase = uStart + (i / Math.max(1, g.count - 1)) * (uEnd - uStart);
         const u = clamp(uBase + (rng() - 0.5) * 0.010, uStart - 0.01, uEnd + 0.01);
         const clumpPos = u * numClumps;
-        const clumpBias = (Math.floor(clumpPos) + 0.5 - clumpPos) * 0.14;
+        const clumpBias = (Math.floor(clumpPos) + 0.5 - clumpPos) * 0.22;
         lashStrokes.push({
           gi, u, upper: g.upper, signX: g.signX,
-          rLen: 0.84 + rng() * 0.32,
-          rSweep: (rng() - 0.5) * 0.10 + clumpBias,
+          rLen: (g.upper ? 0.62 : 0.45) + rng() * 0.5,
+          rSweep: (rng() - 0.5) * 0.34 + clumpBias * 2.0,
           rCurl: 0.84 + rng() * 0.34,
-          width: g.upper ? mixNum(0.00012, 0.00020, rng()) : mixNum(0.00010, 0.00016, rng()),
+          width: g.upper ? mixNum(0.00007, 0.00012, rng()) : mixNum(0.00005, 0.00008, rng()),
           rand: rng(),
           tipAO: mixNum(0.88, 1.0, rng()),
         });
@@ -1135,8 +769,8 @@ export function createHairSystem(argA, argB) {
 
       const blink = isLeft ? blinkL : blinkR;
       const lenShape = ls.upper
-        ? 0.0040 + Math.sin(ls.u * Math.PI * 0.90) * 0.0028 + ls.u * 0.0018
-        : 0.0022 + Math.sin(ls.u * Math.PI) * 0.0014;
+        ? 0.0050 + Math.sin(ls.u * Math.PI * 0.90) * 0.0028 + ls.u * 0.0020
+        : 0.0034 + Math.sin(ls.u * Math.PI) * 0.0018 + ls.u * 0.0008;
       const stepLen = (length * lenShape * ls.rLen) / LASH_SEGMENTS;
       const outSweep = ls.signX * (mixNum(-0.16, 0.72, ls.u) + ls.rSweep);
       const vBase = c * LASH_VERTS;
@@ -1177,7 +811,6 @@ export function createHairSystem(argA, argB) {
   // ---------------------------------------------------------------------------
   function update(hairState, gnmModel, keyLightDir, lights) {
     if (!gnmModel) return;
-    lastModel = gnmModel;
 
     const style = hairState?.style ?? 'shortTextured';
     const hairColorHex = hairState?.color ?? '#4a382c';
@@ -1192,14 +825,7 @@ export function createHairSystem(argA, argB) {
     const beardColorHex = hairState?.beardColor ?? hairColorHex;
     const beardDensity = clamp(hairState?.beardDensity ?? 1.0, 0.35, 1.5);
 
-    const styleChanged = beardStyle !== currentBeardStyle;
-    currentBeardStyle = beardStyle;
-    if (styleChanged) applyActiveVisibility();
-
-    // Update GPU head matrix (0.00 ms CPU per frame!)
     const headMatrix = gnmModel.getHeadMatrix();
-    headAttachedGroup.matrix.copy(headMatrix);
-    headAttachedGroup.matrixWorldNeedsUpdate = true;
 
     // Resolve key light direction
     let hasKey = false;
@@ -1211,21 +837,12 @@ export function createHairSystem(argA, argB) {
 
     scalpHair.update({ style, color: hairColorHex, gray, density }, gnmModel, lights);
 
-    const activeBeard = beardAssets.get(beardStyle);
-    if (activeBeard) {
-      const bScale = mixNum(0.65, 1.25, clamp((beardDensity - 0.35) / 1.15, 0, 1));
-      for (const m of [activeBeard.coreMat, activeBeard.softMat]) {
-        m.uniforms.uColor.value.set(beardColorHex);
-        m.uniforms.uGray.value = Math.min(1, gray * 1.08);
-        m.uniforms.uAlphaScale.value = bScale;
-        if (hasKey) m.uniforms.uKeyDir.value.copy(tmpKeyDir);
-      }
-    }
+    beardHair.update({ style: beardStyle, color: beardColorHex, gray: Math.min(1, gray * 1.08), density: beardDensity }, gnmModel, lights);
 
     // Sync brow & lash materials
-    browMat.uniforms.uColor.value.set(browColorHex).multiplyScalar(0.84);
+    browMat.uniforms.uColor.value.set(browColorHex);
     browMat.uniforms.uGray.value = gray * 0.72;
-    lashMat.uniforms.uColor.value.set(hairColorHex).lerp(tmpLashBase, 0.76);
+    lashMat.uniforms.uColor.value.set(hairColorHex).lerp(tmpLashBase, 0.6);
     lashMat.uniforms.uGray.value = 0.0;
     if (hasKey) {
       browMat.uniforms.uKeyDir.value.copy(tmpKeyDir);
@@ -1234,19 +851,10 @@ export function createHairSystem(argA, argB) {
 
     const origPos = gnmModel.getDeformedOrigVertices();
     const origNorm = gnmModel.getDeformedOrigNormals();
-    const basePos = gnmModel.getBaseOrigVertices?.() || null;
     const deformVersion = gnmModel.getDeformVersion ? gnmModel.getDeformVersion() : -1;
     const meshDeformed = deformVersion !== lastDeformVersion;
     const nextBrowKey = `${browStyle}_${browThickness.toFixed(2)}_${browShape.join()}_${browLine}`;
     const browKeyChanged = nextBrowKey !== currentBrowKey;
-
-    // Sparse k=3 canonical skin deformation ONLY when active mesh is dirty
-    if (ready && basePos && activeBeard && activeBeard.lastSkinnedVer !== deformVersion) {
-      headMatInv.copy(headMatrix).invert();
-      const invArr = headMatInv.elements;
-      skinRecordToModel(activeBeard, origPos, basePos, invArr);
-      activeBeard.lastSkinnedVer = deformVersion;
-    }
 
     if (meshDeformed || browKeyChanged) {
       updateBrows(origPos, origNorm, browStyle, browThickness, headMatrix, browShape, browLine, gnmModel.bindSkinPoint);
@@ -1263,18 +871,9 @@ export function createHairSystem(argA, argB) {
 
   function dispose() {
     scalpHair.dispose();
-    for (const rec of beardAssets.values()) {
-      rec.parsed.geom.dispose();
-      rec.coreMat.dispose();
-      rec.softMat.dispose();
-      rec.colorTex?.dispose();
-      rec.normalTex?.dispose();
-    }
-    beardAssets.clear();
+    beardHair.dispose();
     browMeshRef.mesh?.geometry.dispose();
     lashMeshRef.mesh?.geometry.dispose();
-    beardCoreMat.dispose();
-    beardSoftMat.dispose();
     browMat.dispose();
     lashMat.dispose();
   }
@@ -1284,7 +883,7 @@ export function createHairSystem(argA, argB) {
     update,
     dispose,
     // Resolves when the assets in use can be drawn (await it after changing hairstyle)
-    waitForReady: () => readyPromise.then(() => scalpHair.ready()),
+    waitForReady: () => readyPromise.then(async () => (await Promise.all([scalpHair.ready(), beardHair.ready()])).every(Boolean)),
     scalpHair,
     isReady: () => ready,
   };

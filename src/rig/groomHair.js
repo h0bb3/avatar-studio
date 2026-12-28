@@ -210,7 +210,7 @@ const FRAG = /* glsl */ `
   void main() {
     vec4 tex = texture2D(uAtlas, vUv);
     float a = clamp((tex.a - 0.42) * 1.9 + 0.5, 0.0, 1.0);
-    a = mix(a, min(1.0, tex.a * 1.5), uBuzz) * uCover;
+    a = mix(a, min(1.0, tex.a * 1.5), step(0.9, uBuzz)) * uCover;
     if (a < uCut) discard;
 
     float v = vUv.y;
@@ -224,7 +224,7 @@ const FRAG = /* glsl */ `
     // Graying turns whole hairs white, more of them the further the slider goes
     float turned = smoothstep(hairRnd * 0.80, hairRnd * 0.80 + 0.25, uGray);
     turned = mix(uGray * sqrt(uGray), turned, 0.35) * smoothstep(0.0, 0.05, uGray);
-    vec3 white = vec3(0.30, 0.305, 0.32) * mix(0.80, 1.14, id);
+    vec3 white = vec3(0.40, 0.395, 0.39) * mix(0.80, 1.14, id);
     base = mix(base, white, turned * 0.96);
     // Light bounces between fibres: pale hair scatters more and looks less saturated than one hair
     float lum = dot(base, vec3(0.30, 0.59, 0.11));
@@ -258,7 +258,7 @@ const FRAG = /* glsl */ `
       float r = lobe(h + 0.045, 0.125) * front * (0.35 + 0.65 * phi);
       float trt = lobe(h - 0.075, 0.17) * front * phi;
       float tt = lobe(h - 0.02, 0.22) * pow(1.0 - phi, 2.0);
-      vec3 spec = vec3(0.011) * r + base * (0.045 * trt) + pow(max(base, vec3(0.004)), vec3(0.75)) * (0.085 * tt);
+      vec3 spec = vec3(0.011) * r + base * (0.045 * trt) + pow(max(base, vec3(0.004)), vec3(0.75)) * (0.045 * tt);
       col += E * (diff + spec * cosL * gloss);
     }
 
@@ -320,7 +320,7 @@ function octDecode(src, o, out, w) {
 
 const ROOT_REACH = 0.025; // metres of hair over which a root's own movement dies out
 
-function parseGroom(buf) {
+function parseGroom(buf, reach) {
   const dv = new DataView(buf);
   if (String.fromCharCode(...new Uint8Array(buf, 0, 4)) !== 'AGR1') throw new Error('Not a hair groom');
   const n = dv.getUint32(4, true), k = dv.getUint32(8, true), m = n * k;
@@ -363,7 +363,7 @@ function parseGroom(buf) {
         const o = i * 2 + e, o4 = o * 4;
         aSide[o4] = s3[0]; aSide[o4 + 1] = s3[1]; aSide[o4 + 2] = s3[2]; aSide[o4 + 3] = e ? 127 : -127;
         aNrm[o4] = n3[0]; aNrm[o4 + 1] = n3[1]; aNrm[o4 + 2] = n3[2]; aNrm[o4 + 3] = rnd;
-        aTan[o4] = tx * tl; aTan[o4 + 1] = ty * tl; aTan[o4 + 2] = tz * tl; aTan[o4 + 3] = 127 * Math.exp(-s / ROOT_REACH);
+        aTan[o4] = tx * tl; aTan[o4 + 1] = ty * tl; aTan[o4 + 2] = tz * tl; aTan[o4 + 3] = 127 * Math.exp(-s / reach);
         aRoot[o * 2] = row.get(rootVert[c]);
         for (let d = 0; d < 4; d++) aVisA[o4 + d] = vis[i * 6 + d];
         aVisB[o4] = vis[i * 6 + 4]; aVisB[o4 + 1] = vis[i * 6 + 5]; aVisB[o4 + 2] = width[i];
@@ -425,9 +425,11 @@ function bindToCage(centers, cage, base) {
   return { idx, wgt };
 }
 
-export function createGroomHair() {
+/** beard: hair that grows from the face. It follows the skin all the way out, and the head all the way down. */
+export function createGroomHair({ beard = false } = {}) {
+  const reach = beard ? Infinity : ROOT_REACH;
   const group = new THREE.Group();
-  group.name = 'scalpHair';
+  group.name = beard ? 'beard' : 'scalpHair';
   const atlas = drawHairAtlas();
   const records = new Map();
   const entries = new Map();
@@ -440,7 +442,7 @@ export function createGroomHair() {
   const shared = {
     uAtlas: { value: atlas },
     uHeadMat: { value: new THREE.Matrix4() },
-    uHeadBase: { value: new THREE.Vector3(0.105, 0.205, 0) },
+    uHeadBase: { value: new THREE.Vector3(...(beard ? [-2, -1, 0] : [0.105, 0.205, 0])) },
     uColor: { value: new THREE.Color('#4a382c') },
     uGray: { value: 0 },
     uCover: { value: 1 },
@@ -452,18 +454,21 @@ export function createGroomHair() {
   };
 
   function makeRecord(entry, buf) {
-    const g = parseGroom(buf);
+    const g = parseGroom(buf, reach);
     const rows = Math.ceil(g.roots.length / ROOT_W);
     const rootTex = new THREE.DataTexture(new Float32Array(ROOT_W * rows * 4), ROOT_W, rows, THREE.RGBAFormat, THREE.FloatType);
     rootTex.needsUpdate = true;
-    const own = { uRoots: { value: rootTex }, uWidth: { value: g.maxWidth }, uBuzz: { value: entry.id === 'buzz' ? 1 : 0 } };
+    const own = { uRoots: { value: rootTex }, uWidth: { value: g.maxWidth }, uBuzz: { value: entry.id === 'buzz' ? 1 : beard ? 0.8 : 0 } };
     const uniforms = { ...shared, ...own };
     const mat = new THREE.ShaderMaterial({
       name: 'hairGroom', uniforms, vertexShader: VERT, fragmentShader: FRAG,
       side: THREE.DoubleSide, alphaToCoverage: true,
+      // Alpha only picks samples: written to the canvas it would let the page shine through thin hair
+      blending: THREE.CustomBlending, blendSrc: THREE.OneFactor, blendDst: THREE.ZeroFactor,
+      blendSrcAlpha: THREE.ZeroFactor, blendDstAlpha: THREE.OneFactor,
     });
     const mesh = new THREE.Mesh(g.geom, mat);
-    mesh.name = 'hairCardsCore';
+    mesh.name = beard ? 'beardCardsCore' : 'hairCardsCore';
     mesh.renderOrder = 2;
     mesh.castShadow = true;
     mesh.visible = false;
@@ -522,7 +527,7 @@ export function createGroomHair() {
         } else {
           s += Math.hypot(centers[p3] - centers[p3 - 3], centers[p3 + 1] - centers[p3 - 2], centers[p3 + 2] - centers[p3 - 1]);
         }
-        const f = Math.exp(-s / ROOT_REACH);
+        const f = Math.exp(-s / reach);
         x += centers[p3] + rx * f; y += centers[p3 + 1] + ry * f; z += centers[p3 + 2] + rz * f;
         const o = p * 6;
         pos[o] = pos[o + 3] = x; pos[o + 1] = pos[o + 4] = y; pos[o + 2] = pos[o + 5] = z;
@@ -593,9 +598,11 @@ export function createGroomHair() {
   /** Static geometry for the GLB: cards spread on the CPU, posed like the shader does. */
   function bakeGeometry({ geom: g, n, k, own }) {
     const { position, aSide, aNrm, aVisB, uv, aVisA, aTan, aRoot } = g.attributes;
-    const cards = Math.min(n, g.drawRange.count / ((k - 1) * 6));
+    // A beard is so dense that every other lock, half as wide again, looks the same
+    const step = beard ? 2 : 1, wider = beard ? 1.5 : 1;
+    const cards = Math.ceil(Math.min(n, g.drawRange.count / ((k - 1) * 6)) / step);
     // Only the cards in use, and every other point of the long ones: a GLB must stay easy to send
-    const rows = Array.from({ length: k }, (_, j) => j).filter((j) => k < 9 || j % 2 === 0 || j === k - 1);
+    const rows = Array.from({ length: k }, (_, j) => j).filter((j) => (k < 9 && !beard) || j % 2 === 0 || j === k - 1);
     const R = rows.length, V = cards * R * 2;
     const outP = new Float32Array(V * 3), outN = new Float32Array(V * 3), outC = new Uint8Array(V * 4), outUv = new Uint16Array(V * 2);
     const H = shared.uHeadMat.value, b = shared.uHeadBase.value, width = own.uWidth.value, move = own.uRoots.value.image.data;
@@ -604,11 +611,11 @@ export function createGroomHair() {
     for (let c = 0; c < cards; c++) {
       for (const j of rows) {
         for (let e = 0; e < 2; e++, w++) {
-          const i = (c * k + j) * 2 + e;
+          const i = (c * step * k + j) * 2 + e;
           p.fromBufferAttribute(position, i);
           const t = clamp01((p.y - b.x) / (b.y - b.x)), head = t * t * (3 - 2 * t);
           p.addScaledVector(q.fromArray(move, aRoot.getX(i) * 4), Math.max(0, aTan.getW(i)));
-          p.add(q.fromBufferAttribute(aSide, i).normalize().multiplyScalar(aSide.getW(i) * 0.5 * aVisB.getZ(i) * width));
+          p.add(q.fromBufferAttribute(aSide, i).normalize().multiplyScalar(aSide.getW(i) * 0.5 * aVisB.getZ(i) * width * wider));
           q.copy(p).applyMatrix4(H);
           p.lerp(q, head).toArray(outP, w * 3);
           nn.fromBufferAttribute(aNrm, i).normalize();
@@ -644,7 +651,7 @@ export function createGroomHair() {
     /** Called with the manifest. */
     start(manifest) {
       cage = Uint16Array.from(manifest.cage);
-      for (const e of manifest.hair) entries.set(e.id, e);
+      for (const e of beard ? manifest.beards : manifest.hair) entries.set(e.id, e);
     },
     /** Waits until the style last asked for is loaded and shown. False: it could not be loaded, the one before is still on. */
     async ready() {

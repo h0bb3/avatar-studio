@@ -1,9 +1,69 @@
 import { bindFrontPoint } from './skinPoint.js';
 import * as THREE from 'three';
 import { GLTFExporter } from 'three/examples/jsm/exporters/GLTFExporter.js';
+import { sparseMorphs } from './sparseMorphs.js';
 import { createSkinMaterial, createBustPedestalMaterial } from '../render/skinShader.js';
-import { createEyeInnerMaterial, createEyeOuterMaterial } from '../render/eyeShader.js';
+import { createEyeInnerMaterial, createEyeOuterMaterial, LID_REACH } from '../render/eyeShader.js';
 import { createTeethGumsMaterial, createTongueMaterial } from '../render/mouthShader.js';
+
+/**
+ * Per skin vertex: x = the wet rim of the eyelid, between the lashes and the eyeball, y = the red corner by the nose.
+ */
+function lidRims(rest, basePos, anchors) {
+  const out = new Float32Array((rest.length / 3) * 2);
+  for (const side of ['left', 'right']) {
+    const eye = anchors.eyeCenters?.[side];
+    const c = eye?.center || eye;
+    const lids = ['upper', 'lower'].map((k) => (anchors.lashes?.[`${k}_${side}`] || []).map((v) => basePos.subarray(v * 3, v * 3 + 3)));
+    if (!c || !lids[0].length) continue;
+    const corner = lids[0][0];
+    const line = lids.flat();
+    for (let i = 0; i < rest.length; i += 3) {
+      const far = (p) => Math.hypot(rest[i] - p[0], rest[i + 1] - p[1], rest[i + 2] - p[2]);
+      const r = far(c);
+      if (r > 0.02) continue;
+      const near = Math.min(...line.map(far));
+      const o = (i / 3) * 2;
+      out[o] = Math.max(out[o], (1 - THREE.MathUtils.smoothstep(r, 0.0150, 0.0161)) * (1 - THREE.MathUtils.smoothstep(near, 0.003, 0.005)));
+      out[o + 1] = Math.max(out[o + 1], 1 - THREE.MathUtils.smoothstep(far(corner), 0.0008, 0.0030));
+    }
+  }
+  return out;
+}
+
+/**
+ * Where creases are drawn: the place on the template, without the small slips of the scans' points along the skin.
+ * The middle column of the forehead sits 1 mm low, which would break every line there.
+ */
+function creasePositions(basePos, meanPos, indices, renderToOrig) {
+  const next = new Map();
+  const join = (a, b) => {
+    if (!next.has(a)) next.set(a, new Set());
+    next.get(a).add(b);
+  };
+  for (let i = 0; i < indices.length; i += 3) {
+    const [a, b, c] = [0, 1, 2].map((k) => renderToOrig[indices[i + k]]);
+    join(a, b); join(b, a); join(b, c); join(c, b); join(c, a); join(a, c);
+  }
+  let way = basePos.map((v, i) => v - meanPos[i]);
+  for (let round = 0; round < 20; round++) {
+    const out = way.slice();
+    for (const [v, near] of next) {
+      for (let a = 0; a < 3; a++) {
+        let sum = 0;
+        for (const n of near) sum += way[n * 3 + a];
+        out[v * 3 + a] = 0.5 * way[v * 3 + a] + (0.5 * sum) / near.size;
+      }
+    }
+    way = out;
+  }
+  const place = new Float32Array(renderToOrig.length * 3);
+  for (let i = 0; i < place.length; i++) {
+    const o = renderToOrig[Math.floor(i / 3)] * 3 + (i % 3);
+    place[i] = meanPos[o] + way[o];
+  }
+  return place;
+}
 
 const ASSET_FILES = [
   { key: 'meta', url: './assets/gnm_meta.json', type: 'json', weight: 0.02 },
@@ -64,100 +124,16 @@ function buildRotationMatrix4(quat, px, py, pz, outMat) {
   return outMat;
 }
 
-function sampleSkinToneExport(tone, undertone) {
-  const stops = [
-    [0.0, new THREE.Color('#f2ddd3')],
-    [0.2, new THREE.Color('#e6c0aa')],
-    [0.4, new THREE.Color('#d09f80')],
-    [0.6, new THREE.Color('#af7a57')],
-    [0.8, new THREE.Color('#7a4d34')],
-    [1.0, new THREE.Color('#45291c')],
-  ];
-  const t = clamp(tone ?? 0.36, 0, 1);
-  let i = 0;
-  while (i < stops.length - 2 && t > stops[i + 1][0]) i++;
-  const [t0, c0] = stops[i];
-  const [t1, c1] = stops[i + 1];
-  const f = clamp((t - t0) / (t1 - t0), 0, 1);
-  const out = c0.clone().lerp(c1, f);
-  if (undertone === 'warm') {
-    out.r *= 1.055; out.g *= 1.01; out.b *= 0.89;
-  } else if (undertone === 'cool') {
-    out.r *= 1.01; out.g *= 0.965; out.b *= 1.07;
-  } else if (undertone === 'olive') {
-    out.r *= 0.96; out.g *= 1.035; out.b *= 0.885;
-  }
-  out.r = clamp(out.r, 0.01, 1.0);
-  out.g = clamp(out.g, 0.01, 1.0);
-  out.b = clamp(out.b, 0.01, 1.0);
-  return out;
-}
-
 function linearToSRGBByte(v) {
   const c = clamp(v, 0, 1);
   const s = c <= 0.0031308 ? c * 12.92 : 1.055 * Math.pow(c, 1 / 2.4) - 0.055;
   return clamp(Math.round(s * 255), 0, 255);
 }
 
-function srgbByteToLinear(b) {
-  const c = clamp(b / 255, 0, 1);
-  return c <= 0.04045 ? c / 12.92 : Math.pow((c + 0.055) / 1.055, 2.4);
-}
-
 function asymHash(seed, salt) {
   const s = Math.sin(seed * 12.9898 + salt * 78.233) * 43758.5453;
   return (s - Math.floor(s)) * 2 - 1;
 }
-
-function hash21JS(x, y) {
-  let px = x * 123.34;
-  let py = y * 456.21;
-  px -= Math.floor(px);
-  py -= Math.floor(py);
-  const d = px * (px + 45.32) + py * (py + 45.32);
-  px += d;
-  py += d;
-  const r = px * py;
-  return r - Math.floor(r);
-}
-
-function valueNoise2JS(x, y) {
-  const ix = Math.floor(x);
-  const iy = Math.floor(y);
-  const fx = x - ix;
-  const fy = y - iy;
-  const ux = fx * fx * (3 - 2 * fx);
-  const uy = fy * fy * (3 - 2 * fy);
-  const a = hash21JS(ix, iy);
-  const b = hash21JS(ix + 1, iy);
-  const c = hash21JS(ix, iy + 1);
-  const d = hash21JS(ix + 1, iy + 1);
-  return (a + (b - a) * ux) + ((c + (d - c) * ux) - (a + (b - a) * ux)) * uy;
-}
-
-function fbm2JS(x, y) {
-  let v = 0;
-  let a = 0.5;
-  let px = x;
-  let py = y;
-  for (let i = 0; i < 3; i++) {
-    v += a * valueNoise2JS(px, py);
-    const nx = (0.8 * px + 0.6 * py) * 2.03;
-    const ny = (-0.6 * px + 0.8 * py) * 2.03;
-    px = nx;
-    py = ny;
-    a *= 0.5;
-  }
-  return v;
-}
-
-const BIRTHMARK_TYPES_EXPORT = {
-  none: 0,
-  cafeAuLait: 1,
-  portWine: 2,
-  cheekPatch: 3,
-  foreheadMark: 4,
-};
 
 function loadImageIfNeeded(tex, fallbackUrl) {
   const img = tex?.image;
@@ -233,15 +209,9 @@ export async function loadGnmModel(textures, onProgress) {
   const skinWeights = readTypedSlice(meshBuf, meta.canonical.skinWeights);
   const mirrorIndices = readTypedSlice(meshBuf, meta.canonical.mirrorIndices);
 
-  const baseJointPos = new Float32Array(12);
-  for (let j = 0; j < 4; j++) {
-    const p = meta.joints[j].position;
-    baseJointPos[j * 3] = p[0];
-    baseJointPos[j * 3 + 1] = p[1];
-    baseJointPos[j * 3 + 2] = p[2];
-  }
-
-  // Identity PCA binary: <uint32 K, uint32 N>, Float32[K] scales, Float32[K*4*3] joint_identity_basis, Int16[K*N*3] id_q
+  // Learned head shapes (scripts/scans/export_shape.py): <uint32 K, uint32 N>, Float32[K] scales, Float32[K*4*3] joint
+  // basis, Float32[4*3] joints and Float32 scale + Int16[N*3] way from the template to the average person, Int16[K*N*3].
+  // Masks and anchors live on the template (basePos); faces start from the average person (meanPos).
   const idDv = new DataView(identityBuf);
   const idK = idDv.getUint32(0, true);
   const idN = idDv.getUint32(4, true);
@@ -250,10 +220,15 @@ export async function loadGnmModel(textures, onProgress) {
   }
   const scalesOffset = 8;
   const jointBasisOffset = scalesOffset + idK * 4;
-  const idQOffset = jointBasisOffset + idK * 4 * 3 * 4;
+  const meanJointsOffset = jointBasisOffset + idK * 4 * 3 * 4;
+  const meanOffset = meanJointsOffset + 52;
+  const idQOffset = meanOffset + idN * 6 + 2 * (idN % 2);
   const idScales = new Float32Array(identityBuf, scalesOffset, idK);
   const jointIdBasis = new Float32Array(identityBuf, jointBasisOffset, idK * 12);
   const idQ = new Int16Array(identityBuf, idQOffset, idK * idN * 3);
+  const baseJointPos = new Float32Array(identityBuf, meanJointsOffset, 12);
+  const meanScale = new Float32Array(identityBuf, meanJointsOffset + 48, 1)[0] / 32767;
+  const meanPos = Float32Array.from(new Int16Array(identityBuf, meanOffset, idN * 3), (v, i) => basePos[i] + v * meanScale);
 
   // Sparse OpenXR blendshapes: packed 8-byte records (uint16 origIdx, int16 dx, int16 dy, int16 dz)
   const expressions = meta.expressions;
@@ -299,12 +274,15 @@ export async function loadGnmModel(textures, onProgress) {
   const asymmetryState = {
     asymmetry: 0.0,
     asymmetrySeed: 1.0,
+    faceVariation: 0,
+    faceSeed: 1,
     eyeHeightAsym: 0.0,
     browAsym: 0.0,
     noseDeviation: 0.0,
     mouthAsym: 0.0,
     jawAsym: 0.0,
   };
+  let skinComposer = null;
   let lastAppearanceState = {};
   let photoAlbedoState = { texture: null, canvas: null, strength: 0.0 };
 
@@ -425,6 +403,10 @@ export async function loadGnmModel(textures, onProgress) {
         restPos[i3 + 2] = basePos[o3 + 2];
       }
       geom.setAttribute('aRestPos', new THREE.BufferAttribute(restPos, 3));
+      if (name === 'skin') {
+        geom.setAttribute('aLid', new THREE.BufferAttribute(lidRims(restPos, basePos, anchors), 2));
+        geom.setAttribute('aCrease', new THREE.BufferAttribute(creasePositions(basePos, meanPos, indices, renderToOrig), 3));
+      }
     }
 
     if (info.attrs) {
@@ -521,6 +503,20 @@ export async function loadGnmModel(textures, onProgress) {
       return;
     }
     rawIdentity.set(identityDetail);
+    // What the sliders have no name for: a random draw from how people's faces vary
+    const { faceVariation, faceSeed } = asymmetryState;
+    if (faceVariation > 0) {
+      let h = (Math.floor(faceSeed * 9973) ^ 0x5bd1e995) >>> 0;
+      const rnd = () => {
+        h = (h + 0x6d2b79f5) >>> 0;
+        let t = Math.imul(h ^ (h >>> 15), 1 | h);
+        t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+        return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+      };
+      for (let k = 0; k < idK; k++) {
+        rawIdentity[k] += faceVariation * Math.sqrt(-2 * Math.log(1 - rnd())) * Math.cos(2 * Math.PI * rnd());
+      }
+    }
     for (const s of sliderDefs) {
       const val = semanticValues[s.id];
       if (!val) continue;
@@ -647,6 +643,34 @@ export async function loadGnmModel(textures, onProgress) {
     }
     bNormAttr.needsUpdate = true;
     bustGeom.computeBoundingSphere();
+  }
+
+  /** Where the lids stand over each eyeball now, as elevation by azimuth: the eyes are shaded along them. */
+  function updateLids() {
+    for (const [ctrl, joint, side] of [[eyeLeftInnerCtrl, 2, 'left'], [eyeRightInnerCtrl, 3, 'right']]) {
+      const [cx, cy, cz] = [0, 1, 2].map((a) => jointPos[joint * 3 + a]);
+      for (const [key, upper] of [['upper', 1], ['lower', -1]]) {
+        const line = (anchors.lashes?.[`${key}_${side}`] || []).map((v) => {
+          const x = canonicalExpr[v * 3] - cx, y = canonicalExpr[v * 3 + 1] - cy, z = canonicalExpr[v * 3 + 2] - cz;
+          return [Math.atan2(x, z), Math.atan2(y, Math.hypot(x, z))];
+        });
+        const out = ctrl.lids[key];
+        const ends = line.reduce(([lo, hi], p) => [p[0] < lo[0] ? p : lo, p[0] > hi[0] ? p : hi], [line[0], line[0]]);
+        for (let k = 0; k < out.length; k++) {
+          const az = LID_REACH * ((2 * k) / (out.length - 1) - 1);
+          let best = az < ends[0][0] ? ends[0][1] : az > ends[1][0] ? ends[1][1] : null;
+          for (let i = 1; best === null || i < line.length; i++) {
+            if (i >= line.length) { best = 0; break; }
+            const [a, b] = [line[i - 1], line[i]];
+            if ((a[0] - az) * (b[0] - az) > 0 || a[0] === b[0]) continue;
+            const e = a[1] + ((az - a[0]) / (b[0] - a[0])) * (b[1] - a[1]);
+            if (best === null || e * upper > best * upper) best = e;
+          }
+          out[k] = best;
+        }
+      }
+      ctrl.setGaze(eyeGazeQuat);
+    }
   }
 
   function updateEyeTransforms() {
@@ -801,7 +825,7 @@ export async function loadGnmModel(textures, onProgress) {
 
     if (identityDirty) {
       recomputeRawIdentity();
-      canonicalRest.set(basePos);
+      canonicalRest.set(meanPos);
       jointPos.set(baseJointPos);
 
       const stride = numOrig * 3;
@@ -946,6 +970,7 @@ export async function loadGnmModel(textures, onProgress) {
 
       updateBustCap();
       updateEyeTransforms();
+      updateLids();
 
       poseDirty = false;
       deformVersion++;
@@ -1008,6 +1033,12 @@ export async function loadGnmModel(textures, onProgress) {
     identityDirty = true;
   }
 
+  /** The painter of the skin map (render/skinComposer.js). */
+  function setSkinComposer(composer) {
+    skinComposer = composer;
+    skinMatCtrl.setSkinMaps(composer.texture, composer.shine);
+  }
+
   function getIdentityDetail() {
     return Array.from(identityDetail);
   }
@@ -1022,6 +1053,8 @@ export async function loadGnmModel(textures, onProgress) {
     let changed = false;
     const keys = [
       ['asymmetry', 0, 1],
+      ['faceVariation', 0, 1.2],
+      ['faceSeed', 0, 1e6],
       ['eyeHeightAsym', -1, 1],
       ['browAsym', -1, 1],
       ['noseDeviation', -1, 1],
@@ -1135,6 +1168,7 @@ export async function loadGnmModel(textures, onProgress) {
       // Fast eye-only rigid transform update; doesn't need full vertex LBS!
       if (!identityDirty && !exprDirty && !poseDirty) {
         updateEyeTransforms();
+        updateLids();
       } else {
         poseDirty = true;
       }
@@ -1166,7 +1200,9 @@ export async function loadGnmModel(textures, onProgress) {
     eyeRightInnerCtrl.update(state, blinkR, keyLightDir);
     eyeLeftOuterCtrl.update();
     eyeRightOuterCtrl.update();
-    teethMatCtrl.update(exprDict);
+    const { upperLip, lowerLip } = anchors.landmarks;
+    const lipGap = (pos) => pos[upperLip * 3 + 1] - pos[lowerLip * 3 + 1];
+    teethMatCtrl.update(exprDict, lipGap(canonicalExpr) - lipGap(canonicalRest));
     tongueMatCtrl.update();
 
     lastEyeAppearanceKey = state.skinTone ?? '';
@@ -1243,18 +1279,9 @@ export async function loadGnmModel(textures, onProgress) {
     const tempGeometries = [];
     const tempTextures = [];
 
-    // Load source texture pixels for real sRGB CanvasTexture baking
-    const [skinMaskImg, beardMaskImg, hairlineMaskImg, eyeIrisImg, hairAtlasImg] = await Promise.all([
-      loadImageIfNeeded(textures?.skinMasks || textures?.skin_masks, './assets/textures/skin_masks.png'),
-      loadImageIfNeeded(textures?.beardMasks || textures?.beard_masks, './assets/textures/beard_masks.png'),
-      loadImageIfNeeded(textures?.hairlineMask || textures?.hairline_mask, './assets/textures/hairline_mask.png'),
-      loadImageIfNeeded(textures?.eyeIris || textures?.eye_iris, './assets/textures/eye_iris.png'),
-      loadImageIfNeeded(textures?.hairAtlas || textures?.hair_strand_atlas, './assets/textures/hair_strand_atlas.png'),
-    ]);
+    const eyeIrisImg = await loadImageIfNeeded(textures?.eyeIris || textures?.eye_iris, './assets/textures/eye_iris.png');
 
     // Determine active colors/styles (prefer explicit hairOverride, else read live materials in extraGroup)
-    let activeHairStyle = hState.style || '';
-    let activeBeardStyle = hState.beardStyle || '';
     let activeHairColor = hState.color ? new THREE.Color(hState.color) : null;
     let activeHairGray = clamp(hState.gray ?? 0, 0, 1);
     let activeBrowColor = hState.browColor ? new THREE.Color(hState.browColor) : null;
@@ -1270,7 +1297,6 @@ export async function loadGnmModel(textures, onProgress) {
           activeBrowColor = u.uColor.value.clone();
         } else if (o.name === 'beardCardsCore' && !activeBeardColor && u?.uColor?.value) {
           activeBeardColor = u.uColor.value.clone();
-          if (!activeBeardStyle) activeBeardStyle = 'fullBeard';
         }
       });
     }
@@ -1278,495 +1304,18 @@ export async function loadGnmModel(textures, onProgress) {
     if (!activeBrowColor) activeBrowColor = new THREE.Color(appState.browColor || appState.hairColor || '#34251d');
     if (!activeBeardColor) activeBeardColor = new THREE.Color(appState.stubbleColor || activeHairColor);
 
-    const hasStubble = (appState.stubble ?? 0) > 0.02 || activeBeardStyle === 'stubble' || Boolean(activeBeardStyle && activeBeardStyle !== 'none');
-
-    // 1. Bake real 1024x1024 sRGB skin CanvasTexture
+    // 1. The skin as it looks without light, drawn by its own shader
     const bakeSkinTexture = () => {
-      const W = 1024;
-      const H = 1024;
+      const S = 1024;
+      const flat = skinMatCtrl.createFlatMaterial();
+      const mesh = new THREE.Mesh(partMeta.skin.geom, flat);
+      mesh.frustumCulled = false;
       const canvas = document.createElement('canvas');
-      canvas.width = W;
-      canvas.height = H;
-      const ctx = canvas.getContext('2d');
-      const outImg = ctx.createImageData(W, H);
-      const out = outImg.data;
-
-      const sPx = readImagePixels(skinMaskImg, W, H);
-      const bPx = readImagePixels(beardMaskImg, W, H);
-      const hPx = readImagePixels(hairlineMaskImg, W, H);
-      const photoActive = Boolean(photoAlbedoState.texture && photoAlbedoState.strength > 0.001);
-      const photoSrc = photoActive ? (photoAlbedoState.canvas || photoAlbedoState.texture.image) : null;
-      const pPx = photoSrc ? readImagePixels(photoSrc, W, H) : null;
-      const photoStrength = photoActive ? clamp(photoAlbedoState.strength, 0, 1) : 0;
-
-      // Rasterize rest-space position (x,y,z) + mouthSock mask onto the 1024x1024 UV canvas
-      // so exported skin texture accurately composites redness, under-eye shadow, moles,
-      // blemishes, age spots, birthmarks, custom marks, and photo albedo masking.
-      const restPosUv = new Float32Array(W * H * 3);
-      const restValidUv = new Uint8Array(W * H);
-      let mouthSockUv = pPx ? new Float32Array(W * H) : null;
-      if (partMeta.skin?.geom?.attributes?.aRestPos && partMeta.skin?.geom?.attributes?.uv) {
-        const sGeom = partMeta.skin.geom;
-        const uvArr = sGeom.attributes.uv.array;
-        const rpArr = sGeom.attributes.aRestPos.array;
-        const msArr = sGeom.attributes.mouthSock?.array || null;
-        const idxArr = sGeom.index.array;
-        for (let t = 0; t < idxArr.length; t += 3) {
-          const ia = idxArr[t], ib = idxArr[t + 1], ic = idxArr[t + 2];
-          const ax = uvArr[ia * 2] * (W - 1), ay = (1 - uvArr[ia * 2 + 1]) * (H - 1);
-          const bx = uvArr[ib * 2] * (W - 1), by = (1 - uvArr[ib * 2 + 1]) * (H - 1);
-          const cx = uvArr[ic * 2] * (W - 1), cy = (1 - uvArr[ic * 2 + 1]) * (H - 1);
-          const denom = (by - cy) * (ax - cx) + (cx - bx) * (ay - cy);
-          if (Math.abs(denom) < 1e-6) continue;
-          const invD = 1 / denom;
-          const minX = Math.max(0, Math.floor(Math.min(ax, bx, cx)));
-          const maxX = Math.min(W - 1, Math.ceil(Math.max(ax, bx, cx)));
-          const minY = Math.max(0, Math.floor(Math.min(ay, by, cy)));
-          const maxY = Math.min(H - 1, Math.ceil(Math.max(ay, by, cy)));
-          const rxa = rpArr[ia * 3], rya = rpArr[ia * 3 + 1], rza = rpArr[ia * 3 + 2];
-          const rxb = rpArr[ib * 3], ryb = rpArr[ib * 3 + 1], rzb = rpArr[ib * 3 + 2];
-          const rxc = rpArr[ic * 3], ryc = rpArr[ic * 3 + 1], rzc = rpArr[ic * 3 + 2];
-          for (let y = minY; y <= maxY; y++) {
-            const py = y + 0.5;
-            for (let x = minX; x <= maxX; x++) {
-              const px = x + 0.5;
-              const w0 = ((by - cy) * (px - cx) + (cx - bx) * (py - cy)) * invD;
-              const w1 = ((cy - ay) * (px - cx) + (ax - cx) * (py - cy)) * invD;
-              const w2 = 1 - w0 - w1;
-              if (w0 < -0.002 || w1 < -0.002 || w2 < -0.002) continue;
-              const idx = y * W + x;
-              restValidUv[idx] = 1;
-              restPosUv[idx * 3] = w0 * rxa + w1 * rxb + w2 * rxc;
-              restPosUv[idx * 3 + 1] = w0 * rya + w1 * ryb + w2 * ryc;
-              restPosUv[idx * 3 + 2] = w0 * rza + w1 * rzb + w2 * rzc;
-              if (mouthSockUv && msArr) {
-                mouthSockUv[idx] = Math.max(mouthSockUv[idx], w0 * msArr[ia] + w1 * msArr[ib] + w2 * msArr[ic]);
-              }
-            }
-          }
-        }
-      }
-
-      const skinTone = clamp(appState.skinTone ?? skinMatCtrl.material?.userData?.skinTone ?? 0.36, 0, 1);
-      const undertone = appState.skinUndertone ?? appState.undertone ?? 'neutral';
-      const baseCol = sampleSkinToneExport(skinTone, undertone);
-      const sss = clamp(appState.sss ?? appState.sssStrength ?? 0.62, 0, 1);
-      const skinVar = clamp(appState.skinVariation ?? skinMatCtrl.uniforms?.uSkinVariation?.value ?? 0.45, 0, 1);
-      const skinRedness = clamp(appState.skinRedness ?? skinMatCtrl.uniforms?.uSkinRedness?.value ?? 0.22, 0, 1);
-      const underEyeShadow = clamp(appState.underEyeShadow ?? skinMatCtrl.uniforms?.uUnderEyeShadow?.value ?? 0.20, 0, 1);
-      const frecklesAmt = clamp(appState.freckles ?? skinMatCtrl.uniforms?.uFreckles?.value ?? 0.14, 0, 1);
-      const molesAmt = clamp(appState.moles ?? skinMatCtrl.uniforms?.uMoles?.value ?? 0.22, 0, 1);
-      const blemishesAmt = clamp(appState.blemishes ?? skinMatCtrl.uniforms?.uBlemishes?.value ?? 0.12, 0, 1);
-      const ageSpotsAmt = clamp(appState.ageSpots ?? skinMatCtrl.uniforms?.uAgeSpots?.value ?? 0.0, 0, 1);
-      const skinSeed = Number.isFinite(Number(appState.skinSeed))
-        ? Number(appState.skinSeed)
-        : (skinMatCtrl.uniforms?.uSkinSeed?.value ?? 1.0);
-      const seedOffX = skinSeed * 1.73;
-      const seedOffY = skinSeed * 2.91;
-      const birthmarkType = typeof appState.birthmark === 'number'
-        ? clamp(Math.round(appState.birthmark), 0, 4)
-        : (appState.birthmark !== undefined
-          ? (BIRTHMARK_TYPES_EXPORT[appState.birthmark] ?? 0)
-          : (skinMatCtrl.uniforms?.uBirthmarkType?.value ?? 0));
-      const birthmarkStrength = clamp(
-        appState.birthmarkStrength ?? skinMatCtrl.uniforms?.uBirthmarkStrength?.value ?? 0.0,
-        0,
-        1
-      );
-
-      // Precompute procedural moles list (exact match to skinShader.js evalProceduralMoles!)
-      const procMoles = [];
-      if (molesAmt > 0.005) {
-        for (let mi = 0; mi < 7; mi++) {
-          const h1 = hash21JS(skinSeed * 3.17 + mi * 13.7, skinSeed * 1.91 + 7.3);
-          const h2 = hash21JS(skinSeed * 7.43 + mi * 29.1, skinSeed * 4.29 + 19.7);
-          const h3 = hash21JS(skinSeed * 11.1 + mi * 41.3, skinSeed * 2.57 + 31.1);
-          const h4 = hash21JS(skinSeed * 5.83 + mi * 53.9, skinSeed * 8.13 + 3.1);
-          if (h4 < 1.0 - clamp(molesAmt * 0.92 + 0.06, 0, 1)) continue;
-          const side = h1 > 0.48 ? 1 : -1;
-          const f1 = (h1 * 2.37) % 1;
-          let mx = side * (0.014 + (0.060 - 0.014) * f1);
-          let my = 0.195 + (0.348 - 0.195) * h2;
-          if (my > 0.290 && my < 0.314 && Math.abs(mx) > 0.016 && Math.abs(mx) < 0.048) my -= 0.028;
-          if (my > 0.220 && my < 0.244 && Math.abs(mx) < 0.027) mx += side * 0.016;
-          const mz = 0.130 - (mx * mx) * 7.5 - Math.pow((my - 0.275) * 2.2, 2) * 0.018;
-          const rad = 0.00085 + (0.00235 - 0.00085) * (h3 * h3);
-          const str = 0.68 + (0.96 - 0.68) * ((h3 * 4.7) % 1);
-          procMoles.push({ x: mx, y: my, z: mz, rad, str });
-        }
-      }
-      const moleColR = 0.13 + (0.035 - 0.13) * skinTone;
-      const moleColG = 0.068 + (0.018 - 0.068) * skinTone;
-      const moleColB = 0.038 + (0.012 - 0.038) * skinTone;
-
-      // Birthmark placement (exact match to skinShader.js!)
-      const bmSide = hash21JS(skinSeed * 4.3, 19.7) > 0.5 ? 1 : -1;
-      let bmCx = bmSide * 0.038, bmCy = 0.266, bmCz = 0.106;
-      let bmSx = 0.022, bmSy = 0.018, bmSz = 0.030;
-      let bmColR = 0.46 + (0.19 - 0.46) * skinTone;
-      let bmColG = 0.30 + (0.11 - 0.30) * skinTone;
-      let bmColB = 0.18 + (0.06 - 0.18) * skinTone;
-      if (birthmarkType === 2) {
-        bmCx = bmSide * 0.044; bmCy = 0.282; bmCz = 0.102;
-        bmSx = 0.028; bmSy = 0.034; bmSz = 0.036;
-        bmColR = 0.50 + (0.24 - 0.50) * skinTone;
-        bmColG = 0.15 + (0.06 - 0.15) * skinTone;
-        bmColB = 0.20 + (0.09 - 0.20) * skinTone;
-      } else if (birthmarkType === 3) {
-        bmCx = bmSide * 0.042; bmCy = 0.262; bmCz = 0.108;
-        bmSx = 0.020; bmSy = 0.016; bmSz = 0.028;
-        bmColR = 0.38 + (0.15 - 0.38) * skinTone;
-        bmColG = 0.22 + (0.08 - 0.22) * skinTone;
-        bmColB = 0.12 + (0.045 - 0.12) * skinTone;
-      } else if (birthmarkType === 4) {
-        bmCx = bmSide * 0.022; bmCy = 0.340; bmCz = 0.118;
-        bmSx = 0.018; bmSy = 0.014; bmSz = 0.026;
-        bmColR = 0.42 + (0.16 - 0.42) * skinTone;
-        bmColG = 0.24 + (0.09 - 0.24) * skinTone;
-        bmColB = 0.14 + (0.05 - 0.14) * skinTone;
-      }
-
-      // Custom skin marks (either from appearance override or live shader uniforms)
-      const customMarks = [];
-      const uMarkCount = skinMatCtrl.uniforms?.uSkinMarkCount?.value ?? 0;
-      const uMarkPos = skinMatCtrl.uniforms?.uSkinMarkPos?.value || [];
-      const uMarkCol = skinMatCtrl.uniforms?.uSkinMarkCol?.value || [];
-      if (Array.isArray(appState.skinMarks)) {
-        for (const m of appState.skinMarks.slice(0, 8)) {
-          if (!m) continue;
-          const p = Array.isArray(m.pos) ? m.pos : (Array.isArray(m.position) ? m.position : [m.x ?? 0, m.y ?? 0, m.z ?? 0]);
-          const mc = new THREE.Color(m.color || '#2b1810');
-          customMarks.push({
-            x: Number(p[0]) || 0,
-            y: Number(p[1]) || 0,
-            z: Number(p[2]) || 0,
-            rad: clamp(Number(m.radius ?? m.size ?? 0.0018) || 0.0018, 0.0004, 0.08),
-            r: mc.r, g: mc.g, b: mc.b,
-            a: clamp(Number(m.opacity ?? 0.85), 0, 1),
-          });
-        }
-      } else {
-        for (let mi = 0; mi < uMarkCount; mi++) {
-          const mp = uMarkPos[mi];
-          const mc = uMarkCol[mi];
-          if (!mp || !mc || mc.w <= 0.002) continue;
-          customMarks.push({ x: mp.x, y: mp.y, z: mp.z, rad: mp.w, r: mc.x, g: mc.y, b: mc.z, a: mc.w });
-        }
-      }
-
-      const lipCol = new THREE.Color(appState.lipColor || '#b56468');
-      const lipOp = clamp(appState.lipOpacity ?? appState.lipStrength ?? 0.42, 0, 1);
-      const { uBrowLine, uBrowFill, uBrowHalf, uBrowShape } = skinMatCtrl.uniforms;
-      const [browLine, browFill, browHalf, bs] = [uBrowLine.value, uBrowFill.value, uBrowHalf.value, uBrowShape.value];
-      const browLift = (u) => 0.001 * (u < 0.5 ? bs.x + (bs.y - bs.x) * u * 2 : bs.y + (bs.z - bs.y) * (u * 2 - 1));
-      const browTintAmt = clamp(appState.browTint ?? 0.55, 0, 1);
-      const stubbleAmt = hasStubble ? clamp(appState.stubble ?? 0.48, 0.25, 1.0) : 0.0;
-      const hairShadeCol = activeHairColor.clone().lerp(new THREE.Color('#84888e'), activeHairGray * 0.72);
-      const vascTintR = 0.86 + (0.55 - 0.86) * skinTone;
-      const vascTintG = 0.28 + (0.18 - 0.28) * skinTone;
-      const vascTintB = 0.24 + (0.14 - 0.24) * skinTone;
-
-      const isCardBeard = activeBeardStyle === 'shortBoxed' || activeBeardStyle === 'fullBeard' || activeBeardStyle === 'goatee' || activeBeardStyle === 'mustache';
-      const beardWFull = activeBeardStyle === 'mustache' || activeBeardStyle === 'goatee' ? 0.0 : 1.0;
-      const beardWMust = activeBeardStyle === 'mustache' ? 1.0 : 0.0;
-      const beardWGoatee = activeBeardStyle === 'goatee' ? 1.0 : 0.0;
-
-      const count = W * H;
-      for (let i = 0; i < count; i++) {
-        const p = i * 4;
-        const sR = sPx ? sPx[p] / 255 : 0;      // lip mask
-        const sG = sPx ? sPx[p + 1] / 255 : 0;  // brow/lash mask
-        const sB = sPx ? sPx[p + 2] / 255 : 0.28; // vascularity
-        const sA = sPx ? sPx[p + 3] / 255 : 1;  // baked AO
-        // Opaque beard_masks.png (A=255): R=full, G=mustache, B=goatee
-        const beardR = bPx ? bPx[p] / 255 : 0;
-        const beardG = bPx ? bPx[p + 1] / 255 : 0;
-        const beardB = bPx ? bPx[p + 2] / 255 : 0;
-        const beardZone = Math.min(1, beardR * beardWFull + beardG * beardWMust + beardB * beardWGoatee);
-        // Opaque hairline_mask.png (A=255): R=scalp root shadow, B=nostril interior cavity
-        const hlR = hPx ? hPx[p] / 255 : 0;
-        const nostrilB = hPx ? hPx[p + 2] / 255 : 0;
-
-        let r = baseCol.r;
-        let g = baseCol.g;
-        let b = baseCol.b;
-
-        const hasRest = restValidUv[i] === 1;
-        const rx = hasRest ? restPosUv[i * 3] : 0;
-        const ry = hasRest ? restPosUv[i * 3 + 1] : 0.27;
-        const rz = hasRest ? restPosUv[i * 3 + 2] : 0.0;
-        const arx = Math.abs(rx);
-        const uvx = (i % W) / (W - 1);
-        const uvy = 1 - ((i / W) | 0) / (H - 1);
-        const headGate = hasRest ? smoothstep(0.198, 0.228, ry) : 1.0;
-
-        // Multi-scale mottling & zoning (matches skinShader.js!)
-        if (hasRest && skinVar > 0.005) {
-          const fhZ = smoothstep(0.315, 0.355, ry) * smoothstep(0.03, 0.10, rz);
-          const jawZ = smoothstep(0.245, 0.195, ry) * smoothstep(0.01, 0.08, rz);
-          const m1 = fbm2JS(uvx * 7.5 + seedOffX * 0.37, uvy * 7.5 + seedOffY * 0.37) - 0.5;
-          const m2 = fbm2JS(uvx * 15.0 + seedOffX, uvy * 15.0 + seedOffY) - 0.5;
-          const mul = 1.0 + (m1 * 0.085 + m2 * 0.095) * (0.25 + 0.95 * skinVar);
-          r *= (1 + (1.042 - 1) * fhZ * skinVar * 0.62) * (1 + (0.948 - 1) * jawZ * skinVar * 0.52) * mul;
-          g *= (1 + (1.016 - 1) * fhZ * skinVar * 0.62) * (1 + (0.986 - 1) * jawZ * skinVar * 0.52) * mul;
-          b *= (1 + (0.935 - 1) * fhZ * skinVar * 0.62) * (1 + (1.032 - 1) * jawZ * skinVar * 0.52) * mul;
-        }
-
-        // Vascularity warmth (cheeks/nose/ears)
-        const vascAmt = clamp((sB - 0.24) * (0.28 + 0.30 * sss), 0, 0.36) * (1 - sR * 0.7) * headGate;
-        if (vascAmt > 0.001) {
-          const mr = r * 1.19 + vascTintR * 0.045;
-          const mg = g * 0.83 + vascTintG * 0.045;
-          const mb = b * 0.78 + vascTintB * 0.045;
-          r += (mr - r) * vascAmt;
-          g += (mg - g) * vascAmt;
-          b += (mb - b) * vascAmt;
-        }
-
-        if (hasRest) {
-          // Erythema / skinRedness
-          if (skinRedness > 0.005) {
-            const earZ = smoothstep(0.068, 0.088, arx) * smoothstep(0.245, 0.268, ry) * smoothstep(0.308, 0.288, ry);
-            const nwL = Math.hypot((rx - 0.014) / 0.013, (ry - 0.263) / 0.012);
-            const nwR = Math.hypot((rx + 0.014) / 0.013, (ry - 0.263) / 0.012);
-            const nwMin = Math.min(nwL, nwR);
-            const noseRed = Math.exp(-nwMin * nwMin * 1.35) * smoothstep(0.110, 0.132, rz);
-            const ckL = Math.hypot((rx - 0.039) / 0.028, (ry - 0.273) / 0.022);
-            const ckR = Math.hypot((rx + 0.039) / 0.028, (ry - 0.273) / 0.022);
-            const ckMin = Math.min(ckL, ckR);
-            const ckRed = Math.exp(-ckMin * ckMin * 1.3) * smoothstep(0.072, 0.106, rz);
-            const redAmt = clamp((ckRed * 0.68 + noseRed * 0.78 + earZ * 0.52) * skinRedness, 0, 0.72) * headGate * (1 - sR);
-            if (redAmt > 0.002) {
-              const eR = 0.76 + (0.36 - 0.76) * skinTone;
-              const eG = 0.24 + (0.11 - 0.24) * skinTone;
-              const eB = 0.20 + (0.08 - 0.20) * skinTone;
-              const mixR = r * 1.14 * 0.58 + eR * 0.42;
-              const mixG = g * 0.78 * 0.58 + eG * 0.42;
-              const mixB = b * 0.75 * 0.58 + eB * 0.42;
-              const w = redAmt * 0.46;
-              r += (mixR - r) * w;
-              g += (mixG - g) * w;
-              b += (mixB - b) * w;
-            }
-          }
-
-          // Infraorbital under-eye shadow
-          if (underEyeShadow > 0.005) {
-            const ueDx = arx - 0.03085;
-            const ueDy = ry - 0.2925;
-            const ueMask = Math.exp(-((ueDx / 0.0155) ** 2) - ((ueDy / 0.0068) ** 2))
-              * smoothstep(0.2985, 0.2940, ry) * smoothstep(0.086, 0.108, rz);
-            if (ueMask > 0.004) {
-              const ueR = 0.42 + (0.14 - 0.42) * skinTone;
-              const ueG = 0.34 + (0.10 - 0.34) * skinTone;
-              const ueB = 0.42 + (0.13 - 0.42) * skinTone;
-              const w = ueMask * underEyeShadow * 0.52;
-              r += (r * 0.756 + ueR * 0.08 - r) * w;
-              g += (g * 0.711 + ueG * 0.08 - g) * w;
-              b += (b * 0.792 + ueB * 0.08 - b) * w;
-            }
-          }
-
-          // Freckles
-          if (frecklesAmt > 0.005) {
-            const fReg = smoothstep(0.255, 0.278, ry) * smoothstep(0.312, 0.285, ry)
-              * smoothstep(0.075, 0.025, arx) * smoothstep(0.078, 0.118, rz) * (1 - sR);
-            if (fReg > 0.01) {
-              const fn1 = smoothstep(0.68, 0.86, valueNoise2JS(uvx * 115 + seedOffX * 3.1, uvy * 115 + seedOffY * 3.1));
-              const fn2 = smoothstep(0.72, 0.90, valueNoise2JS(uvx * 210 + seedOffX * 5.7 + 11.7, uvy * 210 + seedOffY * 5.7 + 11.7));
-              const fm = clamp((fn1 * 0.75 + fn2 * 0.65) * fReg * frecklesAmt, 0, 0.85) * 0.62;
-              if (fm > 0.003) {
-                r += ((0.29 + (0.08 - 0.29) * skinTone) - r) * fm;
-                g += ((0.13 + (0.03 - 0.13) * skinTone) - g) * fm;
-                b += ((0.06 + (0.015 - 0.06) * skinTone) - b) * fm;
-              }
-            }
-          }
-
-          // Blemishes
-          if (blemishesAmt > 0.005) {
-            const bReg = smoothstep(0.205, 0.232, ry) * smoothstep(0.352, 0.328, ry)
-              * smoothstep(0.068, 0.030, arx) * smoothstep(0.075, 0.110, rz) * (1 - sR);
-            if (bReg > 0.01) {
-              const bn1 = smoothstep(0.84, 0.95, valueNoise2JS(uvx * 68 + seedOffX * 4.7 + 23.1, uvy * 68 + seedOffY * 4.7 + 23.1));
-              const bn2 = smoothstep(0.86, 0.96, valueNoise2JS(uvx * 140 + seedOffX * 6.3 + 5.9, uvy * 140 + seedOffY * 6.3 + 5.9));
-              const bm = clamp((bn1 * 0.75 + bn2 * 0.55) * bReg * blemishesAmt, 0, 0.78) * 0.42;
-              if (bm > 0.003) {
-                r += ((0.62 + (0.24 - 0.62) * skinTone) - r) * bm;
-                g += ((0.26 + (0.10 - 0.26) * skinTone) - g) * bm;
-                b += ((0.22 + (0.07 - 0.22) * skinTone) - b) * bm;
-              }
-            }
-          }
-
-          // Age spots
-          if (ageSpotsAmt > 0.005) {
-            const aReg = clamp(
-              smoothstep(0.312, 0.335, ry) * smoothstep(0.370, 0.348, ry)
-              + smoothstep(0.245, 0.268, ry) * smoothstep(0.305, 0.285, ry) * smoothstep(0.025, 0.052, arx),
-              0,
-              1
-            ) * smoothstep(0.045, 0.095, rz) * (1 - sR);
-            if (aReg > 0.01) {
-              const ap = fbm2JS(uvx * 26 + seedOffX * 2.1 + 17.4, uvy * 26 + seedOffY * 2.1 + 17.4);
-              const af = valueNoise2JS(uvx * 58 + seedOffX * 3.9 + 41.2, uvy * 58 + seedOffY * 3.9 + 41.2);
-              const am = clamp(smoothstep(0.66, 0.84, ap * 0.6 + af * 0.55) * aReg * ageSpotsAmt, 0, 0.82) * 0.56;
-              if (am > 0.003) {
-                r += ((0.34 + (0.10 - 0.34) * skinTone) - r) * am;
-                g += ((0.20 + (0.055 - 0.20) * skinTone) - g) * am;
-                b += ((0.11 + (0.03 - 0.11) * skinTone) - b) * am;
-              }
-            }
-          }
-
-          // Birthmark patch
-          if (birthmarkType > 0 && birthmarkStrength > 0.005) {
-            const brx = (rx - bmCx) / bmSx;
-            const bry = (ry - bmCy) / bmSy;
-            const brz = (rz - bmCz) / bmSz;
-            const bmD0 = Math.hypot(brx, bry, brz);
-            if (bmD0 < 1.55) {
-              const bmWarp = (fbm2JS(uvx * 18 + seedOffX * 1.6 + 8.3, uvy * 18 + seedOffY * 1.6 + 8.3) - 0.5) * 0.72
-                + (valueNoise2JS(uvx * 44 + seedOffX * 2.4, uvy * 44 + seedOffY * 2.4) - 0.5) * 0.24;
-              const bmM = clamp((1 - smoothstep(0.42, 1.02, bmD0 + bmWarp)) * (1 - sR * 0.85) * birthmarkStrength * 0.78, 0, 0.82);
-              if (bmM > 0.003) {
-                r += (bmColR - r) * bmM;
-                g += (bmColG - g) * bmM;
-                b += (bmColB - b) * bmM;
-              }
-            }
-          }
-
-          // Procedural moles
-          if (procMoles.length > 0 && rz > 0.055) {
-            const fg = smoothstep(0.055, 0.088, rz) * (1 - sR * 0.65);
-            for (let mi = 0; mi < procMoles.length; mi++) {
-              const m = procMoles[mi];
-              const d = Math.hypot(rx - m.x, ry - m.y, (rz - m.z) * 0.38);
-              if (d < m.rad * 1.2) {
-                const mm = clamp((1 - smoothstep(m.rad * 0.42, m.rad * 1.18, d)) * m.str * fg, 0, 0.92);
-                r += (moleColR - r) * mm;
-                g += (moleColG - g) * mm;
-                b += (moleColB - b) * mm;
-              }
-            }
-          }
-
-          // Custom user/MCP skin marks
-          if (customMarks.length > 0) {
-            for (let mi = 0; mi < customMarks.length; mi++) {
-              const m = customMarks[mi];
-              const d = Math.hypot(rx - m.x, ry - m.y, rz - m.z);
-              if (d < m.rad * 1.6) {
-                const soft = m.rad > 0.006 ? (fbm2JS(uvx * 26 + mi * 7.1, uvy * 26 + mi * 7.1) - 0.5) * m.rad * 0.45 : 0;
-                const mm = clamp((1 - smoothstep(m.rad * 0.45, m.rad * 1.15, d + soft)) * m.a, 0, 0.96);
-                r += (m.r - r) * mm;
-                g += (m.g - g) * mm;
-                b += (m.b - b) * mm;
-              }
-            }
-          }
-        }
-
-        // Brow/lash root pigment
-        const bAmt = sG * browTintAmt * 0.72;
-        if (bAmt > 0.001) {
-          r += (activeBrowColor.r * 0.82 - r) * bAmt;
-          g += (activeBrowColor.g * 0.82 - g) * bAmt;
-          b += (activeBrowColor.b * 0.82 - b) * bAmt;
-        }
-
-        // Beard / stubble under-shadow (targeted by activeBeardStyle)
-        const stM = beardZone * (1 - sR) * (isCardBeard ? Math.max(stubbleAmt, 0.56) : stubbleAmt);
-        if (stM > 0.005) {
-          const px = i % W;
-          const py = (i / W) | 0;
-          const grain = (((px * 374761393 + py * 668265263) ^ (px * 1274126177)) >>> 0) / 4294967296;
-          const shadowW = clamp(stM * (0.44 + (grain > 0.58 ? 0.24 : 0)), 0, 0.78);
-          r += (activeBeardColor.r * 0.68 - r) * shadowW;
-          g += (activeBeardColor.g * 0.68 - g) * shadowW;
-          b += (activeBeardColor.b * 0.68 - b) * shadowW;
-        }
-
-        // Hair roots on the scalp, as the skin shader draws them under the hair
-        let scalpUnderBake = 0;
-        if (activeHairStyle !== 'bald' && hlR > 0.01) {
-          scalpUnderBake = smoothstep(0.05, 0.95, hlR);
-          const rootW = scalpUnderBake * (appState.hairlineTint ?? 0.85);
-          r += (THREE.MathUtils.lerp(baseCol.r * 0.55, hairShadeCol.r * 0.45, 0.72) - r) * rootW;
-          g += (THREE.MathUtils.lerp(baseCol.g * 0.55, hairShadeCol.g * 0.45, 0.72) - g) * rootW;
-          b += (THREE.MathUtils.lerp(baseCol.b * 0.55, hairShadeCol.b * 0.45, 0.72) - b) * rootW;
-        }
-
-        // Lip vermilion blended with lipColor / lipOpacity
-        if (sR > 0.005) {
-          const natR = baseCol.r * 1.06 + 0.08 * (1 - skinTone * 0.65);
-          const natG = baseCol.g * 0.66 + 0.012 * (1 - skinTone * 0.65);
-          const natB = baseCol.b * 0.64 + 0.018 * (1 - skinTone * 0.65);
-          const tr = natR + (lipCol.r - natR) * lipOp;
-          const tg = natG + (lipCol.g - natG) * lipOp;
-          const tb = natB + (lipCol.b - natB) * lipOp;
-          r += (tr - r) * sR;
-          g += (tg - g) * sR;
-          b += (tb - b) * sR;
-        }
-
-        // Composite projected photo albedo in linear RGB (masked out of mouthSock, scalpUnder, nostrils)
-        const nosDark = 1 - 0.92 * clamp((nostrilB - 0.06) / 0.49, 0, 1);
-        if (pPx && photoStrength > 0.001) {
-          const pAlpha = pPx[p + 3] / 255;
-          if (pAlpha > 0.002) {
-            const msVal = mouthSockUv ? smoothstep(0.12, 0.78, mouthSockUv[i]) : 0;
-            const nosMask = smoothstep(0.06, 0.55, nostrilB);
-            const blend = clamp(pAlpha * photoStrength * (1 - msVal) * (1 - scalpUnderBake) * (1 - nosMask), 0, 1);
-            if (blend > 0.001) {
-              const pr = srgbByteToLinear(pPx[p]);
-              const pg = srgbByteToLinear(pPx[p + 1]);
-              const pb = srgbByteToLinear(pPx[p + 2]);
-              r += (pr - r) * blend;
-              g += (pg - g) * blend;
-              b += (pb - b) * blend;
-            }
-          }
-        }
-
-        // Short hairs between the strands, as step 10b in skinShader.js
-        if (browFill > 0.01 && restValidUv[i] && restPosUv[i * 3 + 2] > 0.05) {
-          const [bx, by] = [Math.abs(restPosUv[i * 3]), restPosUv[i * 3 + 1]];
-          if (by > 0.29 && by < 0.35 && bx < 0.075) {
-            let best = 1;
-            let along = 0;
-            for (let k = 0; k < 7; k++) {
-              const [ax, ay] = [browLine[k].x, browLine[k].y + browLift(k / 7)];
-              const [sx, sy] = [browLine[k + 1].x - ax, browLine[k + 1].y + browLift((k + 1) / 7) - ay];
-              const t = clamp(((bx - ax) * sx + (by - ay) * sy) / Math.max(sx * sx + sy * sy, 1e-9), 0, 1);
-              const d = Math.hypot(bx - ax - sx * t, by - ay - sy * t);
-              if (d < best) { best = d; along = (k + t) / 7; }
-            }
-            const k = Math.min(6, Math.floor(along * 7));
-            const half = browHalf * (browLine[k].z + (browLine[k + 1].z - browLine[k].z) * (along * 7 - k));
-            const band = (1 - smoothstep(0.55, 1.18, best / half)) * smoothstep(-0.02, 0.1, along) * (1 - smoothstep(0.93, 1, along)) * browFill;
-            r += (activeBrowColor.r * 0.68 - r) * band;
-            g += (activeBrowColor.g * 0.68 - g) * band;
-            b += (activeBrowColor.b * 0.68 - b) * band;
-          }
-        }
-
-
-        // Baked AO + deep nostril interior cavity darkness (opaque hairline_mask.b)
-        const ao = 0.28 + 0.72 * sA;
-        const aoMix = 1 + (ao - 1) * 0.78;
-        out[p] = linearToSRGBByte(r * aoMix * nosDark);
-        out[p + 1] = linearToSRGBByte(g * aoMix * nosDark);
-        out[p + 2] = linearToSRGBByte(b * aoMix * nosDark);
-        out[p + 3] = 255;
-      }
-
-      ctx.putImageData(outImg, 0, 0);
+      canvas.width = canvas.height = S;
+      canvas.getContext('2d').putImageData(new ImageData(skinComposer.bake(mesh, S), S, S), 0, 0);
+      flat.dispose();
       const tex = new THREE.CanvasTexture(canvas);
       tex.colorSpace = THREE.SRGBColorSpace;
-      tex.flipY = true;
-      tex.needsUpdate = true;
       tempTextures.push(tex);
       return tex;
     };
@@ -1804,7 +1353,7 @@ export async function loadGnmModel(textures, onProgress) {
           sr += (0.72 - sr) * corner * 0.45;
           sg += (0.54 - sg) * corner * 0.45;
           sb += (0.52 - sb) * corner * 0.45;
-          const white = clamp(appState.scleraBrightness ?? 0.9, 0.3, 1.2) / 0.9;
+          const white = clamp(appState.scleraBrightness ?? 0.9, 0.3, 1.2) / 0.9 * 0.55;
           sr *= white;
           sg *= white;
           sb *= white;
@@ -1823,13 +1372,13 @@ export async function loadGnmModel(textures, onProgress) {
 
             const sf = clamp(stroma * 1.15, 0, 1);
             const rim = smoothstep(0.42, 0.72, ir + (stroma - 0.5) * 0.25);
-            const own = eyeCenter.clone().lerp(eyeCol, rim);
+            const own = eyeCenter.clone().lerp(eyeCol, rim).multiplyScalar(0.55);
             let irR = own.r * (0.38 + (1.42 - 0.38) * sf) + 0.03 * sf;
             let irG = own.g * (0.38 + (1.42 - 0.38) * sf) + 0.035 * sf;
             let irB = own.b * (0.38 + (1.42 - 0.38) * sf) + 0.04 * sf;
 
             // Warm amber collarette
-            const colW = collarette * 0.48;
+            const colW = collarette * 0.22;
             irR += (0.42 - irR) * colW;
             irG += (0.24 - irG) * colW;
             irB += (0.08 - irB) * colW;
@@ -1864,54 +1413,6 @@ export async function loadGnmModel(textures, onProgress) {
       tex.flipY = true;
       tex.needsUpdate = true;
       tempTextures.push(tex);
-      return tex;
-    };
-
-    // 3. Bake tinted sRGB+Alpha hair strand atlas CanvasTexture
-    const hairAtlasCache = new Map();
-    const bakeHairAtlasTexture = (tintCol, grayAmt) => {
-      const key = `${tintCol.getHexString()}_${grayAmt.toFixed(2)}`;
-      if (hairAtlasCache.has(key)) return hairAtlasCache.get(key);
-      if (!hairAtlasImg) return null;
-      const W = Math.min(1024, hairAtlasImg.width || 512);
-      const H = Math.min(1024, hairAtlasImg.height || 512);
-      const src = readImagePixels(hairAtlasImg, W, H);
-      const canvas = document.createElement('canvas');
-      canvas.width = W;
-      canvas.height = H;
-      const ctx = canvas.getContext('2d');
-      const outImg = ctx.createImageData(W, H);
-      const out = outImg.data;
-      const silverR = 0.50, silverG = 0.52, silverB = 0.55;
-      const n = W * H;
-      for (let i = 0; i < n; i++) {
-        const p = i * 4;
-        const sr = src[p] / 255;
-        const sa = src[p + 3];
-        const lum = 0.72 + (1.18 - 0.72) * sr;
-        let r = tintCol.r * lum;
-        let g = tintCol.g * lum;
-        let b = tintCol.b * lum;
-        if (grayAmt > 0.02) {
-          const noise = ((sr * 5.73 + (i % W) * 0.013) % 1 + 1) % 1;
-          const gm = smoothstep(1 - grayAmt * 1.15, 1 - grayAmt * 0.35 + 0.08, noise);
-          const ga = clamp(gm * grayAmt * 1.15 + grayAmt * grayAmt * 0.55, 0, 0.92);
-          r += (silverR * lum - r) * ga;
-          g += (silverG * lum - g) * ga;
-          b += (silverB * lum - b) * ga;
-        }
-        out[p] = linearToSRGBByte(r);
-        out[p + 1] = linearToSRGBByte(g);
-        out[p + 2] = linearToSRGBByte(b);
-        out[p + 3] = sa;
-      }
-      ctx.putImageData(outImg, 0, 0);
-      const tex = new THREE.CanvasTexture(canvas);
-      tex.colorSpace = THREE.SRGBColorSpace;
-      tex.flipY = true;
-      tex.needsUpdate = true;
-      tempTextures.push(tex);
-      hairAtlasCache.set(key, tex);
       return tex;
     };
 
@@ -2142,7 +1643,7 @@ export async function loadGnmModel(textures, onProgress) {
           const ctx = c.getContext('2d');
           const img = ctx.createImageData(w, h);
           const mixGray = (v, white) => v + (white - v) * Math.pow(gray, 1.5);
-          const rgb = [mixGray(col.r, 0.30), mixGray(col.g, 0.305), mixGray(col.b, 0.32)];
+          const rgb = [mixGray(col.r, 0.40), mixGray(col.g, 0.395), mixGray(col.b, 0.39)];
           for (let i = 0; i < src.length; i += 4) {
             const lum = 0.85 + 0.85 * (src[i] / 255);
             for (let k = 0; k < 3; k++) img.data[i + k] = linearToSRGBByte(rgb[k] * lum);
@@ -2159,64 +1660,6 @@ export async function loadGnmModel(textures, onProgress) {
           tempMaterials.push(mat);
           return mat;
         }
-        if (srcMat?.userData?.isSculptedHairCard) {
-          const colorTexImg = srcMat?.uniforms?.uColorTex?.value?.image;
-          let bakedTex = null;
-          if (colorTexImg && (colorTexImg.width > 0 || colorTexImg.naturalWidth > 0)) {
-            const w = Math.min(512, colorTexImg.width || colorTexImg.naturalWidth);
-            const h = Math.min(512, colorTexImg.height || colorTexImg.naturalHeight);
-            const c = document.createElement('canvas');
-            c.width = w; c.height = h;
-            const ctx = c.getContext('2d');
-            ctx.drawImage(colorTexImg, 0, 0, w, h);
-            const imgData = ctx.getImageData(0, 0, w, h);
-            const d = imgData.data;
-            const cr = col.r ?? 0.25, cg = col.g ?? 0.18, cb = col.b ?? 0.14;
-            const gAmt = clamp(gray, 0, 1);
-            const linToSrgb = (v) => {
-              const x = clamp(v, 0, 1);
-              return x <= 0.0031308 ? x * 12.92 : 1.055 * Math.pow(x, 1 / 2.4) - 0.055;
-            };
-            for (let i = 0; i < d.length; i += 4) {
-              const lum = d[i] / 255;
-              const tr = cr * (1 - gAmt) + 0.50 * gAmt;
-              const tg = cg * (1 - gAmt) + 0.51 * gAmt;
-              const tb = cb * (1 - gAmt) + 0.53 * gAmt;
-              d[i] = Math.round(linToSrgb(tr * lum * 1.18) * 255);
-              d[i + 1] = Math.round(linToSrgb(tg * lum * 1.18) * 255);
-              d[i + 2] = Math.round(linToSrgb(tb * lum * 1.18) * 255);
-            }
-            ctx.putImageData(imgData, 0, 0);
-            bakedTex = new THREE.CanvasTexture(c);
-            bakedTex.colorSpace = THREE.SRGBColorSpace;
-            bakedTex.flipY = true;
-            bakedTex.needsUpdate = true;
-            tempTextures.push(bakedTex);
-          }
-          mat = new THREE.MeshStandardMaterial({
-            name: n,
-            map: bakedTex,
-            color: bakedTex ? new THREE.Color('#ffffff') : (col.isColor ? col.clone() : new THREE.Color(col)),
-            roughness: 0.58,
-            metalness: 0.0,
-            side: THREE.DoubleSide,
-            alphaTest: bakedTex ? 0.42 : 0.0,
-            transparent: false,
-          });
-          tempMaterials.push(mat);
-          return mat;
-        }
-        const bakedHairTex = bakeHairAtlasTexture(col.isColor ? col : new THREE.Color(col), clamp(gray, 0, 1));
-        mat = new THREE.MeshStandardMaterial({
-          name: n,
-          map: bakedHairTex,
-          color: bakedHairTex ? new THREE.Color('#ffffff') : (col.isColor ? col.clone() : new THREE.Color(col)),
-          roughness: 0.55,
-          metalness: 0.0,
-          side: THREE.DoubleSide,
-          alphaTest: bakedHairTex ? 0.35 : 0.0,
-          transparent: false,
-        });
       } else if (n.startsWith('eyewear')) {
         mat = new THREE.MeshStandardMaterial({
           name: n === 'eyewear_lens' ? 'EyewearLens' : 'EyewearFrame',
@@ -2292,7 +1735,7 @@ export async function loadGnmModel(textures, onProgress) {
           { binary: true }
         );
       });
-      return new Blob([result], { type: 'model/gltf-binary' });
+      return new Blob([sparseMorphs(result)], { type: 'model/gltf-binary' });
     } finally {
       for (const m of tempMaterials) m.dispose();
       for (const g of tempGeometries) g.dispose();
@@ -2309,6 +1752,7 @@ export async function loadGnmModel(textures, onProgress) {
     const hairlineMaskData = hlPixels ? { data: hlPixels, width: hw, height: hh } : null;
     return {
       basePos,
+      meanPos,
       idQ,
       idScales,
       sliderDefs,
@@ -2356,6 +1800,7 @@ export async function loadGnmModel(textures, onProgress) {
     setRawIdentity,
     getRawIdentity,
     setIdentityDetail,
+    setSkinComposer,
     getIdentityDetail,
     setAsymmetry,
     getAsymmetry,

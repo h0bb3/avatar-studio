@@ -1335,8 +1335,6 @@ def main() -> None:
 
     verts = d["template_vertex_positions"].astype(np.float32)       # (17821, 3)
     joints = d["template_joint_positions"].astype(np.float32)       # (4, 3)
-    id_basis_all = d["vertex_identity_basis"].astype(np.float32)    # (126, 17821, 3)
-    joint_id_all = d["joint_identity_basis"].astype(np.float32)     # (126, 4, 3)
     exp_basis = d["expression_basis"].astype(np.float32)            # (68, 17821, 3)
     exp_names = [str(s) for s in d["expression_names"]]
     joint_names = [str(s) for s in d["joint_names"]]
@@ -1349,7 +1347,6 @@ def main() -> None:
     mirror_idx = d["mirror_indices"].astype(np.int32)
 
     assert not np.isnan(verts).any()
-    assert not np.isnan(id_basis_all).any()
     assert not np.isnan(exp_basis).any()
 
     vg_map = {n: (vg_raw[i] > 0.5) for i, n in enumerate(vg_names)}
@@ -1441,23 +1438,7 @@ def main() -> None:
 
     (OUT_DIR / "gnm_mesh.bin").write_bytes(b"".join(mesh_chunks))
 
-    # 3. Pack gnm_identity.bin (top K head modes, int16 quantized with per-mode scale)
-    id_k = id_basis_all[:NUM_ID_MODES]  # (K, 17821, 3)
-    scales = np.maximum(np.abs(id_k).max(axis=(1, 2)), 1e-8).astype(np.float32)
-    id_q = np.clip(np.round((id_k / scales[:, None, None]) * 32767.0), -32767, 32767).astype(np.int16)
-    jid_k = joint_id_all[:NUM_ID_MODES].astype(np.float32)  # (K, 4, 3)
-
-    # Check quantization accuracy
-    recon = id_q.astype(np.float32) / 32767.0 * scales[:, None, None]
-    q_err_mm = float(np.abs(recon - id_k).max() * 1000.0)
-    print(f"Identity PCA K={NUM_ID_MODES}: max quant err = {q_err_mm:.4f} mm")
-
-    id_bytes = bytearray()
-    id_bytes += struct.pack("<II", NUM_ID_MODES, len(verts))
-    id_bytes += scales.tobytes()
-    id_bytes += jid_k.tobytes()
-    id_bytes += id_q.tobytes()
-    (OUT_DIR / "gnm_identity.bin").write_bytes(bytes(id_bytes))
+    # 3. Identity and its sliders come from scans: scripts/scans/export_shape.py
 
     # 4. Pack gnm_expressions.bin (sparse uint16 idx + int16 dx, dy, dz)
     exp_header = []
@@ -1478,12 +1459,6 @@ def main() -> None:
         exp_header.append({"name": exp_names[ei], "offset": entry_cursor, "count": int(len(nz_idx)), "scale": round(sc, 7)})
         entry_cursor += len(nz_idx)
     (OUT_DIR / "gnm_expressions.bin").write_bytes(b"".join(exp_entries))
-
-    # 5. Semantic sliders
-    slider_meta, slider_vectors = build_semantic_sliders(verts, normals, id_k, mirror_idx, vg_map)
-    (OUT_DIR / "semantic_sliders.json").write_text(
-        json.dumps({"sliders": slider_meta, "vectors": slider_vectors, "numModes": NUM_ID_MODES}, indent=2)
-    )
 
     # 6. Anchors for hair, eyebrows, eyelashes, beard, landmarks
     anchors = build_anchors(verts, normals, tris, vg_map)

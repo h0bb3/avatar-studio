@@ -10,9 +10,9 @@ const ANGLE_RAD_TO_DEG = 180 / Math.PI;
 // 23 MiB raw base64-encodes to ~30.7 MiB, safely under the 32 MB WS/HTTP relay envelope cap.
 const MAX_BASE64_GLB_BYTES = 23 * 1024 * 1024;
 const VALID_APPEARANCE_KEYS = new Set([
-  'skinTone', 'undertone', 'skinWarmth', 'skinVariation', 'freckles', 'poreStrength',
+  'skinTone', 'undertone', 'skinWarmth', 'skinVariation', 'mottling', 'freckles', 'poreStrength',
   'roughness', 'skinRoughness', 'sssStrength', 'wrinkles',
-  'skinRedness', 'underEyeShadow', 'moles', 'blemishes', 'ageSpots', 'skinSeed',
+  'beardShadow', 'lipDarkness', 'lipRedness', 'skinDetail', 'skinRedness', 'underEyeShadow', 'moles', 'blemishes', 'ageSpots', 'skinSeed',
   'birthmark', 'birthmarkStrength', 'skinMarks',
   'stubble', 'stubbleColor',
   'lipColor', 'lipStrength', 'lipOpacity', 'lipGloss',
@@ -69,9 +69,6 @@ function normalizePhotoInput(entry, idx) {
 
 function normalizeAppearanceArgs(args = {}) {
   const out = { ...args };
-  if (out.skinWarmth !== undefined && out.undertone === undefined) {
-    out.undertone = out.skinWarmth > 0.14 ? 'warm' : out.skinWarmth < -0.04 ? 'cool' : 'neutral';
-  }
   if (out.roughness !== undefined && out.skinRoughness === undefined) {
     out.skinRoughness = out.roughness;
   }

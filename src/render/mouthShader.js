@@ -13,9 +13,10 @@ function exprVal(expr, name) {
 
 export function createTeethGumsMaterial(opts = {}) {
   const uniforms = {
-    uEnamelColor: { value: new THREE.Color(opts.enamelColor || '#e4dcd0') },
+    uEnamelColor: { value: new THREE.Color(opts.enamelColor || '#cfc2ad') },
     uGumColor: { value: new THREE.Color(opts.gumColor || '#b0565c') },
     uJawOpen: { value: 0.0 },
+    uLipShade: { value: 1.0 },
   };
 
   const material = new THREE.MeshPhysicalMaterial({
@@ -61,6 +62,7 @@ export function createTeethGumsMaterial(opts = {}) {
         uniform vec3 uEnamelColor;
         uniform vec3 uGumColor;
         uniform float uJawOpen;
+        uniform float uLipShade;
         varying float vToothMask;
         varying vec3 vRestPos;
 
@@ -117,6 +119,9 @@ export function createTeethGumsMaterial(opts = {}) {
         float openLift = mix(0.22, 0.88, smoothstep(0.0, 0.6, uJawOpen));
         vec3 cavityTint = mix(vec3(0.08, 0.025, 0.026), vec3(0.28, 0.14, 0.13), openLift);
         col = mix(col * cavityTint, col, mix(0.20, 1.0, frontVis));
+        // Every tooth is its own shade, and the row darkens towards the corners of the mouth
+        col *= mix(1.0, 0.93 + 0.12 * toothNoise(vec2(floor(vRestPos.x * 135.0 + 0.5), 3.0)), tm);
+        col *= 1.0 - 0.45 * smoothstep(0.010, 0.026, abs(vRestPos.x));
         // Slight upper-lip cast shadow darkening upper tooth crowns subtly
         float upperShade = smoothstep(0.232, 0.244, vRestPos.y);
         col *= 1.0 - upperShade * (1.0 - openLift * 0.65) * 0.22;
@@ -157,15 +162,22 @@ export function createTeethGumsMaterial(opts = {}) {
           // Gate specular/env reflections behind premolars so molars look like shaded wet enamel, never chrome
           reflectedLight.directSpecular *= frontVisS;
           reflectedLight.indirectSpecular *= frontVisS * frontVisS;
+          // Behind lips that hardly part there is almost no light
+          reflectedLight.directDiffuse *= uLipShade;
+          reflectedLight.indirectDiffuse *= uLipShade;
+          reflectedLight.directSpecular *= uLipShade * uLipShade;
+          reflectedLight.indirectSpecular *= uLipShade * uLipShade;
           // Subtle ivory subsurface warmth on front enamel
           float openLiftS = mix(0.35, 1.0, smoothstep(0.0, 0.6, uJawOpen));
-          reflectedLight.directDiffuse += diffuseColor.rgb * vec3(1.0, 0.76, 0.58) * tmS * frontVisS * 0.065 * openLiftS;
+          reflectedLight.directDiffuse += diffuseColor.rgb * vec3(1.0, 0.76, 0.58) * tmS * frontVisS * 0.065 * openLiftS * uLipShade;
         }
         `
       );
   };
 
-  function update(exprState = null) {
+  /** `lipsApart`: how much further apart the lips are than at rest, in metres. */
+  function update(exprState = null, lipsApart = 1) {
+    uniforms.uLipShade.value = THREE.MathUtils.lerp(0.10, 1, THREE.MathUtils.smoothstep(lipsApart, 0.001, 0.007));
     if (exprState) {
       uniforms.uJawOpen.value = exprVal(exprState, 'jaw_drop');
     }
@@ -176,7 +188,7 @@ export function createTeethGumsMaterial(opts = {}) {
 
 export function createTongueMaterial(opts = {}) {
   const uniforms = {
-    uTongueColor: { value: new THREE.Color(opts.tongueColor || '#ae555a') },
+    uTongueColor: { value: new THREE.Color(opts.tongueColor || '#8f4648') },
   };
 
   const material = new THREE.MeshPhysicalMaterial({
@@ -256,7 +268,10 @@ export function createTongueMaterial(opts = {}) {
         float pap = aaPapillae(vRestPos.xz, 280.0) * 0.62 + aaPapillae(vRestPos.xz + vec2(0.13, 0.27), 520.0) * 0.38;
         float depthDark = smoothstep(0.114, 0.062, vRestPos.z);
 
-        vec3 col = uTongueColor * (0.90 + pap * 0.20);
+        vec3 col = uTongueColor * (0.72 + pap * 0.50);
+        // Thin pale coating on the back, darker towards the edges where the teeth shade it
+        col = mix(col, vec3(0.42, 0.27, 0.25), 0.28 * tNoise(vRestPos.xz * 160.0) * smoothstep(0.014, 0.004, abs(vRestPos.x)));
+        col *= 1.0 - 0.45 * smoothstep(0.006, 0.020, abs(vRestPos.x));
         // Slightly paler pink dorsal surface, deeper ruby underside/groove
         col = mix(col, col * vec3(1.12, 0.98, 1.0), smoothstep(0.224, 0.236, vRestPos.y) * 0.35);
         col *= 1.0 - groove * 0.28;

@@ -1,0 +1,85 @@
+#!/usr/bin/env python3
+"""Do teeth or tongue come through the skin? Counts it over random heads in every expression preset (about 20 s).
+
+  .venv/bin/python scripts/scans/check_mouth.py     after export_shape.py; exits 1 when a smile or a resting face fails
+"""
+import json
+import re
+import struct
+import sys
+from pathlib import Path
+
+import numpy as np
+
+ROOT = Path(__file__).resolve().parents[2]
+ASSETS = ROOT / 'public' / 'assets'
+HEADS = 40
+SHOWS = .0002  # metres
+
+
+def load():
+    meta = json.loads((ASSETS / 'gnm_meta.json').read_text())
+    mesh, ident = (ASSETS / 'gnm_mesh.bin').read_bytes(), (ASSETS / 'gnm_identity.bin').read_bytes()
+    kinds = dict(uint16=np.uint16, uint32=np.uint32, float32=np.float32)
+
+    def cut(d):
+        t = kinds[d['dtype']]
+        return np.frombuffer(mesh, t, d['length'] // t().itemsize, d['offset'])
+
+    T = cut(meta['canonical']['positions']).reshape(-1, 3).astype(float)
+    K, N = struct.unpack('<II', ident[:8])
+    scales = np.frombuffer(ident, np.float32, K, 8)
+    at = 8 + K * 4 + K * 48 + 48
+    mean = T + np.frombuffer(ident, np.int16, N * 3, at + 4).reshape(-1, 3) * struct.unpack('<f', ident[at:at + 4])[0] / 32767
+    modes = np.frombuffer(ident, np.int16, K * N * 3, at + 4 + 2 * (N * 3 + N * 3 % 2)).reshape(K, -1) * (scales[:, None] / 32767)
+    return meta, cut, mean, modes
+
+
+def in_front(p, skin, verts):
+    """How far each point lies in front of the skin, seen from straight ahead; -1 beside it."""
+    a, b, c = (p[skin[:, k]] for k in range(3))
+    q = p[verts][:, None]
+    d = (b[:, 0] - a[:, 0]) * (c[:, 1] - a[:, 1]) - (c[:, 0] - a[:, 0]) * (b[:, 1] - a[:, 1])
+    a, b, c, d = (x[d > 1e-9] for x in (a, b, c, d))
+    u = ((q[..., 0] - a[:, 0]) * (c[:, 1] - a[:, 1]) - (c[:, 0] - a[:, 0]) * (q[..., 1] - a[:, 1])) / d
+    v = ((b[:, 0] - a[:, 0]) * (q[..., 1] - a[:, 1]) - (q[..., 0] - a[:, 0]) * (b[:, 1] - a[:, 1])) / d
+    z = np.where((u >= 0) & (v >= 0) & (u + v <= 1), a[:, 2] + u * (b[:, 2] - a[:, 2]) + v * (c[:, 2] - a[:, 2]), -9).max(1)
+    return np.where(z > -8, q[:, 0, 2] - z, -1)
+
+
+def main():
+    meta, cut, mean, modes = load()
+    ids = lambda n: cut(meta['parts'][n]['renderToOrig']).astype(int)
+    r2o = ids('skin')
+    lining = np.zeros(len(mean))
+    np.maximum.at(lining, r2o, cut(meta['parts']['skin']['attrs']['mouthSock']))
+    tri = r2o[cut(meta['parts']['skin']['indices']).reshape(-1, 3)]
+    c = mean[tri].mean(1)
+    tri = tri[(lining[tri].max(1) < .02) & (c[:, 1] > .19) & (c[:, 1] < .262) & (c[:, 2] > .07) & (np.abs(c[:, 0]) < .045)]
+    raw = np.frombuffer((ASSETS / 'gnm_expressions.bin').read_bytes(), np.int16).reshape(-1, 4)
+    names = {e['name']: e for e in meta['expressions']}
+    source = (ROOT / 'src' / 'anim' / 'blendshapeMap.js').read_text()
+    faces = {m[1]: {k: float(v) for k, v in re.findall(r'(\w+): ([\d.]+)', m[2])}
+             for m in re.finditer(r"id: '(\w+)',\s*label: '[^']*',\s*expressions: \{([^}]*)\}", source)}
+    rng = np.random.default_rng(3)
+    heads = [mean] + [mean + (rng.normal(0, .9, len(modes)) @ modes).reshape(-1, 3) for _ in range(HEADS)]
+    parts = {n: np.unique(ids(n)) for n in ('upper_teeth', 'lower_teeth', 'tongue')}
+    bad = 0
+    for face, weights in faces.items():
+        worst = []
+        for h in heads:
+            p = h.copy()
+            for n, w in weights.items():
+                e = names[n]
+                s = raw[e['offset']:e['offset'] + e['count']]
+                p[s[:, 0].view(np.uint16)] += w * s[:, 1:] * (e['scale'] / 32767)
+            worst.append([in_front(p, tri, v).max() for v in parts.values()])
+        worst = np.array(worst)
+        shows = (worst > SHOWS).sum(0)
+        bad += shows.sum() if face in ('neutral', 'warmSmile') else max(0, shows.sum() - 2)
+        print(f'{face:10s}', ', '.join(f'{n} {w * 1000:+.1f} mm, {k} of {len(heads)}' for n, w, k in zip(parts, worst.max(0), shows)))
+    sys.exit(1 if bad else 0)
+
+
+if __name__ == '__main__':
+    main()
