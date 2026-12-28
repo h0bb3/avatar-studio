@@ -882,20 +882,25 @@ def long_style(gr, *, seed, part_x, part_bend, layers, ylen, rise, wave=None, cl
     """Hair that is parted, falls over the ears and hangs: bob, wavy, long."""
     out = []
 
+    def line(q):
+        # A parting drawn with a comb wanders a little: a straight one looks like a seam
+        z = q[:, 2]
+        return part_x + part_bend * np.sin(z * 45) + 0.0011 * np.sin(z * 210 + seed) + 0.0006 * np.sin(z * 520 + 2 * seed)
+
     def part_side(q):
-        return np.tanh((q[:, 0] - part_x - part_bend * np.sin(q[:, 2] * 45)) / lerp(0.0014, 0.032, smoothstep(0.000, -0.046, q[:, 2])))
+        return np.tanh((q[:, 0] - line(q)) / lerp(0.0014, 0.032, smoothstep(0.000, -0.046, q[:, 2])))
 
     def off_part(q, gap):
         # No roots on the line itself: locks from both sides would close it like a zip
-        d = np.abs(q[:, 0] - part_x - part_bend * np.sin(q[:, 2] * 45))
+        d = np.abs(q[:, 0] - line(q))
         return ((d > gap * smoothstep(-0.040, 0.0, q[:, 2])) | (q[:, 1] < 0.355)) * 1.0
 
     def at_part(q):
-        return off_part(q, 0.0009) * (np.abs(q[:, 0] - part_x - part_bend * np.sin(q[:, 2] * 45)) < 0.0075) * (q[:, 1] > 0.355) * (q[:, 2] > -0.045) * 1.0
+        return off_part(q, 0.0006) * (np.abs(q[:, 0] - line(q)) < 0.0075) * (q[:, 1] > 0.355) * (q[:, 2] > -0.045) * 1.0
 
     def at_edge(q):
         # Closest to the line, or its edge is ragged
-        return at_part(q) * np.exp(-np.abs(q[:, 0] - part_x - part_bend * np.sin(q[:, 2] * 45)) / 0.0018)
+        return at_part(q) * np.exp(-np.abs(q[:, 0] - line(q)) / 0.0018)
 
     # A close row of roots along the parting, and short ones below: a long lock is bare for its first centimetre
     layers = layers + [(1700, 0.0, 0.7, [1, 1, 1, 0, 0, 0, 0, 0], (0.0028, 0.0046)), (1700, 0.0, 0.35, [1, 1, 1, 0, 0, 0, 0, 0], (0.0026, 0.0040))]
@@ -980,9 +985,9 @@ def long_style(gr, *, seed, part_x, part_bend, layers, ylen, rise, wave=None, cl
     out.append(baby_hair(gr, seed + 8, 950, fringe))
 
     # Single hairs from the parting itself, to either side: without them its edge is a row of teeth
-    i, rng = gr.roots(1500, seed + 12, where=lambda q: at_part(q) * (np.abs(q[:, 0] - part_x - part_bend * np.sin(q[:, 2] * 45)) < 0.0035))
+    i, rng = gr.roots(2000, seed + 12, where=lambda q: at_part(q) * (np.abs(q[:, 0] - line(q)) < 0.0035))
     m = len(i)
-    way = np.where(gr.p[i, 0] - part_x - part_bend * np.sin(gr.p[i, 2] * 45) + rng.normal(0, 0.0012, m) >= 0, 1.0, -1.0)
+    way = np.where(gr.p[i, 0] - line(gr.p[i]) + rng.normal(0, 0.0022, m) >= 0, 1.0, -1.0)
     own = rng.normal(0, 0.22, (m, 3))
     P = grow(gr.f, gr.fs, gr.p[i], gr.n[i], rng.uniform(0.010, 0.024, m), lambda q, u: v3(way * 1.0, -0.15, -0.35) + own, np.full(m, 0.0016), 0.008, rng.random(m), rng.uniform(0.02, 0.10, m), stiff=0.15, hug=0.5)
     out.append(dict(P=resample(push_out(P, gr.f, gr.fs, 0.0008), k), width=card_width(k, rng.uniform(0.0008, 0.0017, m), root=1, tip=0.6), tile=np.full(m, 6), root=i, roll=0.2))

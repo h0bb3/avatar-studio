@@ -348,7 +348,7 @@ export function createEyeOuterMaterial() {
     envMapIntensity: 0.75,
   });
 
-  material.customProgramCacheKey = () => 'avatar-studio-eye-outer-v7';
+  material.customProgramCacheKey = () => 'avatar-studio-eye-outer-v8';
 
   material.onBeforeCompile = (shader) => {
     shader.fragmentShader = shader.fragmentShader
@@ -380,6 +380,8 @@ export function createEyeOuterMaterial() {
           #if NUM_DIR_LIGHTS > 1
             lamps += screenIn(seen, directionalLights[1].direction, vec2(0.035, 0.13)) * vec3(0.10, 0.11, 0.125);
           #endif
+          // The pale table below the face: under heavy lids it is all that shines in the eye
+          lamps += screenIn(seen, normalize((viewMatrix * vec4(0.10, -0.30, 0.95, 0.0)).xyz), vec2(0.15, 0.045)) * vec3(0.17, 0.162, 0.150);
           reflectedLight.directSpecular = lamps;
           clearcoatSpecularDirect = vec3(0.0);
           // The same lamps stand in the picture of the room, too coarse to be seen this sharply

@@ -144,7 +144,7 @@ export function createSkinMaterial(textures = {}, opts = {}) {
     envMapIntensity: 0.66,
   });
 
-  material.customProgramCacheKey = () => 'avatar-studio-skin-v17';
+  material.customProgramCacheKey = () => 'avatar-studio-skin-v18';
 
   material.onBeforeCompile = (shader) => {
     Object.assign(shader.uniforms, uniforms);
@@ -279,6 +279,16 @@ export function createSkinMaterial(textures = {}, opts = {}) {
           if (abs(det) < 1e-10) return N;
           vec3 surfGrad = sign(det) * (dHdx * r1 + dHdy * r2);
           return normalize(abs(det) * N - strength * surfGrad);
+        }
+
+        // The fine folds across the lips, about one a millimetre, none like the next (0 to 1 deep)
+        float lipFolds(vec3 p) {
+          float bend = (fbm2(p.xy * 260.0) - 0.5) * 1.6 + p.x * abs(p.y - 0.236) * 9000.0;
+          vec2 q = vec2(p.x * 1050.0 + bend, p.y * 420.0);
+          float thin = smoothstep(0.35, 0.95, fwidth(q.x));
+          float a = 1.0 - abs(valueNoise(q) * 2.0 - 1.0), b = 1.0 - abs(valueNoise(q * vec2(1.9, 1.6) + 31.0) * 2.0 - 1.0);
+          float here = 0.25 + 0.75 * smoothstep(0.30, 0.70, valueNoise(p.xy * 330.0 + 5.0));
+          return mix((smoothstep(0.45, 1.0, a) * 0.6 + smoothstep(0.4, 1.0, b) * 0.4) * here, 0.2, thin);
         }
 
         // Smooth analytical facial wrinkle field (zero mesh-triangle faceting!)
@@ -555,6 +565,7 @@ export function createSkinMaterial(textures = {}, opts = {}) {
 
         // 8. Lipstick over the lips' own colour
         baseCol = mix(baseCol, uLipColor, lipMask * uLipOpacity);
+        baseCol *= mix(vec3(1.0), mix(vec3(1.0, 0.94, 0.935), vec3(0.88, 0.76, 0.76), lipFolds(vSkinRestPos)), lipMask);
 
         // 9. Creases of the live expression (the resting ones are in the skin map)
         vec4 wSmooth = evalSmoothWrinkles(vCrease);
@@ -691,6 +702,11 @@ export function createSkinMaterial(textures = {}, opts = {}) {
           float mBump = max(evalProceduralMoles(vSkinRestPos, uSkinSeed, uMoles).y, evalCustomMarkBump(vSkinRestPos));
           wH += mBump * 0.42 * (1.0 - mouthM);
           normal = perturbByHeight(normal, -vViewPosition, dFdx(wH), dFdy(wH), 0.014 * (1.0 - mouthM));
+          float lipM = texture2D(uSkinMasks, vSkinUv).r * (1.0 - mouthM);
+          if (lipM > 0.01) {
+            float lipH = -lipFolds(vSkinRestPos);
+            normal = perturbByHeight(normal, -vViewPosition, dFdx(lipH), dFdy(lipH), 0.00009 * lipM);
+          }
         }
         `
       )
@@ -752,6 +768,7 @@ export function createSkinMaterial(textures = {}, opts = {}) {
       );
   };
 
+  let creased = 0.3; // `wrinkles` of the person
   function update(appearanceState = {}, exprState = null, keyLightDir = null, keyLightColor = null) {
     if (appearanceState.skinTone !== undefined) {
       uniforms.uSkinTone.value = THREE.MathUtils.clamp(appearanceState.skinTone, 0, 1);
@@ -871,9 +888,11 @@ export function createSkinMaterial(textures = {}, opts = {}) {
       const lidTight = 0.5 * (exprVal(exprState, 'lid_tightener_l') + exprVal(exprState, 'lid_tightener_r'));
       const noseWrinkle = 0.5 * (exprVal(exprState, 'nose_wrinkler_l') + exprVal(exprState, 'nose_wrinkler_r'));
 
+      if (appearanceState.wrinkles !== undefined) creased = THREE.MathUtils.clamp(appearanceState.wrinkles, 0, 1);
       uniforms.uWrinkleExpr.value.set(
-        THREE.MathUtils.clamp(browRaise * 1.15, 0, 1.2),
-        THREE.MathUtils.clamp(Math.max(cheekRaise, smile * 0.85, lidTight * 0.72), 0, 1.2),
+        THREE.MathUtils.clamp(browRaise * 1.15, 0, 1.2) * THREE.MathUtils.lerp(0.55, 1.15, creased),
+        // Crow's feet come with age: young skin only folds a little
+        THREE.MathUtils.clamp(Math.max(cheekRaise, smile * 0.85, lidTight * 0.72), 0, 1.2) * THREE.MathUtils.lerp(0.15, 1.5, creased),
         THREE.MathUtils.clamp(Math.max(smile * 1.05, cheekRaise * 0.75, noseWrinkle * 0.55), 0, 1.2),
         THREE.MathUtils.clamp(Math.max(browLower * 1.25, noseWrinkle * 0.45), 0, 1.2)
       );
