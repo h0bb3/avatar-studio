@@ -76,12 +76,12 @@ export function createTeeth(jaws, at) {
     // What a person's teeth have in common, left and right
     const long = [0, 1, 2, 3, 4, 5, 6, 7].map((n) => (n < 3 ? rnd() * 0.09 : rnd() * 0.03));
     long[1] -= 0.05; // the lateral incisor is the shorter one
-    const wide = 1 + rnd() * 0.035;
+    const wide = 1.02 + rnd() * 0.025;
     for (const t of teeth) {
       const [yaw, tilt, lean, push, drop, slide] = [rnd(), rnd(), rnd(), rnd(), rnd(), rnd()];
       const front = t.n < 3 ? 1 : 0.4;
       const amount = crooked * front * (t.upper ? 1 : 1.35);
-      const a = yaw * 0.42 * amount, b = tilt * 0.16 * amount, l = lean * 0.15 * amount;
+      const a = yaw * 0.28 * amount, b = tilt * 0.16 * amount, l = lean * 0.10 * amount;
       const [ox, oz] = t.out, tx = oz, tz = -ox;
       const c = [0, 1, 2].map((k) => t.verts.reduce((s, v) => s + rest[v * 3 + k], 0) / t.verts.length);
       const up = t.upper ? 1 : -1;

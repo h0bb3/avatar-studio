@@ -25,13 +25,13 @@ export function createTeethGumsMaterial(opts = {}) {
     color: 0xffffff,
     roughness: 0.28,
     metalness: 0.0,
-    clearcoat: 0.58,
+    clearcoat: 0.42,
     clearcoatRoughness: 0.18,
     ior: 1.56,
     envMapIntensity: 0.72,
   });
 
-  material.customProgramCacheKey = () => 'avatar-studio-teeth-gums-v3';
+  material.customProgramCacheKey = () => 'avatar-studio-teeth-gums-v4';
 
   material.onBeforeCompile = (shader) => {
     Object.assign(shader.uniforms, uniforms);
@@ -106,11 +106,11 @@ export function createTeethGumsMaterial(opts = {}) {
           uEnamelColor * vec3(1.02, 0.94, 0.80),
           cervical * 0.52
         );
-        enamel *= 1.0 + cloud * 0.14;
+        enamel *= 1.0 + cloud * 0.08;
         // The edge lets light through into the dark mouth
         enamel = mix(enamel, enamel * vec3(0.74, 0.78, 0.84), smoothstep(0.80, 1.0, vTooth.y) * 0.7);
         // Teeth shade each other where they meet
-        enamel *= mix(vec3(1.0), vec3(0.42, 0.33, 0.27), smoothstep(0.62, 1.02, abs(vTooth.x)) * 0.85);
+        enamel *= mix(vec3(1.0), vec3(0.42, 0.33, 0.27), smoothstep(0.78, 1.04, abs(vTooth.x)) * 0.75);
         // Subtle crevice darkening where tooth meets gum
         float gumSeam = 1.0 - smoothstep(0.0, 0.22, abs(vToothMask - 0.5));
         enamel *= 1.0 - gumSeam * 0.18;
@@ -143,9 +143,14 @@ export function createTeethGumsMaterial(opts = {}) {
         /* glsl */ `
         float frontVisR = smoothstep(0.088, 0.118, vRestPos.z);
         float tmR = smoothstep(0.25, 0.75, vToothMask);
-        float roughnessFactor = mix(0.38, 0.28, tmR);
+        float roughnessFactor = mix(0.38, 0.34, tmR);
         roughnessFactor = mix(0.78, roughnessFactor, frontVisR);
         `
+      )
+      .replace(
+        '#include <lights_fragment_begin>',
+        // Light spreads inside enamel: the lip's cast shadow is no hard line across the teeth
+        THREE.ShaderChunk.lights_fragment_begin.replaceAll('LightShadow.shadowIntensity', 'LightShadow.shadowIntensity * 0.35'),
       )
       .replace(
         '#include <lights_physical_fragment>',
@@ -155,7 +160,7 @@ export function createTeethGumsMaterial(opts = {}) {
           float frontVisL = smoothstep(0.088, 0.118, vRestPos.z);
           float tmL = smoothstep(0.25, 0.75, vToothMask);
           #ifdef USE_CLEARCOAT
-            material.clearcoat = mix(0.22, 0.58, tmL) * frontVisL;
+            material.clearcoat = mix(0.22, 0.42, tmL) * frontVisL;
             material.clearcoatRoughness = clamp(mix(0.32, 0.18, tmL) + (1.0 - frontVisL) * 0.45 + geometryRoughness, 0.0525, 1.0);
           #endif
         }
