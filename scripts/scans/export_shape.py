@@ -63,31 +63,56 @@ def fill_inside(m, T, fields, inside, rings, what):
 # Down the middle of the lips on the outside: from the edge of the upper lip to where they meet, and on to the lower edge
 UPPER, LOWER = [12279, 12276, 12272, 12285, 12282], [12280, 12271, 12284, 12270]
 ALONG = .6      # how far the teeth follow the lips: 0 lets them through thin lips, 1 through the chin below full ones
-STEP = 6.0      # mm of lip height for one step of the slider
+STEP = 7.0      # mm of lip height for one step of the slider on ordinary lips
+REACH = 2.5, 3  # mm: so fast the steps shrink towards thin and towards full, or people pass what anybody has
+SOFT = .004
+FAR = 2.0       # how firmly the rest of the head stays, against 14 round the mouth
+PRESSED = 80    # percent of the thin-lipped to leave out
 
 
-def fuller_lips(m, T):
-    """How faces with fuller lips differ around the mouth. Moving the lips as they are up, down and out only looks pursed."""
+def lip_curve(m, T):
+    """The mouths of thin-lipped, ordinary and full-lipped people lie on a curve: `rise` per mm of lip height, and `bend`
+    per mm squared. Thin lips are narrow but lie as far out as ordinary ones; only full ones come forward."""
     X = np.stack([np.load(f)['rest'] for f in sorted((ava.CACHE / 'people').glob('??????.npz')) if f.stem not in HELD_OUT])
+    mir = m['mirror_indices']; X = (X + X[:, mir] * [-1, 1, 1]) / 2
     high = (X[:, UPPER[0], 1] - X[:, LOWER[-1], 1]) * 1000
-    out = (X[:, UPPER[2], 2] + X[:, LOWER[2], 2] - 2 * X[:, 12291, 2]) * 500       # against the skin under the nose
-    norm = lambda v: (v - v.mean()) / v.std()
-    full = norm(norm(high) + .6 * norm(out))
-    slope = np.tensordot(full, X - X.mean(0), 1) / len(X)
-    mir = m['mirror_indices']; slope = (slope + slope[mir] * [-1, 1, 1]) / 2
+    d = high - high.mean()
+    A = np.stack([np.ones_like(d), d, d * d], 1)
+    # Some press their lips together, and pressed lips look sucked in rather than thin: below the average, only the
+    # fifth whose lips lie furthest out for their height counts
+    out = X[:, UPPER[2:] + LOWER[:3], 2].mean(1) - (X[:, 12291, 2] + X[:, 12263, 2]) / 2
+    out -= A @ np.linalg.lstsq(A, out, rcond=None)[0]
+    use = (d > 0) | (out > np.percentile(out[d < 0], PRESSED))
+    rise, bend = np.linalg.lstsq(A[use], X[use].reshape(use.sum(), -1), rcond=None)[0][1:].reshape(2, -1, 3)
     # What the whole lower face does along with it belongs to other sliders
-    ring = group(m, 'skin_exterior') & (T[:, 2] > .09) & (np.hypot(T[:, 0] / 1.3, T[:, 1] - .233) > .024) & (np.hypot(T[:, 0] / 1.3, T[:, 1] - .233) < .030)
-    slope -= slope[ring].mean(0)
-    grow = (slope[UPPER[0], 1] - slope[LOWER[-1], 1]) * 1000
-    print(f'lips: height {high.mean():.1f} +- {high.std():.1f} mm; one sd of fuller gives {grow:.1f} mm')
-    return slope * STEP / grow
+    far = np.hypot(T[:, 0] / 1.3, T[:, 1] - .233)
+    ring = group(m, 'skin_exterior') & (T[:, 2] > .09) & (far > .024) & (far < .030)
+    print(f'lips: height {high.mean():.1f} mm, 2 to 98 %: {np.percentile(high, [2, 98]).round(1)}')
+    return rise - rise[ring].mean(0), bend - bend[ring].mean(0)
 
 
-def calm_teeth(m, T, basis, lips):
-    """Teeth only partly come along when lips grow. Only that one direction of the modes changes for them."""
+def solve_lips(m, T, basis, fields):
+    """The curve in the modes. `height` tells how high the lips of any head are; the bend must not change that."""
+    mir = m['mirror_indices']
+    B = (basis + basis[:, mir] * [-1, 1, 1]) / 2
+    skin = group(m, 'skin_exterior')
+    height = (B[:, UPPER[0], 1] - B[:, LOWER[-1], 1]) * 1000
+    far = np.hypot(T[:, 0] / 1.3, T[:, 1] - .233) + 9 * (T[:, 2] < .07)
+    near = 1 - np.clip((far - .022) / .016, 0, 1); near = near * near * (3 - 2 * near)
+    w = np.sqrt(np.where(skin, FAR + 14 * near, 0))[:, None]
+    A = (B * w).reshape(len(B), -1).T
+    G = A.T @ A; G += SOFT * np.diag(G).mean() * np.eye(len(G))
+    rise, bend = (np.linalg.solve(G, A.T @ (f * near[:, None] * w).ravel()) for f in fields)
+    rise /= height @ rise
+    return height, rise, bend - rise * (height @ bend)
+
+
+def calm_teeth(m, T, basis, *ways):
+    """Teeth only partly come along when lips change. Only those directions of the modes change for them."""
     mouth = np.unique(m['triangles'][~group(m, 'skin')[m['triangles']].any(1)]); mouth = mouth[T[mouth, 1] < .275]
-    moves = (1 - ALONG) * np.tensordot(lips, basis[:, mouth], 1)
-    basis[:, mouth] -= (lips / (lips @ lips))[:, None, None] * moves
+    V = np.stack(ways)
+    moves = (1 - ALONG) * np.tensordot(V, basis[:, mouth], 1)
+    basis[:, mouth] -= np.tensordot(np.linalg.pinv(V), moves, 1)
 
 
 def main():
@@ -104,15 +129,20 @@ def main():
     seat_teeth(m, T, fields)
     groups = {str(n): g > .5 for n, g in zip(m['vertex_group_names'], m['vertex_groups'])}
     normals = compute_vertex_normals(T, m['triangles'].astype(np.int32))
-    meta, vectors = build_semantic_sliders(T, normals, basis, m['mirror_indices'].astype(np.int32), groups, fuller_lips(m, T))
-    calm_teeth(m, T, basis, np.array(vectors['lipFullness']))
+    meta, vectors = build_semantic_sliders(T, normals, basis, m['mirror_indices'].astype(np.int32), groups)
+    height, rise, bend = solve_lips(m, T, basis, lip_curve(m, T))
+    calm_teeth(m, T, basis, rise, bend)
+    vectors['lipFullness'] = [round(float(c), 6) for c in rise * STEP]
+    mean = T + offset
+    lips = {'mean': round(float(mean[UPPER[0], 1] - mean[LOWER[-1], 1]) * 1000, 3), 'step': STEP, 'reach': REACH,
+            'height': [round(float(c), 6) for c in height], 'bend': [round(float(c), 7) for c in bend]}
     q = lambda x, s: np.clip(np.round(x / s * 32767), -32767, 32767).astype(np.int16)
     scales = np.abs(basis).max((1, 2)).astype(np.float32); ms = np.float32(np.abs(offset).max())
     pad = b'\0' * (2 * (offset.size % 2))
     (OUT / 'gnm_identity.bin').write_bytes(b''.join([
         struct.pack('<II', K, len(T)), scales.tobytes(), jbasis.astype(np.float32).tobytes(),
         z['joints'].astype(np.float32).tobytes(), ms.tobytes(), q(offset, ms).tobytes(), pad, q(basis, scales[:, None, None]).tobytes()]))
-    (OUT / 'semantic_sliders.json').write_text(json.dumps({'sliders': meta, 'vectors': vectors, 'numModes': K}, indent=2))
+    (OUT / 'semantic_sliders.json').write_text(json.dumps({'sliders': meta, 'vectors': vectors, 'lips': lips, 'numModes': K}, indent=2))
     print(K, 'modes;', (OUT / 'gnm_identity.bin').stat().st_size // 1024, 'kB')
     for s in meta:
         print(f"{s['id']:16s}", {k: v for k, v in s.items() if k in ('stats', 'target_p90_mm', 'other_med_mm', 'l2_sigma')})

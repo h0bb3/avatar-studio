@@ -101,10 +101,10 @@ const sliderProps = Object.fromEntries(
     key,
     {
       type: 'number',
-      minimum: -1,
+      minimum: key === 'lipFullness' ? -2 : -1,
       maximum: key === 'lipFullness' ? 2 : 1,
       description: key === 'lipFullness'
-        ? 'Thin (-1) to full (2) lips. One step is about 6 mm of lip height; people usually have some 18 mm.'
+        ? 'Thin (-2) to full (2) lips, from where this head has them. The steps shrink towards what people have at most and at least: 9 to 28 mm of lip height, usually 12 to 24.'
         : `Semantic identity slider "${key}" in [-1, 1].`,
     },
   ]),
@@ -150,13 +150,13 @@ export const TOOLS = [
   {
     name: 'set_identity',
     description:
-      'Update one or more bilaterally symmetric semantic identity sliders in [-1, 1] (lipFullness up to 2) and/or natural facial micro-asymmetry parameters. Unspecified values keep their current state unless reset is true.',
+      'Update one or more bilaterally symmetric semantic identity sliders in [-1, 1] (lipFullness in [-2, 2]) and/or natural facial micro-asymmetry parameters. Unspecified values keep their current state unless reset is true.',
     inputSchema: {
       type: 'object',
       properties: {
         sliders: {
           type: 'object',
-          description: 'Map of semantic identity slider names to values in [-1, 1], lipFullness in [-1, 2].',
+          description: 'Map of semantic identity slider names to values in [-1, 1], lipFullness in [-2, 2].',
           properties: sliderProps,
           additionalProperties: { type: 'number', minimum: -1, maximum: 1 },
         },

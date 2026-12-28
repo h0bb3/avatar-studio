@@ -22,6 +22,7 @@ import { fileURLToPath } from 'node:url';
 import puppeteer from 'puppeteer-core';
 import { start as startBridgeServer } from '../bridge/server.js';
 import { Client } from '../bridge/node_modules/@modelcontextprotocol/sdk/dist/esm/client/index.js';
+import { addSliders } from '../src/rig/sliders.js';
 import { StreamableHTTPClientTransport } from '../bridge/node_modules/@modelcontextprotocol/sdk/dist/esm/client/streamableHttp.js';
 import { TOOLS } from '../src/api/schema.js';
 import { alignedRmsMm } from './align.mjs';
@@ -114,11 +115,7 @@ async function run() {
   function deformCanonical(sliders, detail = null) {
     const out = new Float32Array(averagePos);
     const raw = Float64Array.from({ length: idK }, (_, k) => detail?.[k] || 0);
-    for (const def of sliderData.sliders) {
-      const val = Number(sliders[def.id]) || 0;
-      const vec = sliderData.vectors[def.id] || [];
-      for (let k = 0; k < Math.min(idK, vec.length); k++) raw[k] += val * vec[k];
-    }
+    addSliders(raw, sliders, { sliderDefs: sliderData.sliders, sliderVectors: sliderData.vectors, lips: sliderData.lips });
     for (let k = 0; k < idK; k++) {
       const w = (raw[k] * idScales[k]) / 32767;
       if (Math.abs(w) < 1e-8) continue;

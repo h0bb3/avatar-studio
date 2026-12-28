@@ -8,6 +8,7 @@ import * as THREE from 'three';
 import { createStudioScene, LIGHTING_PRESETS } from './render/scene.js';
 import { createStudioCamera, CAMERA_PRESETS } from './render/camera.js';
 import { loadGnmModel } from './rig/gnmModel.js';
+import { addSliders } from './rig/sliders.js';
 import { createSkinComposer, skinSettings, faceColor } from './render/skinComposer.js';
 import { personalExpression } from './anim/personal.js';
 import {
@@ -1290,9 +1291,7 @@ async function init() {
       if (dense.length > 0 && opts.dense !== false) {
         facePoints ??= await (await fetch('./assets/face_points.json')).json();
         const start = new Float64Array(gnmData.idScales.length);
-        for (const [id, v] of Object.entries(fit.sliders)) {
-          (gnmData.sliderVectors[id] || []).forEach((w, k) => { start[k] += v * w; });
-        }
+        addSliders(start, fit.sliders, gnmData);
         const shape = fitShape(
           dense.map((i) => ({ points478: photos[i].detected.points478, pose: fit.poses[i] })),
           gnmData,
@@ -1305,9 +1304,9 @@ async function init() {
           },
         );
         if (shape) {
-          const split = splitIdentity(shape.identity, gnmData.sliderDefs, gnmData.sliderVectors);
+          const split = splitIdentity(shape.identity, gnmData);
           fit.sliders = split.sliders;
-          fit.saturatedCount = Object.values(split.sliders).filter((v) => Math.abs(v) >= 0.96).length;
+          fit.saturatedCount = gnmData.sliderDefs.filter((s) => Math.abs(split.sliders[s.id]) >= 0.96 * s.max).length;
           fit.quality.saturatedCount = fit.saturatedCount;
           detail = split.detail;
           shapeErrorMm = Number(shape.errorMm.toFixed(2));

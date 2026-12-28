@@ -1,3 +1,4 @@
+import { addSliders, lipHeight } from './sliders.js';
 import { bindFrontPoint } from './skinPoint.js';
 import * as THREE from 'three';
 import { GLTFExporter } from 'three/examples/jsm/exporters/GLTFExporter.js';
@@ -253,6 +254,7 @@ export async function loadGnmModel(textures, onProgress) {
   // Semantic slider state & PCA vector lookup
   const sliderDefs = sliderData.sliders || [];
   const sliderVectors = sliderData.vectors || {};
+  const lips = sliderData.lips;
   const semanticValues = {};
   for (const s of sliderDefs) {
     semanticValues[s.id] = s.default ?? 0;
@@ -502,9 +504,8 @@ export async function loadGnmModel(textures, onProgress) {
   const nonEyeParts = ['skin', 'upper_teeth', 'lower_teeth', 'tongue'];
 
   // How the head changes with one step of fuller lips, and how full this head's lips are in all, counted in such steps
-  const lipVector = sliderVectors.lipFullness || [];
   const lipField = new Float32Array(numOrig * 3);
-  lipVector.forEach((c, k) => {
+  sliderVectors.lipFullness.forEach((c, k) => {
     const w = (c * idScales[k]) / 32767;
     for (let i = 0; i < lipField.length; i++) lipField[i] += w * idQ[k * lipField.length + i];
   });
@@ -530,16 +531,7 @@ export async function loadGnmModel(textures, onProgress) {
         rawIdentity[k] += faceVariation * Math.sqrt(-2 * Math.log(1 - rnd())) * Math.cos(2 * Math.PI * rnd());
       }
     }
-    for (const s of sliderDefs) {
-      const val = semanticValues[s.id];
-      if (!val) continue;
-      const vec = sliderVectors[s.id];
-      if (!vec) continue;
-      const len = Math.min(idK, vec.length);
-      for (let k = 0; k < len; k++) {
-        rawIdentity[k] += val * vec[k];
-      }
-    }
+    addSliders(rawIdentity, semanticValues, { sliderDefs, sliderVectors, lips });
   }
 
   function updateEyePartGeometry(partName, jointIdx) {
@@ -870,7 +862,7 @@ export async function loadGnmModel(textures, onProgress) {
 
     if (identityDirty) {
       recomputeRawIdentity();
-      lipsNow = lipVector.reduce((s, c, k) => s + c * rawIdentity[k], 0) / (lipVector.reduce((s, c) => s + c * c, 0) || 1);
+      lipsNow = lipHeight(rawIdentity, lips) / lips.step;
       canonicalRest.set(meanPos);
       jointPos.set(baseJointPos);
 
@@ -927,7 +919,7 @@ export async function loadGnmModel(textures, onProgress) {
       }
       // Fuller lips have more to stretch: a smile, a wide or a pursed mouth thins them
       const mean = (n) => ((exprDict[`${n}_l`] || 0) + (exprDict[`${n}_r`] || 0)) / 2;
-      const thinner = 0.34 * Math.max(0, lipsNow) * clamp(mean('lip_corner_puller') + 0.6 * mean('lip_stretcher') + 1.2 * mean('lip_pucker'), 0, 1.2);
+      const thinner = 0.45 * Math.max(0, lipsNow) * clamp(mean('lip_corner_puller') + 0.6 * mean('lip_stretcher') + 1.2 * mean('lip_pucker'), 0, 1.2);
       if (thinner > 1e-4) for (let i = 0; i < lipField.length; i++) canonicalExpr[i] -= thinner * lipField[i];
       poseDirty = true;
       exprDirty = false;
@@ -1822,6 +1814,7 @@ export async function loadGnmModel(textures, onProgress) {
       idScales,
       sliderDefs,
       sliderVectors,
+      lips,
       mirrorIndices,
       expressions,
       exprIndices,

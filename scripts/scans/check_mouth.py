@@ -36,6 +36,16 @@ def load():
     return meta, cut, mean, modes
 
 
+def move_lips(raw, steps):
+    """As `moveLips` in src/rig/sliders.js."""
+    d = json.loads((ASSETS / 'semantic_sliders.json').read_text()); lips = d['lips']
+    a = np.dot(lips['height'], raw)
+    reach = lambda v: lips['reach'][int(v >= 0)]
+    s = reach(a) * np.sinh(a / reach(a)) + steps * lips['step']
+    b = reach(s) * np.arcsinh(s / reach(s))
+    return raw + np.array(d['vectors']['lipFullness']) / lips['step'] * (b - a) + np.array(lips['bend']) * (b * b - a * a)
+
+
 def in_front(p, skin, verts):
     """How far each point lies in front of the skin, seen from straight ahead; -1 beside it."""
     a, b, c = (p[skin[:, k]] for k in range(3))
@@ -63,10 +73,9 @@ def main():
     faces = {m[1]: {k: float(v) for k, v in re.findall(r'(\w+): ([\d.]+)', m[2])}
              for m in re.finditer(r"id: '(\w+)',\s*label: '[^']*',\s*expressions: \{([^}]*)\}", source)}
     rng = np.random.default_rng(3)
-    heads = [mean] + [mean + (rng.normal(0, .9, len(modes)) @ modes).reshape(-1, 3) for _ in range(HEADS)]
-    lips = json.loads((ASSETS / 'semantic_sliders.json').read_text())['vectors']['lipFullness']
-    full = (2 * np.array(lips) @ modes).reshape(-1, 3)      # as full as the slider goes
-    heads += [h + full for h in heads[:HEADS // 2]]
+    raws = [np.zeros(len(modes))] + [rng.normal(0, .9, len(modes)) for _ in range(HEADS)]
+    heads = [mean + (r @ modes).reshape(-1, 3) for r in raws]
+    heads += [mean + (move_lips(r, v) @ modes).reshape(-1, 3) for r in raws[:HEADS // 2] for v in (-2, 2)]     # the slider's ends
     parts = {n: np.unique(ids(n)) for n in ('upper_teeth', 'lower_teeth', 'tongue')}
     def one(weights):
         worst = []

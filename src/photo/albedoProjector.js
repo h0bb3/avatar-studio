@@ -7,6 +7,7 @@
  * and the browser `THREE.CanvasTexture` wrapper (`projectPhotosToAlbedo`).
  */
 import * as THREE from 'three';
+import { addSliders } from '../rig/sliders.js';
 import { HEAD_PIVOT, buildRotationYXZ } from './landmarkMap.js';
 import { solveLinearSystem } from './photoFitter.js';
 
@@ -32,21 +33,15 @@ function linearToSrgbByte(v) {
 
 /** Deform canonical GNM rest positions using exact semantic slider PCA vectors. */
 export function deformCanonicalPositions(gnmData, sliders = {}, detail = null, expressions = null) {
-  const { meanPos, idQ, idScales, sliderDefs, sliderVectors } = gnmData;
+  const { meanPos, idQ, idScales } = gnmData;
   const out = new Float32Array(meanPos);
-  if (!idQ || !idScales || !sliderDefs || !sliderVectors) return out;
+  if (!idQ || !idScales) return out;
 
   const K = idScales.length;
   const stride = meanPos.length;
   const raw = new Float64Array(K);
   if (detail) raw.set(detail);
-  for (const def of sliderDefs) {
-    const val = Number(sliders[def.id]) || 0;
-    if (Math.abs(val) < 1e-7) continue;
-    const vec = sliderVectors[def.id];
-    if (!vec) continue;
-    for (let k = 0; k < Math.min(K, vec.length); k++) raw[k] += val * vec[k];
-  }
+  addSliders(raw, sliders, gnmData);
   for (let k = 0; k < K; k++) {
     if (Math.abs(raw[k]) < 1e-7) continue;
     const w = (raw[k] * idScales[k]) / 32767;

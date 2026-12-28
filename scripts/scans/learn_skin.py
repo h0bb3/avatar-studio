@@ -8,6 +8,7 @@ data, filled by the model itself (EM), so the learned skin is bare. Named contro
 measured on every person, and their directions are found together, so moving one leaves the others alone.
 """
 import json
+import sys
 
 import cv2
 import numpy as np
@@ -220,7 +221,7 @@ def main():
         return (v * trust + cv2.GaussianBlur(v, (0, 0), 40) * (1 - trust))[px]
     maps = np.stack([calm(m) for m in maps]).astype(np.float32)
     np.savez(ava.CACHE / 'skin_model.npz', mean=np.float32(mu), maps=np.float32(maps), px=px, controls=keys, tm=tm, ts=ts, attributes=T, ids=ids[train])
-    export(mu, maps, px, keys, T, shine_map([data[i] for i in ids[train]], px))
+    export(mu, maps, px, keys, T, shine_map([data[i] for i in ids[train]], px), Z)
 
     show = lambda v: (bake.srgb(np.exp(img(v, -9)))[70:440, 60:452] * 255).astype(np.uint8)
     sheet = np.concatenate([np.concatenate([show(mu + s * c)[90:300:2, 80:312:2] for s in (-2.5, -1.2, 0, 1.2, 2.5)], 1) for c in C])
@@ -238,12 +239,24 @@ def shine_map(people, px):
     return cv2.GaussianBlur(np.clip(.5 + .3 * np.log(np.maximum(v, .05)), 0, 1), (0, 0), 2)
 
 
-def export(mu, maps, px, keys, T, shine):
+def write_mean(mu, px, Z):
+    """The mean as a picture. No two lips end in quite the same place, so the mean has less red in them (.32) than
+    each person has (.41): it gets that back, or thin lips fade into the skin and look sucked in."""
+    v = unmask(mu, px)
+    red = v[..., 0] - v[..., 1]
+    more = np.clip(red - np.median(red[Z['chin']]), 0, None) * (.41 / .32 - 1)
+    more *= cv2.GaussianBlur(cv2.dilate(Z['lips'].astype(np.float32), np.ones((9, 9))), (0, 0), 3)
+    v += more[..., None] * np.float32([.5, -.5, -.2])
+    x = bake.srgb(np.exp(spread(v, px)))
+    Image.fromarray((np.clip(x, 0, 1) * 255 + .5).astype(np.uint8)).save(ava.ROOT / 'public/assets/skin/mean.webp', quality=95, method=6)
+
+
+def export(mu, maps, px, keys, T, shine, Z):
     """The browser's copy: the mean as a picture and one sheet with a map per control and per variation."""
     dst = ava.ROOT / 'public' / 'assets' / 'skin'; dst.mkdir(parents=True, exist_ok=True)
     cols = 6; rows = -(-len(maps) // cols)
     save = lambda x, n, q: Image.fromarray((np.clip(x, 0, 1) * 255 + .5).astype(np.uint8)).save(dst / n, quality=q, method=6)
-    save(bake.srgb(np.exp(spread(unmask(mu, px), px))), 'mean.webp', 95)
+    write_mean(mu, px, Z)
     sheet = np.zeros((rows * S, cols * S, 3), np.float32) + .5; scales = []
     for i, b in enumerate(maps):
         s = float(np.percentile(np.abs(b), 99.9)); scales.append(round(s, 5))
@@ -263,4 +276,7 @@ def unmask(v, px):
 
 
 if __name__ == '__main__':
-    main()
+    if '--mean' in sys.argv:        # only the mean again, from the last run
+        z = np.load(ava.CACHE / 'skin_model.npz'); write_mean(z['mean'], z['px'], zones()[0])
+    else:
+        main()

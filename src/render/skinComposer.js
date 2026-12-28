@@ -112,13 +112,17 @@ export const toneFromBrightness = (b) => clamp((-0.95 + Math.sqrt(Math.max(0, 0.
 // The scans hold some shade from the dome's light, which the scene adds again
 const SHADE_TWICE = { underEye: 0.4, lidShade: 1.6 };
 
+// Lips of light people are darker and redder than their skin, those of dark people hardly are (`together` in skin.json)
+const LIPS_BY_TONE = { depth: -0.51, red: 0.59 };
+
 /** The appearance controls as settings for `render`. Zero redness, shadow and so on is less than people usually have. */
 export function skinSettings(a, stats) {
   const under = a.undertone ?? 'neutral';
   const red = a.skinRedness ?? 0.3;
+  const tone = (toneBrightness(clamp(a.skinTone ?? 0.3, 0, 1)) - stats.tone.mean) / stats.tone.sd;
   return {
     controls: {
-      tone: (toneBrightness(clamp(a.skinTone ?? 0.3, 0, 1)) - stats.tone.mean) / stats.tone.sd,
+      tone,
       warmth: (WARMTH[under] ?? 0) + 2 * (a.skinWarmth ?? 0),
       rosy: 2 * (red - 0.3) - (under === 'olive' ? 1.2 : 0),
       redness: 3.2 * (red - 0.3),
@@ -126,8 +130,8 @@ export function skinSettings(a, stats) {
       lidShade: SHADE_TWICE.lidShade + 1.6 * (0.35 - (a.underEyeShadow ?? 0.35)),
       // Clean-shaven men still have a shadow; most women have none
       beardShadow: 1.1 - 2.2 * (a.beardShadow ?? 0.3),
-      lipDepth: -2 * (a.lipDarkness ?? 0),
-      lipRed: 2 * (a.lipRedness ?? 0),
+      lipDepth: LIPS_BY_TONE.depth * tone - 2 * (a.lipDarkness ?? 0),
+      lipRed: LIPS_BY_TONE.red * tone + 2 * (a.lipRedness ?? 0),
     },
     seed: a.skinSeed ?? 1,
     variation: 0.9 * (a.skinVariation ?? 0.6),
@@ -156,8 +160,8 @@ export function skinFromControls(want, variation, stats) {
     skinRedness: round(clamp(0.3 + (2 * want.rosy + 3.2 * want.redness) / 14.24, 0, 1)),
     underEyeShadow: round(clamp(0.35 - want.underEye / 3.2, 0, 1)),
     beardShadow: round(clamp(0.5 - want.beardShadow / 2.2, 0, 1)),
-    lipDarkness: round(clamp(-want.lipDepth / 2, -1, 1)),
-    lipRedness: round(clamp(want.lipRed / 2, -1, 1)),
+    lipDarkness: round(clamp((LIPS_BY_TONE.depth * want.tone - want.lipDepth) / 2, -1, 1)),
+    lipRedness: round(clamp((want.lipRed - LIPS_BY_TONE.red * want.tone) / 2, -1, 1)),
   };
   const got = skinSettings(a, stats).controls;
   const rest = Object.keys(stats).map((n) => (n === 'tone' ? 0 : want[n] - ((got[n] ?? 0) - (SHADE_TWICE[n] ?? 0))));

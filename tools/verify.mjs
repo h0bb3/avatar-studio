@@ -16,7 +16,7 @@ import puppeteer from 'puppeteer-core';
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
 const ROOT = path.resolve(__dirname, '..');
-const DIST_DIR = path.join(ROOT, 'dist');
+const DIST_DIR = process.env.DIST_DIR ? path.resolve(process.env.DIST_DIR) : path.join(ROOT, 'dist');
 const OUT_DIR = path.join(ROOT, 'tmp', 'verify');
 const CHROMIUM_PATH = '/usr/bin/chromium';
 

@@ -9,6 +9,7 @@
  * face follows from the numbers. Expressions are solved per photo, so that a raised
  * brow or a lowered lid is not mistaken for the shape of the skull.
  */
+import { moveLips } from '../rig/sliders.js';
 import { HEAD_PIVOT, buildRotationYXZ } from './landmarkMap.js';
 import { solveLinearSystem, solveWeakPerspectivePose } from './photoFitter.js';
 
@@ -212,7 +213,7 @@ export function fitShape(photos, gnm, table, options = {}) {
 }
 
 /** Split a PCA shape into slider values (within their range) and the rest. */
-export function splitIdentity(identity, sliderDefs, sliderVectors) {
+export function splitIdentity(identity, { sliderDefs, sliderVectors, lips }) {
   const K = identity.length;
   const S = sliderDefs.length;
   const V = sliderDefs.map((s) => sliderVectors[s.id] || []);
@@ -231,9 +232,11 @@ export function splitIdentity(identity, sliderDefs, sliderVectors) {
   const values = solveLinearSystem(A, rhs, S);
   const detail = Array.from(identity);
   const sliders = {};
+  sliderDefs.forEach((s, i) => { sliders[s.id] = Number(Math.max(s.min ?? -1, Math.min(s.max ?? 1, values[i])).toFixed(4)); });
+  moveLips(detail, -sliders.lipFullness, sliderVectors, lips); // first off, since the rig puts it on last
   sliderDefs.forEach((s, i) => {
-    const v = Number(Math.max(s.min ?? -1, Math.min(s.max ?? 1, values[i])).toFixed(4));
-    sliders[s.id] = v;
+    if (s.id === 'lipFullness') return;
+    const v = sliders[s.id];
     for (let k = 0; k < K; k++) detail[k] -= v * (V[i][k] || 0);
   });
   return { sliders, detail };
