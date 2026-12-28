@@ -59,7 +59,7 @@ const BROW_COUNT_PER_SIDE = 520;
 const LASH_SEGMENTS = 4;
 const LASH_VERTS = (LASH_SEGMENTS + 1) * 2;
 const UPPER_LASH_COUNT = 165;
-const LOWER_LASH_COUNT = 84;
+const LOWER_LASH_COUNT = 112;
 
 const FALLBACK_EYE_LEFT = new THREE.Vector3(0.03085, 0.30314, 0.1055);
 const FALLBACK_EYE_RIGHT = new THREE.Vector3(-0.03085, 0.30314, 0.1055);
@@ -770,14 +770,14 @@ export function createHairSystem(argA, argB) {
       const blink = isLeft ? blinkL : blinkR;
       const lenShape = ls.upper
         ? 0.0050 + Math.sin(ls.u * Math.PI * 0.90) * 0.0028 + ls.u * 0.0020
-        : 0.0034 + Math.sin(ls.u * Math.PI) * 0.0018 + ls.u * 0.0008;
+        : 0.0038 + Math.sin(ls.u * Math.PI) * 0.0020 + ls.u * 0.0014;
       const stepLen = (length * lenShape * ls.rLen) / LASH_SEGMENTS;
       const outSweep = ls.signX * (mixNum(-0.16, 0.72, ls.u) + ls.rSweep);
       const vBase = c * LASH_VERTS;
 
       tmpA.copy(fwdDir).lerp(nRoot, 0.35).normalize();
-      pCur.copy(pRoot).addScaledVector(tmpA, ls.upper ? 0.0015 : 0.0012);
-      pCur.addScaledVector(upDir, ls.upper ? 0.0005 : 0.0008 + 0.0004 * ls.rand);
+      pCur.copy(pRoot).addScaledVector(tmpA, ls.upper ? 0.0015 : 0.0006);
+      pCur.addScaledVector(upDir, ls.upper ? 0.0005 : 0.0013 + 0.0004 * ls.rand);
 
       for (let s = 0; s <= LASH_SEGMENTS; s++) {
         const t = s / LASH_SEGMENTS;

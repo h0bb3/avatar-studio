@@ -59,7 +59,7 @@ export function createEyeInnerMaterial(textures = {}, side = 'left') {
     envMapIntensity: 0.38,
   });
 
-  material.customProgramCacheKey = () => `avatar-studio-eye-inner-v9-${side}`;
+  material.customProgramCacheKey = () => `avatar-studio-eye-inner-v10-${side}`;
 
   material.onBeforeCompile = (shader) => {
     Object.assign(shader.uniforms, uniforms);
@@ -176,7 +176,7 @@ export function createEyeInnerMaterial(textures = {}, side = 'left') {
         ownEye = mix(vec3(dot(ownEye, vec3(0.30, 0.55, 0.15))), ownEye, 0.60) * 0.36;
         vec3 deepEye = ownEye * 0.34;
         vec3 brightEye = ownEye * 1.45 + vec3(0.012);
-        vec3 irisCol = mix(deepEye, brightEye, clamp(stroma * 1.15, 0.0, 1.0));
+        vec3 irisCol = mix(deepEye, brightEye, clamp(mix(0.48, stroma * 1.15, 0.72), 0.0, 1.0));
         irisCol = mix(irisCol, irisCol * 1.18, midRing * 0.35);
 
         // Collarette warm-amber melanin fleck ring
@@ -232,16 +232,16 @@ export function createEyeInnerMaterial(textures = {}, side = 'left') {
         float elevation = asin(clamp(headDir.y, -1.0, 1.0));
         float below = mix(uLidUp[k0], uLidUp[k0 + 1], kf) - elevation;
         float above = elevation - mix(uLidLow[k0], uLidLow[k0 + 1], kf);
-        float upperShadow = 1.0 - 0.50 * exp(-max(below, 0.0) / 0.20) - 0.38 * exp(-max(below, 0.0) / 0.045);
+        float upperShadow = 1.0 - 0.50 * exp(-max(below, 0.0) / 0.20) - 0.30 * exp(-max(below, 0.0) / 0.075);
         float lowerShadow = 1.0 - 0.42 * exp(-max(above, 0.0) / 0.055);
         float sideShadow = 1.0 - 0.45 * smoothstep(0.46, 0.88, abs(eyeDir.x));
         // Light spreads inside the white, so even its darkest corner stays warm and never turns charcoal
         float lidShade = upperShadow * lowerShadow * sideShadow;
-        finalCol *= mix(vec3(lidShade), mix(vec3(0.44, 0.33, 0.29), vec3(1.0), lidShade), 1.0 - irisMask);
+        finalCol *= mix(vec3(lidShade), mix(vec3(0.42, 0.35, 0.315), vec3(1.0), lidShade), 1.0 - irisMask);
         // Close to the lids the white is pink with fine vessels
-        finalCol *= mix(vec3(1.0), vec3(1.0, 0.80, 0.77), (1.0 - irisMask) * exp(-max(min(above, below), 0.0) / 0.10));
+        finalCol *= mix(vec3(1.0), vec3(1.0, 0.87, 0.84), (1.0 - irisMask) * exp(-max(min(above, below), 0.0) / 0.07));
         float tearLine = exp(-pow((above - 0.006) / 0.010, 2.0)) * front * smoothstep(0.70, 0.45, abs(eyeDir.x));
-        finalCol += vec3(0.030, 0.028, 0.027) * tearLine;
+        finalCol += vec3(0.075, 0.071, 0.069) * tearLine;
 
         diffuseColor.rgb = finalCol;
         `
@@ -279,7 +279,7 @@ export function createEyeInnerMaterial(textures = {}, side = 'left') {
           // The wet film above mirrors the lamps; the white itself is dull, and the corners see lids instead of the room
           reflectedLight.directSpecular *= 0.30 * lidShade;
           reflectedLight.indirectSpecular *= 0.6 * lidShade * lidShade;
-          reflectedLight.indirectDiffuse += diffuseColor.rgb * vec3(0.42, 0.30, 0.26) * (1.0 - lidShade) * (1.0 - irisMask);
+          reflectedLight.indirectDiffuse += diffuseColor.rgb * vec3(0.40, 0.33, 0.30) * (1.0 - lidShade) * (1.0 - irisMask);
           // Suppress inner iris specular sheet so cornea catchlights stay crisp over deep iris color
           reflectedLight.directSpecular *= mix(1.0, 0.28, irisRing);
         }

@@ -31,7 +31,7 @@ export function createTeethGumsMaterial(opts = {}) {
     envMapIntensity: 0.72,
   });
 
-  material.customProgramCacheKey = () => 'avatar-studio-teeth-gums-v5';
+  material.customProgramCacheKey = () => 'avatar-studio-teeth-gums-v6';
 
   material.onBeforeCompile = (shader) => {
     Object.assign(shader.uniforms, uniforms);
@@ -72,6 +72,12 @@ export function createTeethGumsMaterial(opts = {}) {
         varying vec3 vRestPos;
         varying vec3 vTooth;
 
+        // The mesh ends each tooth in a few straight edges; the gum is drawn over them in an arch
+        float enamelMask() {
+          float line = 0.07 + 0.30 * pow(min(abs(vTooth.x), 1.1), 2.6);
+          return smoothstep(0.25, 0.75, vToothMask) * smoothstep(-0.03, 0.03, vTooth.y - line);
+        }
+
         float toothHash(vec2 p) {
           p = fract(p * vec2(123.34, 456.21));
           p += dot(p, p + 45.32);
@@ -94,7 +100,7 @@ export function createTeethGumsMaterial(opts = {}) {
         '#include <color_fragment>',
         /* glsl */ `
         #include <color_fragment>
-        float tm = smoothstep(0.25, 0.75, vToothMask);
+        float tm = enamelMask();
         float frontVis = smoothstep(0.088, 0.118, vRestPos.z);
 
         // Subtle enamel warmth near gumline & cool translucent ivory at incisal edges
@@ -112,7 +118,7 @@ export function createTeethGumsMaterial(opts = {}) {
         // Teeth shade each other where they meet
         enamel *= mix(vec3(1.0), vec3(0.42, 0.33, 0.27), smoothstep(0.78, 1.04, abs(vTooth.x)) * 0.75);
         // Subtle crevice darkening where tooth meets gum
-        float gumSeam = 1.0 - smoothstep(0.0, 0.22, abs(vToothMask - 0.5));
+        float gumSeam = 1.0 - smoothstep(0.0, 0.22, abs(tm - 0.5));
         enamel *= 1.0 - gumSeam * 0.18;
 
         // Healthy stippled wet oral mucosa gums (smoothly filtered to avoid shimmer)
@@ -142,7 +148,7 @@ export function createTeethGumsMaterial(opts = {}) {
         '#include <roughnessmap_fragment>',
         /* glsl */ `
         float frontVisR = smoothstep(0.088, 0.118, vRestPos.z);
-        float tmR = smoothstep(0.25, 0.75, vToothMask);
+        float tmR = enamelMask();
         float roughnessFactor = mix(0.38, 0.34, tmR);
         roughnessFactor = mix(0.78, roughnessFactor, frontVisR);
         `
@@ -158,7 +164,7 @@ export function createTeethGumsMaterial(opts = {}) {
         #include <lights_physical_fragment>
         {
           float frontVisL = smoothstep(0.088, 0.118, vRestPos.z);
-          float tmL = smoothstep(0.25, 0.75, vToothMask);
+          float tmL = enamelMask();
           #ifdef USE_CLEARCOAT
             material.clearcoat = mix(0.22, 0.42, tmL) * frontVisL;
             material.clearcoatRoughness = clamp(mix(0.32, 0.18, tmL) + (1.0 - frontVisL) * 0.45 + geometryRoughness, 0.0525, 1.0);
@@ -172,7 +178,7 @@ export function createTeethGumsMaterial(opts = {}) {
         #include <lights_fragment_end>
         {
           float frontVisS = smoothstep(0.088, 0.118, vRestPos.z);
-          float tmS = smoothstep(0.25, 0.75, vToothMask);
+          float tmS = enamelMask();
           // Gate specular/env reflections behind premolars so molars look like shaded wet enamel, never chrome
           reflectedLight.directSpecular *= frontVisS;
           reflectedLight.indirectSpecular *= frontVisS * frontVisS;

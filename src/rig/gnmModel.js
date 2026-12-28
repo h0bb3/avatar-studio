@@ -501,6 +501,15 @@ export async function loadGnmModel(textures, onProgress) {
 
   const nonEyeParts = ['skin', 'upper_teeth', 'lower_teeth', 'tongue'];
 
+  // How the head changes with one step of fuller lips, and how full this head's lips are in all, counted in such steps
+  const lipVector = sliderVectors.lipFullness || [];
+  const lipField = new Float32Array(numOrig * 3);
+  lipVector.forEach((c, k) => {
+    const w = (c * idScales[k]) / 32767;
+    for (let i = 0; i < lipField.length; i++) lipField[i] += w * idQ[k * lipField.length + i];
+  });
+  let lipsNow = 0;
+
   function recomputeRawIdentity() {
     if (hasRawOverride) {
       rawIdentity.set(rawIdentityOverride);
@@ -707,6 +716,38 @@ export async function loadGnmModel(textures, onProgress) {
     }
   }
 
+  // The inside of the lids and their rims, with the distance each point keeps to the middle of the eyeball
+  const lidSeats = ['left', 'right'].map((side, k) => {
+    const eye = anchors.eyeCenters?.[side];
+    const c = eye?.center || eye;
+    const list = [];
+    if (!c) return { joint: 2 + k, list, ball: [] };
+    const far = (i) => Math.hypot(basePos[i * 3] - c[0], basePos[i * 3 + 1] - c[1], basePos[i * 3 + 2] - c[2]);
+    for (const i of new Set(partMeta.skin.renderToOrig)) {
+      const r = far(i);
+      if (r < 0.019) list.push([i, r, 1 - smoothstep(0.0151, 0.019, r)]);
+    }
+    const ball = [...new Set(partMeta[`eye_${side}_inner`].renderToOrig)].map((i) => [i, far(i)]);
+    return { joint: 2 + k, list, ball };
+  });
+
+  /** People's faces are learned without the eyeballs, so the lids are laid back onto them: a gap at the corner looks like a mask. */
+  function seatLids() {
+    for (const { joint, list, ball } of lidSeats) {
+      const [cx, cy, cz] = [0, 1, 2].map((a) => jointPos[joint * 3 + a]);
+      const far = (i) => Math.hypot(canonicalRest[i * 3] - cx, canonicalRest[i * 3 + 1] - cy, canonicalRest[i * 3 + 2] - cz);
+      let size = 0;
+      for (const [i, r] of ball) size += far(i) / r / ball.length;
+      for (const [i, r, w] of list) {
+        const now = far(i);
+        const s = 1 + (w * (r * size - now)) / now;
+        canonicalRest[i * 3] = cx + (canonicalRest[i * 3] - cx) * s;
+        canonicalRest[i * 3 + 1] = cy + (canonicalRest[i * 3 + 1] - cy) * s;
+        canonicalRest[i * 3 + 2] = cz + (canonicalRest[i * 3 + 2] - cz) * s;
+      }
+    }
+  }
+
   function applyFacialAsymmetry() {
     const overall = clamp(asymmetryState.asymmetry, 0, 1);
     const seed = Number.isFinite(asymmetryState.asymmetrySeed) ? asymmetryState.asymmetrySeed : 1.0;
@@ -829,6 +870,7 @@ export async function loadGnmModel(textures, onProgress) {
 
     if (identityDirty) {
       recomputeRawIdentity();
+      lipsNow = lipVector.reduce((s, c, k) => s + c * rawIdentity[k], 0) / (lipVector.reduce((s, c) => s + c * c, 0) || 1);
       canonicalRest.set(meanPos);
       jointPos.set(baseJointPos);
 
@@ -851,6 +893,7 @@ export async function loadGnmModel(textures, onProgress) {
 
       // Apply subtle natural facial asymmetry right after PCA, before eyes & blendshapes
       applyFacialAsymmetry();
+      seatLids();
       shapeTeeth(canonicalRest, { ...teethState, seed: asymmetryState.faceSeed });
 
       identityVersion++;
@@ -869,7 +912,7 @@ export async function loadGnmModel(textures, onProgress) {
     if (exprDirty) {
       canonicalExpr.set(canonicalRest);
       for (let e = 0; e < numExpr; e++) {
-        const weight = exprWeights[e];
+        const weight = exprWeights[e] * lidsLeft(expressionNames[e]);
         if (Math.abs(weight) < 1e-6) continue;
         const info = expressions[e];
         const s = (weight * info.scale) / 32767;
@@ -882,6 +925,10 @@ export async function loadGnmModel(textures, onProgress) {
           canonicalExpr[o3 + 2] += s * exprDeltas[d3 + 2];
         }
       }
+      // Fuller lips have more to stretch: a smile, a wide or a pursed mouth thins them
+      const mean = (n) => ((exprDict[`${n}_l`] || 0) + (exprDict[`${n}_r`] || 0)) / 2;
+      const thinner = 0.34 * Math.max(0, lipsNow) * clamp(mean('lip_corner_puller') + 0.6 * mean('lip_stretcher') + 1.2 * mean('lip_pucker'), 0, 1.2);
+      if (thinner > 1e-4) for (let i = 0; i < lipField.length; i++) canonicalExpr[i] -= thinner * lipField[i];
       poseDirty = true;
       exprDirty = false;
     }
@@ -1104,6 +1151,13 @@ export async function loadGnmModel(textures, onProgress) {
 
   function getSkinMarks() {
     return skinMatCtrl.getSkinMarks();
+  }
+
+  /** A smile has already closed part of the eye, so a blink has less way to go: otherwise the lids cross. */
+  function lidsLeft(name) {
+    if (!name.startsWith('eyes_closed_')) return 1;
+    const side = name.slice(-1);
+    return Math.max(0, 1 - 0.37 * (exprDict[`cheek_raiser_${side}`] || 0) - 0.40 * (exprDict[`lid_tightener_${side}`] || 0));
   }
 
   function setExpressions(values = {}) {

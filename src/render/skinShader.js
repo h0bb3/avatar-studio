@@ -144,7 +144,9 @@ export function createSkinMaterial(textures = {}, opts = {}) {
     envMapIntensity: 0.66,
   });
 
-  material.customProgramCacheKey = () => 'avatar-studio-skin-v18';
+  material.customProgramCacheKey = () => 'avatar-studio-skin-v19';
+  // By default the far sides cast the shadow, and light leaked in where the nose rests on the lip
+  material.shadowSide = THREE.FrontSide;
 
   material.onBeforeCompile = (shader) => {
     Object.assign(shader.uniforms, uniforms);
@@ -289,6 +291,19 @@ export function createSkinMaterial(textures = {}, opts = {}) {
           float a = 1.0 - abs(valueNoise(q) * 2.0 - 1.0), b = 1.0 - abs(valueNoise(q * vec2(1.9, 1.6) + 31.0) * 2.0 - 1.0);
           float here = 0.25 + 0.75 * smoothstep(0.30, 0.70, valueNoise(p.xy * 330.0 + 5.0));
           return mix((smoothstep(0.45, 1.0, a) * 0.6 + smoothstep(0.4, 1.0, b) * 0.4) * here, 0.2, thin);
+        }
+
+        // Thin skin round the eyes: a net of tiny lines, where the scans are drawn out and hold no pores (-0.5 to 0.5)
+        float eyeSkin(vec3 p) {
+          vec2 q = vec2(abs(p.x) - 0.0308, p.y - 0.302);
+          float d = length(q * vec2(0.80, 1.0));
+          float here = smoothstep(0.027, 0.017, d) * smoothstep(0.090, 0.100, p.z);
+          if (here < 0.01) return 0.0;
+          vec2 w = p.xy + 0.0007 * (vec2(valueNoise(p.xy * 600.0), valueNoise(p.xy * 600.0 + 19.0)) - 0.5);
+          vec2 a = mat2(0.86, 0.50, -0.50, 0.86) * w * vec2(2300.0, 2300.0), b = mat2(0.80, -0.60, 0.60, 0.80) * w * 2700.0;
+          float net = valueNoise(a * vec2(0.45, 1.3)) * 0.5 + valueNoise(b * vec2(0.45, 1.3) + 7.0) * 0.5;
+          float seen = 1.0 - smoothstep(0.5, 1.4, max(fwidth(a.x), fwidth(a.y)));
+          return (net - 0.5) * here * seen;
         }
 
         // Smooth analytical facial wrinkle field (zero mesh-triangle faceting!)
@@ -611,6 +626,7 @@ export function createSkinMaterial(textures = {}, opts = {}) {
         }
 
         baseCol *= mix(1.0, 0.05, nostrilDark);
+        baseCol *= 1.0 + 0.11 * eyeSkin(vSkinRestPos) * (1.0 - max(vLid.x, vLid.y));
 
         // 11. Inner mouth socket (deep warm oral mucosa that opens naturally with jaw_drop)
         if (mouthSockMask > 0.005) {
@@ -646,7 +662,7 @@ export function createSkinMaterial(textures = {}, opts = {}) {
         roughnessFactor = mix(roughnessFactor, 0.98, nostrilR);
 
         // Smooth wet lower/upper lips driven by uLipGloss
-        float targetLipRough = mix(0.58, 0.12, uLipGloss);
+        float targetLipRough = mix(0.47, 0.12, uLipGloss);
         roughnessFactor = mix(roughnessFactor, targetLipRough, lipR);
 
         // Moist inner mouth cavity
@@ -702,6 +718,8 @@ export function createSkinMaterial(textures = {}, opts = {}) {
           float mBump = max(evalProceduralMoles(vSkinRestPos, uSkinSeed, uMoles).y, evalCustomMarkBump(vSkinRestPos));
           wH += mBump * 0.42 * (1.0 - mouthM);
           normal = perturbByHeight(normal, -vViewPosition, dFdx(wH), dFdy(wH), 0.014 * (1.0 - mouthM));
+          float net = eyeSkin(vSkinRestPos) * (1.0 - vLid.x);
+          normal = perturbByHeight(normal, -vViewPosition, dFdx(net), dFdy(net), 0.00006);
           float lipM = texture2D(uSkinMasks, vSkinUv).r * (1.0 - mouthM);
           if (lipM > 0.01) {
             float lipH = -lipFolds(vSkinRestPos);
@@ -725,6 +743,9 @@ export function createSkinMaterial(textures = {}, opts = {}) {
           float sssScale = uSSS * (1.0 - mouthS) * headSssGate * (1.0 - nostrilS) * (1.0 - scalpUnderS);
           reflectedLight.directSpecular *= (1.0 - nostrilS) * (1.0 - scalpUnderS * 0.90);
           reflectedLight.indirectSpecular *= (1.0 - nostrilS) * (1.0 - scalpUnderS * 0.90);
+          // No room is mirrored inside a mouth: a corner of it shone blue
+          reflectedLight.directSpecular *= 1.0 - 0.7 * mouthS;
+          reflectedLight.indirectSpecular *= 1.0 - 0.95 * mouthS;
           reflectedLight.directDiffuse *= mix(1.0, 0.18, nostrilS);
           reflectedLight.indirectDiffuse *= mix(1.0, 0.18, nostrilS);
           // Folds and hollows see less of the room, but skin shines back into them, red most of all

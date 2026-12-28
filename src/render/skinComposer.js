@@ -70,13 +70,15 @@ const SKIN_FRAG = /* glsl */ `
     float p = clamp(uPores, 0.0, 1.0);
     float grain = (fine.r * (1.0 - p) + fine.g * p) / sqrt((1.0 - p) * (1.0 - p) + p * p);
     // Shaven hair left its marks in the scans; the beard zone and the lips get less of them
-    grain *= (0.55 + 0.75 * uPores) * (1.0 - 0.45 * zones.r * (1.0 - 0.6 * uStubble)) * (1.0 - 0.5 * zones.g);
+    // As uneven as the median of the scanned people at 0.35, scale by scale; half of this looks like wax
+    grain *= (0.95 + 1.15 * uPores) * (1.0 - 0.45 * zones.r * (1.0 - 0.6 * uStubble)) * (1.0 - 0.5 * zones.g);
     float relief = grain + fine.b * uWrinkles * mix(0.85, 1.6, smoothstep(0.57, 0.66, vUv.y));
 
     vec3 spots = texture2D(uSpots, at).rgb;
     vec3 logCol = texture2D(uColor, vUv).rgb;
-    logCol += (texture2D(uUneven, at).rgb - 0.5) * 0.5 * uMottling;
-    logCol += vec3(0.85, 1.05, 1.15) * relief;
+    vec3 uneven = texture2D(uUneven, at).rgb - 0.5;
+    logCol += mix(vec3(dot(uneven, vec3(0.3, 0.6, 0.1))), uneven, 0.6) * 0.75 * uMottling;
+    logCol += vec3(0.80, 1.10, 1.22) * relief;
     // Melanin takes blue before red; blood takes green
     logCol -= vec3(0.55, 1.0, 1.45) * (spots.r * uFreckles + spots.g * uAgeSpots);
     logCol -= vec3(0.10, 0.75, 0.60) * spots.b * uBlemishes;

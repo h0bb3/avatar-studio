@@ -7,6 +7,7 @@ import json
 import re
 import struct
 import sys
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 import numpy as np
@@ -63,9 +64,11 @@ def main():
              for m in re.finditer(r"id: '(\w+)',\s*label: '[^']*',\s*expressions: \{([^}]*)\}", source)}
     rng = np.random.default_rng(3)
     heads = [mean] + [mean + (rng.normal(0, .9, len(modes)) @ modes).reshape(-1, 3) for _ in range(HEADS)]
+    lips = json.loads((ASSETS / 'semantic_sliders.json').read_text())['vectors']['lipFullness']
+    full = (2 * np.array(lips) @ modes).reshape(-1, 3)      # as full as the slider goes
+    heads += [h + full for h in heads[:HEADS // 2]]
     parts = {n: np.unique(ids(n)) for n in ('upper_teeth', 'lower_teeth', 'tongue')}
-    bad = 0
-    for face, weights in faces.items():
+    def one(weights):
         worst = []
         for h in heads:
             p = h.copy()
@@ -74,7 +77,12 @@ def main():
                 s = raw[e['offset']:e['offset'] + e['count']]
                 p[s[:, 0].view(np.uint16)] += w * s[:, 1:] * (e['scale'] / 32767)
             worst.append([in_front(p, tri, v).max() for v in parts.values()])
-        worst = np.array(worst)
+        return np.array(worst)
+
+    bad = 0
+    with ThreadPoolExecutor(6) as ex:
+        results = list(ex.map(one, faces.values()))
+    for face, worst in zip(faces, results):
         shows = (worst > SHOWS).sum(0)
         bad += shows.sum() if face in ('neutral', 'warmSmile') else max(0, shows.sum() - 2)
         print(f'{face:10s}', ', '.join(f'{n} {w * 1000:+.1f} mm, {k} of {len(heads)}' for n, w, k in zip(parts, worst.max(0), shows)))

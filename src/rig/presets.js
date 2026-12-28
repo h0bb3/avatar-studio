@@ -34,7 +34,7 @@ export const AVATAR_PRESETS = [
     id: 'nordicStudio',
     name: 'Erik',
     description: 'Fair skin, short ash-brown hair, a day of stubble.',
-    identity: { ...DEFAULT_IDENTITY, gender: 0.5, faceLength: 0.25, jawWidth: 0.15, cheekFullness: -0.3, browRidge: 0.3, noseLength: 0.3, eyeDepth: 0.2, lipFullness: -0.25, earProtrusion: 0.2 },
+    identity: { ...DEFAULT_IDENTITY, gender: 0.5, faceLength: 0.25, jawWidth: 0.15, cheekFullness: -0.3, browRidge: 0.3, noseLength: 0.3, eyeDepth: 0.2, lipFullness: 0.7, earProtrusion: 0.2 },
     appearance: { skinTone: 0.2, skinSeed: 3, skinRedness: 0.45, underEyeShadow: 0.4, beardShadow: 0.6, poreStrength: 0.5, wrinkles: 0.3, moles: 0.3, teethShade: 0.4, teethCrooked: 0.2, teethSize: 0.5, eyeColor: '#6f8590' },
     asymmetry: { faceVariation: 0.7, faceSeed: 6, asymmetry: 0.3, asymmetrySeed: 11, noseDeviation: -0.25, mouthAsym: 0.2 },
     hair: { style: 'shortTextured', color: '#4f4133', browStyle: 'natural', browColor: '#54463a', beardStyle: 'stubble', beardColor: '#5a4636', beardDensity: 0.7, lashLength: 0.7 },

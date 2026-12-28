@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Mixes the fine layers of the skin (pores, wrinkles, freckles, sun spots, blotches, stubble) from many scans.
 
-  .venv/bin/python scripts/scans/learn_fine.py     writes public/assets/skin/*.webp and a contact sheet
+  .venv/bin/python scripts/scans/learn_fine.py     writes public/assets/skin/*.webp and a contact sheet; --uneven only that map
 
 A layer is sewn from small patches of the people who show the trait most (or least), half of them mirrored,
 so no patch of skin stays next to its own neighbours and no person can be recognised.
@@ -19,6 +19,7 @@ from learn_shape import HELD_OUT
 from spots import freckles, sun_spots
 
 S = 2048
+WIDE = 24      # texels of 512: what is wider belongs to the colour model
 DST = ava.ROOT / 'public' / 'assets' / 'skin'
 TMP = ava.CACHE / 'fine'
 up = lambda x, i=cv2.INTER_LINEAR: cv2.resize(x.astype(np.float32), (S, S), interpolation=i)
@@ -106,9 +107,37 @@ def fill_far(x, known, src):
     return x * w + tile * np.sqrt(np.clip(1 - w * w, 0, 1))
 
 
+def uneven(Z, skin):
+    """Uneven tone wider than a pore, up to some two centimetres, from ordinary people."""
+    z = np.load(ava.CACHE / 'uneven.npz'); left = z['left'].astype(np.float32); hold = z['known']
+    amount = np.array([np.sqrt((v[k & (Z['cheek'] | Z['forehead'])] ** 2).mean()) if (k & Z['cheek']).any() else np.nan for v, k in zip(left, hold)])
+    pick = [i for i in np.argsort(np.where(np.isfinite(amount), amount, 9)) if hold[i].sum() > .75 * hold.sum((1, 2)).max()]
+    pick = pick[int(.45 * len(pick)):int(.45 * len(pick)) + 18]
+    def even(i):
+        w = hold[i].astype(np.float32); return left[i] - blur(left[i] * w[..., None], WIDE) / np.maximum(blur(w, WIDE), .05)[..., None]
+    some = [dict(x=even(i), v=hold[i]) for i in pick]
+    for p in some:
+        p['v'] = cv2.erode(p['v'].astype(np.uint8), np.ones((7, 7)))
+    un = np.stack([patchwork([dict(x=np.clip(p['x'][..., q], -.2, .2), v=p['v']) for p in some], 'x', 'v', 100, 8, size=512, tame=2.0)[0] for q in range(3)], -1)
+    un *= (cv2.resize(skin, (512, 512)) * (1 - np.clip(blur(cv2.dilate(Z['lips'].astype(np.float32), np.ones((9, 9))), 3), 0, 1)))[..., None]
+    print('uneven tone, sd in log colour', un[Z['cheek']].std(0).round(3))
+    save(.5 + np.clip(un, -.25, .25) * 2, 'uneven.webp', 92, 512)
+
+
+def save(x, name, q, s=S):
+    Image.fromarray((np.clip(cv2.resize(x, (s, s), interpolation=cv2.INTER_AREA) if s != S else x, 0, 1) * 255 + .5).astype(np.uint8)).save(DST / name, quality=q, method=6)
+
+
+def not_hair():
+    bald = np.asarray(Image.open(ava.ROOT / 'public/assets/textures/hairline_mask.png').convert('RGB').resize((512, 512)), np.float32)[..., 0] / 255
+    return up(np.clip(1 - blur(cv2.dilate(bald, np.ones((15, 15))), 5) * 1.3, 0, 1))      # hair at the hairline is no crease
+
+
 def main():
     DST.mkdir(parents=True, exist_ok=True); TMP.mkdir(exist_ok=True)
     Z, P, cover = L.zones()
+    if '--uneven' in sys.argv:
+        return uneven(Z, not_hair())
     big = {k: up(v) > .5 for k, v in Z.items()}
     ids = [f.stem for f in sorted((ava.CACHE / 'people').glob('??????.npz')) if f.stem not in HELD_OUT]
     with cf.ThreadPoolExecutor(6) as ex:
@@ -132,14 +161,12 @@ def main():
     calm = set(wr[:n // 2])
     even = rank('pores', few, lo=True); coarse = [p for p in rank('pores', few * 3) if any(p is ppl[i] for i in calm)][:few] or rank('pores', few)
     print(n, 'people; pores', {k: round(float(np.median([float(p['pores']) for p in v])), 4) for k, v in (('even', even), ('coarse', coarse))})
-    save = lambda x, name, q, s=S: Image.fromarray((np.clip(cv2.resize(x, (s, s), interpolation=cv2.INTER_AREA) if s != S else x, 0, 1) * 255 + .5).astype(np.uint8)).save(DST / name, quality=q, method=6)
 
     a, ka = patchwork(even, 'relief', 'known', 70, 1, tame=1.8); a = fill_far(a, ka, big['forehead'])
     b, kb = patchwork(coarse, 'relief', 'known', 70, 2, tame=1.8); b = fill_far(b, kb, big['forehead'])
     # Creases run on: larger patches, and what lies wider than a pore
     c, kc = patchwork([ppl[i] for i in wr[-few:]], 'crease', 'known', 330, 3, tame=2.2)
-    bald = np.asarray(Image.open(ava.ROOT / 'public/assets/textures/hairline_mask.png').convert('RGB').resize((512, 512)), np.float32)[..., 0] / 255
-    skin = up(np.clip(1 - blur(cv2.dilate(bald, np.ones((15, 15))), 5) * 1.3, 0, 1))      # hair at the hairline is no crease
+    skin = not_hair()
     # One deep furrow between the brows would show on every face
     glabella = up(np.exp(-(P[..., 0] / .012) ** 2 - ((P[..., 1] - .332) / .016) ** 2) * (P[..., 2] > .05))
     c = .15 * np.tanh(c / .15) * (1 - .75 * glabella)
@@ -149,20 +176,7 @@ def main():
     bl, _ = patchwork(rank('blotch', few), 'red', 'known', 120, 6, energy=False)
     edge = up(1 - blur(cv2.dilate((Z['lips'] | ~Z['skin']).astype(np.float32), np.ones((9, 9))), 2))
     save(np.stack([fr, su, cv2.resize(np.clip(bl, 0, None) * 3 * edge, (1024, 1024), interpolation=cv2.INTER_AREA)], -1), 'spots.webp', 90, 1024)
-    # Uneven tone wider than a pore, from ordinary people
-    z = np.load(ava.CACHE / 'uneven.npz'); left = z['left'].astype(np.float32); hold = z['known']
-    amount = np.array([np.sqrt((v[k & (Z['cheek'] | Z['forehead'])] ** 2).mean()) if (k & Z['cheek']).any() else np.nan for v, k in zip(left, hold)])
-    pick = [i for i in np.argsort(np.where(np.isfinite(amount), amount, 9)) if hold[i].sum() > .75 * hold.sum((1, 2)).max()]
-    pick = pick[int(.45 * len(pick)):int(.45 * len(pick)) + 18]
-    def even(i):        # only what varies within a couple of centimetres
-        w = hold[i].astype(np.float32); return left[i] - blur(left[i] * w[..., None], 9) / np.maximum(blur(w, 9), .05)[..., None]
-    some = [dict(x=even(i), v=hold[i]) for i in pick]
-    for p in some:
-        p['v'] = cv2.erode(p['v'].astype(np.uint8), np.ones((7, 7)))
-    un = np.stack([patchwork([dict(x=np.clip(p['x'][..., q], -.2, .2), v=p['v']) for p in some], 'x', 'v', 60, 8, size=512, tame=2.0)[0] for q in range(3)], -1)
-    un *= (cv2.resize(skin, (512, 512)) * (1 - np.clip(blur(cv2.dilate(Z['lips'].astype(np.float32), np.ones((9, 9))), 3), 0, 1)))[..., None]
-    print('uneven tone, sd in log colour', un[Z['cheek']].std(0).round(3))
-    save(.5 + np.clip(un, -.25, .25) * 2, 'uneven.webp', 92, 512)
+    uneven(Z, skin)
     st, ks = patchwork(rank('stubble', few), 'hairs', 'chin', 80, 7)
     save(np.clip(st * 4.5, 0, 1), 'stubble.webp', 84)
     # Zones for the shader: beard, lips, hair-bearing scalp

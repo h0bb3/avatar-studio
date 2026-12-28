@@ -89,8 +89,11 @@ def build_semantic_sliders(
     id_basis: np.ndarray,
     mirror_idx: np.ndarray,
     vg_map: dict[str, np.ndarray],
+    fuller_lips: np.ndarray | None = None,
 ) -> tuple[list[dict], dict[str, list[float]]]:
-    """Derive 25 bilaterally symmetric, anatomically localized semantic sliders in PCA space."""
+    """Derive 25 bilaterally symmetric, anatomically localized semantic sliders in PCA space.
+
+    `fuller_lips`: how the face around the mouth changes with one step of fuller lips, learned from people."""
     K = id_basis.shape[0]
     N = verts.shape[0]
     # Use symmetrized basis for clean left/right sliders
@@ -368,10 +371,17 @@ def build_semantic_sliders(
 
     # 23. Lip Fullness
     d, w = make_field()
-    add_disp(d, w, ulip, np.array([0.0, 0.003, 0.0035]), 6.5)
-    add_disp(d, w, llip, np.array([0.0, -0.0035, 0.004]), 6.5)
+    mouth = ulip | llip
+    if fuller_lips is None:
+        add_disp(d, w, ulip, np.array([0.0, 0.003, 0.0035]), 6.5)
+        add_disp(d, w, llip, np.array([0.0, -0.0035, 0.004]), 6.5)
+    else:
+        add_disp(d, w, mouth, fuller_lips[mouth], 6.5)
+        add_disp(d, w, lips_exact, 0.0, 14.0)
     w[forehead | orbitals | ears] = 0.75
-    specs.append(("lipFullness", "Lip Fullness", "Mouth", -1.0, 1.0, 0.0, "Thin", "Full", d, w, 0.04, 3.5, 3.5, ulip | llip))
+    # Full goes twice as far: on a face with thin lips one step only reaches what people usually have
+    specs.append(("lipFullness", "Lip Fullness", "Mouth", -1.0, 2.0, 0.0, "Thin", "Full", d, w, 0.012, 6.0,
+                  float(np.percentile(np.linalg.norm(d[mouth], axis=1), 90)) * 1000, mouth))
 
     # 24. Ear Size
     d, w = make_field()

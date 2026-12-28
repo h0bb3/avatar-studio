@@ -1,9 +1,10 @@
 #!/usr/bin/env python3
 """Writes the learned expressions into the rig's asset.
 
-  .venv/bin/python scripts/scans/export_moves.py     after learn_moves.py
+  .venv/bin/python scripts/scans/export_moves.py     after learn_moves.py and learn_poses.py
 
-The eyelids and the tongue keep GNM's movement: the lids must meet exactly, and no camera sees the tongue.
+The eyelids and the tongue keep GNM's movement: the lids must meet exactly, and no camera sees the tongue. Only
+`cheek_raiser` moves the lids as real smiles do; `gnmModel.js` lets a blink stop where the raised lid is.
 """
 import json
 
@@ -14,6 +15,43 @@ import ava
 import shape
 from export_shape import OUT, fill_inside, group  # noqa: E402, also finds the module below
 from build_gnm_assets import pack_expressions  # noqa: E402
+
+
+# The muscles of a full smile besides the cheeks. What they leave of the real movement round the eyes is `cheek_raiser`
+SMILE = dict(lip_corner_puller=.78, dimpler=.42, upper_lip_raiser=.16, lower_lip_depressor=.30, lip_stretcher=.12)
+
+
+ease = lambda a, b, t: (lambda u: u * u * (3 - 2 * u))(np.clip((t - a) / (b - a), 0, 1))
+
+
+def smiling_eyes(m, T, E, names):
+    z = np.load(ava.CACHE / 'poses.npz')
+    v, real = z['vertices'], z['smile']
+    x, y = T[v, 0], T[v, 1]
+    # From the cheek to the brow; the mouth has its own muscles, and the temples and the hairline stay
+    where = ease(.247, .266, y) * ease(.352, .334, y) * ease(.040, .062, T[v, 2]) * ease(.070, .058, np.abs(x))
+    for side in 'lr':
+        k = names.index(f'cheek_raiser_{side}')
+        sign = np.sign((np.abs(E[k][v]).sum(1) * x).sum())  # which side of the face it moves
+        others = sum(w * E[names.index(f'{n}_{s}')][v] for n, w in SMILE.items() for s in 'lr')
+        half = ease(-.010, .010, x * sign)
+        now = E[k][v]
+        E[k][v] = now * (1 - where)[:, None] + (real - others) * (where * half)[:, None]
+
+
+def pucker(m, T, E, names, sock):
+    """Both halves of `lip_pucker` together are the real thing round the mouth. People often say «oo» in those frames, with
+    the lips three millimetres apart. That belongs to the jaw, so `lips_toward` closes it again, without its pull inwards."""
+    z = np.load(ava.CACHE / 'poses.npz')
+    v = z['vertices']
+    x = T[v, 0]
+    where = ease(.056, .034, np.hypot(x, T[v, 1] - .233)) * ease(.040, .062, T[v, 2]) * ease(.262, .250, T[v, 1])
+    real = z['pucker'] + .13 * E[names.index('lips_toward')][v] * [1, 1, 0]
+    for side in 'lr':
+        k = names.index(f'lip_pucker_{side}')
+        sign = np.sign((np.abs(E[k][v]).sum(1) * x).sum())
+        E[k][v] = E[k][v] * (1 - where)[:, None] + real * (where * ease(-.010, .010, x * sign))[:, None]
+    fill_inside(m, T, [E[names.index(f'lip_pucker_{s}')] for s in 'lr'], sock, 0, 'inside of the mouth, pucker:')
 
 
 def main():
@@ -41,7 +79,10 @@ def main():
     drop = D[:, chin].mean(1)
     drop[np.linalg.norm(drop, axis=1) < 2e-4] = 0
     D[:, low] = drop[:, None]
-    header, data = pack_expressions(names, m['expression_basis'] + D, 8e-5)
+    E = m['expression_basis'] + D
+    smiling_eyes(m, T, E, names)
+    pucker(m, T, E, names, group(m, 'mouth_sock') & hidden)
+    header, data = pack_expressions(names, E, 8e-5)
     (OUT / 'gnm_expressions.bin').write_bytes(data)
     meta = json.loads((OUT / 'gnm_meta.json').read_text()); meta['expressions'] = header
     (OUT / 'gnm_meta.json').write_text(json.dumps(meta, indent=2))

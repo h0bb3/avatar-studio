@@ -12,7 +12,8 @@
 import { HEAD_PIVOT, buildRotationYXZ } from './landmarkMap.js';
 import { solveLinearSystem, solveWeakPerspectivePose } from './photoFitter.js';
 
-/** Expressions a face at rest may carry in a photo, with the spread we expect. */
+/** Expressions a face at rest may carry in a photo, with the spread we expect.
+ * Not the pucker: it moves the lips a full centimetre, and the fit used it for lips that are simply full. */
 const REST_SHAPES = [
   ['eyes_closed_l', 0.3], ['eyes_closed_r', 0.3],
   ['upper_lid_raiser_l', 0.2], ['upper_lid_raiser_r', 0.2],
@@ -24,7 +25,6 @@ const REST_SHAPES = [
   ['lip_corner_puller_l', 0.3], ['lip_corner_puller_r', 0.3],
   ['lip_corner_depressor_l', 0.3], ['lip_corner_depressor_r', 0.3],
   ['lip_stretcher_l', 0.2], ['lip_stretcher_r', 0.2],
-  ['lip_pucker_l', 0.15], ['lip_pucker_r', 0.15],
   ['lip_pressor_l', 0.25], ['lip_pressor_r', 0.25],
   ['chin_raiser_b', 0.2],
   ['cheek_raiser_l', 0.2], ['cheek_raiser_r', 0.2],

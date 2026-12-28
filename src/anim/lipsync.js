@@ -57,16 +57,12 @@ const VISEME_SHAPES = Object.freeze({
     jaw_drop: 0.22,
     tongue_down: 0.10,
   },
-  // oo, u, w: a small round opening. The funnel shapes bare the teeth.
+  // oo, u, w: a small opening between lips pushed forward. The funnel shapes bare the teeth, so they take no part.
   puckered: {
-    lip_funneler_lt: 0.08,
-    lip_funneler_rt: 0.08,
-    lip_funneler_lb: 0.08,
-    lip_funneler_rb: 0.08,
     lip_pucker_l: 0.92,
     lip_pucker_r: 0.92,
-    jaw_drop: 0.08,
-    lips_toward: 0.10,
+    jaw_drop: 0.10,
+    lips_toward: 0.05,
     tongue_down: 0.06,
   },
   wide: {
