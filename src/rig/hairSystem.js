@@ -837,7 +837,10 @@ export function createHairSystem(argA, argB) {
 
     scalpHair.update({ style, color: hairColorHex, gray, density }, gnmModel, lights);
 
-    beardHair.update({ style: beardStyle, color: beardColorHex, gray: Math.min(1, gray * 1.08), density: beardDensity }, gnmModel, lights);
+    const stubble = beardStyle === 'none' || beardStyle === 'stubble' ? hairState?.stubble ?? 0 : 0;
+    beardHair.update(stubble > 0.02
+      ? { style: 'stubble', color: hairState.stubbleColor, gray, density: 0.3 + 0.7 * stubble, trim: 0.0004 + 0.0022 * stubble }
+      : { style: beardStyle, color: beardColorHex, gray: Math.min(1, gray * 1.08), density: beardDensity }, gnmModel, lights);
 
     // Sync brow & lash materials
     browMat.uniforms.uColor.value.set(browColorHex);

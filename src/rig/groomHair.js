@@ -322,6 +322,7 @@ export function createGroomHair({ beard = false } = {}) {
     uGray: { value: 0 },
     uCover: { value: 1 },
     uEnv: { value: 0.85 },
+    uTrim: { value: 0 },
     uLightHead: { value: [new THREE.Vector3(), new THREE.Vector3(), new THREE.Vector3()] },
     uLightDir: { value: [new THREE.Vector3(0, 0, 1), new THREE.Vector3(1, 0, 0), new THREE.Vector3(0, 0, -1)] },
     uLightCol: { value: [new THREE.Color(2, 2, 2), new THREE.Color(1, 1, 1), new THREE.Color(1, 1, 1)] },
@@ -334,7 +335,7 @@ export function createGroomHair({ beard = false } = {}) {
     rootTex.needsUpdate = true;
     const own = { uRoots: { value: rootTex }, uWidth: { value: g.maxWidth } };
     const uniforms = { ...shared, ...own };
-    const strands = createStrands(g, shared, own, { beard, buzz: entry.id === 'buzz' });
+    const strands = createStrands(g, shared, own, { beard, buzz: entry.id === 'buzz', single: entry.id === 'stubble' });
     // The locks as flat cards: never seen, but they cast the shadow and go into a GLB
     const mesh = new THREE.Mesh(g.geom, new THREE.MeshBasicMaterial({ colorWrite: false, depthWrite: false, depthTest: false }));
     mesh.name = beard ? 'beardCardsCore' : 'hairCardsCore';
@@ -427,7 +428,7 @@ export function createGroomHair({ beard = false } = {}) {
   const inv = new THREE.Matrix4();
 
   function update(hair, model, lights) {
-    const { style, color, gray, density } = hair;
+    const { style, color, gray, density, trim = 0 } = hair; // trim: cut to this length, for stubble
     last = [hair, model, lights];
     shared.uHeadMat.value.copy(model.getHeadMatrix());
     shared.uColor.value.set(color);
@@ -451,6 +452,16 @@ export function createGroomHair({ beard = false } = {}) {
     if (!prefetching) { // the style in use first, then the others in the background
       prefetching = true;
       (async () => { for (const id of entries.keys()) await load(id); })();
+    }
+    shared.uTrim.value = trim;
+    // Stubble is too short for the flat cards. In a GLB it is painted on the skin.
+    rec.mesh.castShadow = !trim;
+    rec.mesh.userData.exportSkip = Boolean(trim);
+    if (trim) {
+      rec.strands.setDensity(Math.round(rec.n * density), 1);
+      rec.strands.setShare(1);
+      shared.uCover.value = 1;
+      return;
     }
     // Density: fewer and thinner locks, or more and broader. The undercoat comes first in the index.
     const thin = clamp01((1 - density) / 0.6), thick = clamp01((density - 1) / 0.4);

@@ -34,6 +34,7 @@ const VERT = /* glsl */ `
   uniform float uCover;
   uniform float uBeard;
   uniform float uBuzz;
+  uniform float uTrim;     // stubble is cut to this length in metres, 0 for uncut
   uniform vec3 uColor;
   uniform float uGray;
   uniform vec3 uLightDir[3];
@@ -78,6 +79,8 @@ const VERT = /* glsl */ `
     float t = position.x;
     float len = own.y;
     float cut = mix(0.62, 1.0, sqrt(r.x));
+    float stub = step(1e-5, uTrim);
+    cut = mix(cut, min(1.0, uTrim * mix(0.4, 1.0, r.x) / len), stub);
     // Long hair does not start on one line: each hair has its root somewhere in the first millimetres
     float start = (1.0 - uBeard) * smoothstep(0.03, 0.08, len) * r.y * r.y * 0.009 / len;
     float v = mix(start, cut, t);
@@ -134,7 +137,7 @@ const VERT = /* glsl */ `
     float px = uPixel * distance(cameraPosition, (uHeadMat * vec4(0.0, 0.30, 0.04, 1.0)).xyz);
     float wide = max(real * mix(1.0, 1.2, uSoft), px * mix(0.9, 2.0, uSoft));
     // Too thin for the screen: fewer solid hairs of a visible width, not all of them in pieces
-    if (uSoft < 0.5 && (lone > 0.5 || wild > 0.0 || q.w * 1.12 > real / wide * mix(1.25, 2.4, shorn))) {
+    if (uSoft < 0.5 && (lone > 0.5 || wild > 0.0 || q.w * 1.12 > real / wide * mix(mix(1.25, 2.4, shorn), 0.45, stub))) {
       gl_Position = vec4(2.0, 2.0, 2.0, 1.0);
       return;
     }
@@ -162,7 +165,7 @@ const VERT = /* glsl */ `
     vec3 visP = vec3(va.x, va.z, vb.x), visN = vec3(va.y, va.w, vb.y);
     // Hairs deep in the lock lie in the shade of the others
     float deep = mix(mix(0.62, 0.42, apart), 1.0, smoothstep(-0.9, 0.7, o.y)) * mix(0.62, 1.0, smoothstep(0.0, 0.30, v));
-    deep = mix(deep, 1.0, 0.45 * uBuzz);
+    deep = mix(deep, 1.0, max(stub, 0.45 * uBuzz));
     float open = dot(visP + visN, vec3(1.0 / 6.0));
     float gloss = mix(1.0, 0.25, max(uBuzz * 0.7, smoothstep(0.34, 0.56, open)));
     float sinV = dot(T, V);
@@ -221,7 +224,7 @@ const texture = (data, w, h, type, filter = THREE.NearestFilter) => {
  * @param g the groom as parsed: n locks of k points
  * @param shared uniforms of all styles, `own` those of this one
  */
-export function createStrands(g, shared, own, { beard, buzz }) {
+export function createStrands(g, shared, own, { beard, buzz, single }) {
   const { n, k } = g;
   const per = Math.floor(TEX_W / k), rows = Math.ceil(n / per), cells = TEX_W * rows;
   const points = new Float32Array(cells * 4), dirs = new Uint8Array(cells * 4);
@@ -245,7 +248,7 @@ export function createStrands(g, shared, own, { beard, buzz }) {
   const pointTex = texture(points, TEX_W, rows, THREE.FloatType);
 
   const goal = beard ? 120000 : k > 11 ? 90000 : 120000;
-  const full = Math.max(4, Math.round(goal / n));
+  const full = single ? 1 : Math.max(4, Math.round(goal / n));
   const steps = beard || buzz ? 6 : k > 11 ? 18 : 10;
   const geom = new THREE.InstancedBufferGeometry();
   const pos = [], index = [];
@@ -307,7 +310,7 @@ export function createStrands(g, shared, own, { beard, buzz }) {
     },
     /** Part of the hairs to draw, 0 to 1. Fewer hairs are thicker. */
     setShare(part) {
-      const hairs = Math.max(2, Math.round(full * part));
+      const hairs = Math.max(Math.min(2, full), Math.round(full * part));
       if (geom.instanceCount === n * hairs) return;
       geom.instanceCount = n * hairs;
       uniforms.uHairs.value = hairs;

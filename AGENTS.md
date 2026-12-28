@@ -31,7 +31,7 @@ avatar-studio/
 ├── vite.config.js            # Vite config (base: './' for GitHub Pages)
 ├── scripts/
 │   ├── build_gnm_assets.py   # Converts raw GNM v4 .npz -> compact browser assets
-│   ├── build_hair_grooms.py  # Grows the 8 scalp hairstyles and 4 beards -> public/assets/hair/*.bin (own work)
+│   ├── build_hair_grooms.py  # Grows the 8 scalp hairstyles, 4 beards and stubble -> public/assets/hair/*.bin (own work)
 │   └── scans/                # Learns head shapes and skin from Ava-256 (see «Learned Heads and Skin»)
 ├── public/
 │   ├── LICENSE / NOTICE      # Distributed Apache 2.0 + MIT + CC BY-NC 4.0 attributions
@@ -43,7 +43,7 @@ avatar-studio/
 │       ├── semantic_sliders.json
 │       ├── anchors.json
 │       ├── skin/             # Learned skin: mean, variations, fine layers (CC BY-NC 4.0)
-│       ├── hair/             # 8 grown hairstyles and 4 grown beards (`beard-*.bin`)
+│       ├── hair/             # 8 grown hairstyles, 4 grown beards and stubble (`beard-*.bin`)
 │       ├── mediapipe/        # Self-hosted Apache-2.0 Face Landmarker task + WASM
 │       └── textures/         # UV-baked skin, beard and hairline masks, iris
 ├── src/
@@ -224,6 +224,8 @@ avatar-studio/
 - **Expressions (`gnm_expressions.bin`):** 15,000 frames of 244 people correct the 68 shapes. On unseen people they leave 1.27 mm of the movement, GNM's own 2.5. Lids and tongue keep GNM's shapes, and the lower teeth follow the chin. A style per person did not help on unseen people, so personality comes from `personal.js`: it changes how strongly each muscle takes part, from `faceSeed` and `faceVariation`. Only presets get it; weights set by hand stay exact.
 - **Teeth (`teethShade`, `teethCrooked`, `teethSize`):** `teeth.js` turns, moves and lengthens each tooth by `faceSeed`.
 - **Beards** are grown by `build_hair_grooms.py` (`beard-*.bin`). The skin below a full one is darkened, or pink holes show.
+- **Stubble is hair too** (`beard-stubble.bin`, 17,000 single hairs). The `stubble` setting decides how many and how long (0.4-2.6 mm). The skin keeps a fifth of the painted dots, for hair still in it. Where no hairs are drawn (a GLB, and `detailReader.js` when it compares with a photo) all of it is painted. A full beard cut short does not work: its locks are too wide, and its baked shadow makes the hairs black.
+- **Teeth and the lip's shadow:** light spreads inside enamel, so `mouthShader.js` takes only a third of the cast shadow. In full it drew a hard line across every smile.
 - **Camera colours** are `raw ** 1.4` times the matrix in `bake.py`, fitted against RealDenseFace-Ava256's sRGB photos. Ava-256 stores `K` and `T` for row vectors.
 - **Verdict (Codex, 2026-12-28):** clearly computer-generated as a set; Samuel «might briefly pass for a photograph». What gives it away, worst first: hair and beard in painted clumps, glassy eyes, and expressions where everyone gets the same mouth and teeth.
 - **Not usable:** 3D Scan Store's free head (its licence bars character makers), Digital Emily and Ira (no redistribution), FFHQ-UV-Intrinsics (no derivatives).

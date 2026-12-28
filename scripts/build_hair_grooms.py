@@ -573,7 +573,8 @@ def beard_field(p, kind):
     return np.maximum(tache, np.maximum(np.maximum(cheek, chin), soul) * neck * front), tache
 
 
-def style_beard(gr, kind, layers, length, chin_length, curl, rise):
+def beard_skin(gr, kind, stubble=False):
+    """Points of the skin where a beard grows, in a copy of gr: ins is how densely. Then moustache or not, and its share of a full beard."""
     rng = np.random.default_rng(40)
     h = gr.head
     v, t = h["verts"], h["r2o"][h["tri_outer"]]
@@ -587,14 +588,45 @@ def style_beard(gr, kind, layers, length, chin_length, curl, rise):
     p = (v[t[idx]] * w[..., None]).sum(1)
     dens, tache = beard_field(p, kind)
     lips = LIPS(p)
+    if stubble:  # right down to the red of the lip, but not into the nostrils
+        x, y = np.abs(p[:, 0]), p[:, 1]
+        dens = np.maximum(dens, 0.8 * smoothstep(0.034, 0.026, x) * smoothstep(0.236, 0.240, y + 0.08 * x) * (y < 0.250) * (p[:, 2] > 0.09))
+        up = unit((vn[t[idx]] * w[..., None]).sum(1))[:, 1]
+        dens = dens * ~((y > 0.249) & (up < -0.45))
     dens = dens * (1 - lips) * ~((np.abs(p[:, 0]) > 0.0735) & (p[:, 1] > 0.232))  # not on the ears
     ok = dens > 0.02
     g = object.__new__(Groomer)
     g.__dict__.update(gr.__dict__)
     g.p, g.n, g.vi = p[ok], unit((vn[t[idx]] * w[..., None]).sum(1))[ok], t[idx, np.argmax(w, 1)][ok]
-    g.ins, tache = dens[ok] * 0.014, tache[ok]
+    g.ins = dens[ok] * 0.014
+    return g, tache[ok], dens.sum() / (beard_field(p, 'full')[0] * (1 - lips)).sum()
+
+
+def style_stubble(gr, count=17000, length=0.0034):
+    """Every hair on its own, short and nearly straight, leaning the way it grows. The studio cuts it shorter still."""
+    g, tache, _ = beard_skin(gr, "full", stubble=True)
+    rng = np.random.default_rng(47)
+    i = beard_roots(g, count, rng)
+    q, n, m = g.p[i], g.n[i], len(i)
+    sx = np.sign(q[:, 0])
+    down = v3(0.10 * sx, -1.0, 0.15 + 0.0 * sx)
+    under = smoothstep(0.205, 0.19, q[:, 1])[:, None]
+    d = lerp(down, v3(-0.15 * sx, -0.45, 1.0), under * 0.6)
+    d = np.where((tache[i] > 0.3)[:, None], v3(sx * lerp(0.1, 0.7, smoothstep(0.001, 0.014, np.abs(q[:, 0]))), -1.0 + 0.0 * sx, 0.10), d)
+    d = unit(d) + noise3(q, 60, 47) * 0.35 + rng.normal(0, 0.30, (m, 3))
+    d = unit(d - n * (d * n).sum(1, keepdims=True))
+    lift = rng.uniform(0.35, 1.0, m)[:, None]
+    L = (length * rng.uniform(0.75, 1.1, m))[:, None]
+    mid = q + unit(d + n * lift) * L * 0.5
+    P = np.stack([q - n * 0.0001, mid, mid + unit(d + n * lift * 0.6) * L * 0.5], 1)
+    return [dict(P=P, width=np.full((m, 3), 0.0003), tile=np.full(m, 7), vi=g.vi[i], root=i, roll=0.5)]
+
+
+def style_beard(gr, kind, layers, length, chin_length, curl, rise):
+    g, tache, share = beard_skin(gr, kind)
+    if kind != "full":
+        share *= 1.8
     out = []
-    share = (1 if kind == "full" else 1.8) * dens.sum() / (beard_field(p, 'full')[0] * (1 - lips)).sum()
     for seed, count, lay, probs, wid, k, scale in layers:
         count = int(count * share)
         rng = np.random.default_rng(seed)
@@ -664,6 +696,7 @@ def LIPS(p):
 SHORT = [(41, 11500, (0.0, 0.7), [0, 0, 0, 0, 0, 0, 0, 1], (0.0030, 0.0046), 4, 1.25), (42, 9500, (0.3, 1.2), [0, 0, 0, 0, 1, 1, 3, 1], (0.0014, 0.0028), 4, 1.35)]
 FULL = [(43, 7600, (0.0, 0.6), [0, 0, 0, 1, 1, 1, 1, 5], (0.0038, 0.0060), 6, 0.8), (44, 7000, (0.4, 1.2), [0, 0, 0, 1, 1, 1, 6, 6], (0.0018, 0.0040), 6, 1.0)]
 BEARDS = {
+    "stubble": ("Stubble", style_stubble),
     "shortBoxed": ("Short Boxed", lambda gr: style_beard(gr, "full", SHORT, 0.0075, 0.0105, 0.22, 0.0024)),
     "fullBeard": ("Full Beard", lambda gr: style_beard(gr, "full", FULL, 0.0150, 0.0300, 0.34, 0.0065)),
     "goatee": ("Goatee", lambda gr: style_beard(gr, "goatee", SHORT, 0.0075, 0.0150, 0.24, 0.0030)),

@@ -637,6 +637,11 @@ async function init() {
     return { key: keyLight, fill: fillLight, rim: rimLight, envIntensity: scene.environmentIntensity };
   }
 
+  /** The hairs of a beard or stubble are grown; the skin only shows those still in it. `all`: no hairs are drawn, paint the stubble. */
+  function paintSkin(ap, all) {
+    skinComposer.render(skinSettings({ ...ap, stubble: ap.cardBeard ? 0 : (all ? 1 : 0.2) * ap.stubble }, skinComposer.meta.controls));
+  }
+
   function buildShaderAppearance() {
     const hs = state.hair || {};
     const bs = hs.beardStyle;
@@ -914,8 +919,8 @@ async function init() {
     const shaderAppearance = buildShaderAppearance();
     gnmModel.setTeeth({ crooked: state.appearance.teethCrooked, size: state.appearance.teethSize });
     gnmModel.update(shaderAppearance, keyLightDir);
-    skinComposer.render(skinSettings({ ...shaderAppearance, stubble: shaderAppearance.cardBeard ? 0 : shaderAppearance.stubble }, skinComposer.meta.controls));
-    hairSystem?.update?.(state.hair, gnmModel, keyLightDir, hairLights());
+    paintSkin(shaderAppearance, !hairSystem?.group.visible);
+    hairSystem?.update?.({ ...state.hair, stubble: state.appearance.stubble, stubbleColor: state.appearance.stubbleColor }, gnmModel, keyLightDir, hairLights());
     eyewear?.update(state.eyewear);
 
     if (lipActive) {
@@ -1444,6 +1449,7 @@ async function init() {
     if ((await hairSystem?.waitForReady?.()) === false) throw new Error(`the hairstyle "${state.hair.style}" could not be loaded`);
     renderFrameNow(0);
     const shaderAppearance = buildShaderAppearance();
+    paintSkin(shaderAppearance, true);
     const result = await gnmModel.exportGLB?.(hairSystem?.group, shaderAppearance, state.hair, { includeMorphs, eyewear: eyewear?.group });
     let buf;
     if (result instanceof Blob) {
