@@ -55,8 +55,8 @@ Third-Party Attributions & Modifications
    Copyright Google LLC
    License: Apache License, Version 2.0
 
-4. Head shapes and skin learned from Ava-256 (public/assets/skin/, gnm_identity.bin,
-   semantic_sliders.json, face_points.json in public/assets/)
+4. Head shapes, expressions and skin learned from Ava-256 (public/assets/skin/, gnm_identity.bin,
+   gnm_expressions.bin, semantic_sliders.json, face_points.json in public/assets/)
    License: Creative Commons Attribution-NonCommercial 4.0 International (CC BY-NC 4.0)
    https://creativecommons.org/licenses/by-nc/4.0/
    Sources: Ava-256, Copyright (c) Meta Platforms, Inc. and affiliates,
