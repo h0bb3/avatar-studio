@@ -64,6 +64,8 @@ async function sheet(name, viewport, w, h) {
     if (Object.keys(EXPR).length) s.setExpressions(EXPR);
     const canvas = document.getElementById('studio-canvas');
     const gl = canvas.getContext('webgl2');
+    let lost = gl.isContextLost();
+    canvas.addEventListener('webglcontextlost', () => { lost = true; });
     const ext = gl.getExtension('WEBGL_debug_renderer_info');
     const out = document.createElement('canvas');
     out.width = w * VIEWS.length; out.height = h * STYLES.length;
@@ -97,6 +99,7 @@ async function sheet(name, viewport, w, h) {
         stats[STYLES[r]].msPerFrame = +((performance.now() - t0) / 60).toFixed(2);
       }
     }
+    if (lost || gl.isContextLost()) throw new Error('WebGL context lost');
     return { png: out.toDataURL('image/png'), stats, gpu: ext ? gl.getParameter(ext.UNMASKED_RENDERER_WEBGL) : '', canvas: [canvas.width, canvas.height] };
   }, { STYLES, VIEWS, HAIR, IDENTITY, EXPR, LIGHT, MAGENTA, w, h, bench: Boolean(arg('bench', false)) });
   const file = path.join(OUT, `${name}.png`);

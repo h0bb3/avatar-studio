@@ -885,14 +885,23 @@ def long_style(gr, *, seed, part_x, part_bend, layers, ylen, rise, wave=None, cl
     def part_side(q):
         return np.tanh((q[:, 0] - part_x - part_bend * np.sin(q[:, 2] * 45)) / lerp(0.0014, 0.032, smoothstep(0.000, -0.046, q[:, 2])))
 
+    def off_part(q, gap):
+        # No roots on the line itself: locks from both sides would close it like a zip
+        d = np.abs(q[:, 0] - part_x - part_bend * np.sin(q[:, 2] * 45))
+        return ((d > gap * smoothstep(-0.040, 0.0, q[:, 2])) | (q[:, 1] < 0.355)) * 1.0
+
     def at_part(q):
-        return (np.abs(q[:, 0] - part_x - part_bend * np.sin(q[:, 2] * 45)) < 0.0075) * (q[:, 1] > 0.355) * (q[:, 2] > -0.045) * 1.0
+        return off_part(q, 0.0009) * (np.abs(q[:, 0] - part_x - part_bend * np.sin(q[:, 2] * 45)) < 0.0075) * (q[:, 1] > 0.355) * (q[:, 2] > -0.045) * 1.0
+
+    def at_edge(q):
+        # Closest to the line, or its edge is ragged
+        return at_part(q) * np.exp(-np.abs(q[:, 0] - part_x - part_bend * np.sin(q[:, 2] * 45)) / 0.0018)
 
     # A close row of roots along the parting, and short ones below: a long lock is bare for its first centimetre
-    layers = layers + [(1500, 0.0, 0.7, [1, 1, 1, 0, 0, 0, 0, 0], (0.0030, 0.0048)), (1300, 0.0, 0.35, [1, 1, 1, 0, 0, 0, 0, 0], (0.0030, 0.0046))]
+    layers = layers + [(1700, 0.0, 0.7, [1, 1, 1, 0, 0, 0, 0, 0], (0.0028, 0.0046)), (1700, 0.0, 0.35, [1, 1, 1, 0, 0, 0, 0, 0], (0.0026, 0.0040))]
 
     for li, (cnt, lay_lo, lay_hi, probs, wid) in enumerate(layers):
-        i, rng = gr.roots(cnt, seed + li, where=at_part if li >= len(layers) - 2 else None)
+        i, rng = gr.roots(cnt, seed + li, where=at_edge if li == len(layers) - 1 else at_part if li == len(layers) - 2 else lambda q: off_part(q, 0.0032))
         p, n = gr.p[i], gr.n[i]
         top, _ = region(p)
         m = len(i)
