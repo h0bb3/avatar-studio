@@ -104,10 +104,10 @@
    "kind": "groom",
    "label": "High Bun",
    "bin": "highBun.bin",
-   "numCards": 6490,
+   "numCards": 7121,
    "pointsPerCard": 11,
-   "numTris": 129800,
-   "binBytes": 1233140,
+   "numTris": 142420,
+   "binBytes": 1353030,
    "inHeadPct": 0.0,
    "author": "Avatar Studio",
    "license": "Apache-2.0",
@@ -186,7 +186,7 @@
    "source": "scripts/build_hair_grooms.py"
   }
  ],
- "totalBytes": 14234650,
+ "totalBytes": 14354540,
  "cage": [
   12398,
   12358,

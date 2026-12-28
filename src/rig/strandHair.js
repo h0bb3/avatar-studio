@@ -135,12 +135,12 @@ const VERT = /* glsl */ `
     vec3 V = toEye / dist;
 
     // Thickness: the single hairs along the hairline are the finest
-    float real = uThick * mix(0.70, 1.25, r.w) * (1.0 - 0.80 * t * t * uSoft) * mix(1.0, 0.62, max(lone, 0.8 * edge));
+    float real = uThick * mix(0.70, 1.25, r.w) * (1.0 - 0.80 * t * t * uSoft) * mix(1.0, 0.62, max(max(lone, 0.8 * edge), stub));
     // One distance for the whole hair, or it would be torn where the choice below changes
     float px = uPixel * distance(cameraPosition, (uHeadMat * vec4(0.0, 0.30, 0.04, 1.0)).xyz);
     float wide = max(real * mix(1.0, 1.2, uSoft), px * mix(0.9, 2.0, uSoft));
     // Too thin for the screen: fewer solid hairs of a visible width, not all of them in pieces
-    if (uSoft < 0.5 && (lone > 0.5 || wild > 0.0 || q.w * 1.12 > real / wide * mix(mix(1.25, 2.4, shorn), 0.45, max(stub, 0.6 * edge)))) {
+    if (uSoft < 0.5 && (lone > 0.5 || wild > 0.0 || q.w * 1.12 > real / wide * mix(mix(1.25, 2.4, shorn), mix(0.10, 0.30, stub), max(stub, edge)))) {
       gl_Position = vec4(2.0, 2.0, 2.0, 1.0);
       return;
     }
@@ -154,7 +154,8 @@ const VERT = /* glsl */ `
     // --- Shade of this hair
     float tone = clamp(0.5 + (r.w - 0.5) * 0.95 * apart + (own.w - 0.5) * 0.35, 0.0, 1.0);
     vec3 base = uColor * mix(0.70, 1.34, tone);
-    base *= mix(0.74, 1.12, smoothstep(0.0, 0.75, v));
+    // At the hairline light reaches the very roots
+    base *= mix(mix(0.74, 1.05, edge), 1.12, smoothstep(0.0, 0.75, v));
     base = mix(base, base * vec3(1.14, 1.0, 0.86), (q.y - 0.5) * 0.7);
     float turned = smoothstep(tone * 0.80, tone * 0.80 + 0.12, uGray);
     turned = mix(uGray * sqrt(uGray), turned, 0.70 * apart) * smoothstep(0.0, 0.05, uGray);
@@ -168,7 +169,7 @@ const VERT = /* glsl */ `
     vec3 visP = vec3(va.x, va.z, vb.x), visN = vec3(va.y, va.w, vb.y);
     // Hairs deep in the lock lie in the shade of the others
     float deep = mix(mix(0.62, 0.42, apart), 1.0, smoothstep(-0.9, 0.7, o.y)) * mix(0.62, 1.0, smoothstep(0.0, 0.30, v));
-    deep = mix(deep, 1.0, max(stub, 0.45 * uBuzz));
+    deep = mix(deep, 1.0, max(max(stub, 0.85 * edge), 0.45 * uBuzz));
     float open = dot(visP + visN, vec3(1.0 / 6.0));
     float gloss = mix(1.0, 0.25, max(uBuzz * 0.7, smoothstep(0.34, 0.56, open)));
     float sinV = dot(T, V);

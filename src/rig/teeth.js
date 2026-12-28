@@ -77,6 +77,7 @@ export function createTeeth(jaws, at) {
     const long = [0, 1, 2, 3, 4, 5, 6, 7].map((n) => (n < 3 ? rnd() * 0.09 : rnd() * 0.03));
     long[1] -= 0.05; // the lateral incisor is the shorter one
     const wide = 1.02 + rnd() * 0.025;
+    const eye = rnd();
     for (const t of teeth) {
       const [yaw, tilt, lean, push, drop, slide] = [rnd(), rnd(), rnd(), rnd(), rnd(), rnd()];
       const front = t.n < 3 ? 1 : 0.4;
@@ -90,9 +91,13 @@ export function createTeeth(jaws, at) {
       const gum = c[1] + up * tall * 0.5;
       const lift = up * tall * (sy - 1) + drop * 0.0007 * amount;
       const sw = wide * (1 + size * 0.05);
+      const blunt = t.n === 2 ? 0.35 + 0.25 * eye : 0; // how worn the point of the canine is
       for (const v of t.verts) {
         const dx = rest[v * 3] - c[0], dz = rest[v * 3 + 2] - c[2];
-        const y = (rest[v * 3 + 1] - gum) * sy;
+        let y = rest[v * 3 + 1] - gum;
+        const tip = -y * up - tall * 0.24;
+        if (tip > 0) y += up * tip * blunt;
+        y *= sy;
         let o = dx * ox + dz * oz, s = (dx * tx + dz * tz) * sw;
         [o, s] = [o * Math.cos(a) - s * Math.sin(a), o * Math.sin(a) + s * Math.cos(a)];
         o += -y * up * b + (push - 1) * 0.0005 * amount;

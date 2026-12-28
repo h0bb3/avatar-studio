@@ -28,7 +28,7 @@ from pathlib import Path
 
 import numpy as np
 from PIL import Image
-from scipy.ndimage import gaussian_filter
+from scipy.ndimage import gaussian_filter, map_coordinates
 from scipy.spatial import cKDTree
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -871,36 +871,80 @@ def build_uv_textures(
     Image.fromarray(np.clip(beard_img * 255.0, 0, 255).astype(np.uint8), "RGBA").save(TEX_DIR / "beard_masks.png")
     Image.fromarray(np.clip(hairline_img * 255.0, 0, 255).astype(np.uint8), "RGBA").save(TEX_DIR / "hairline_mask.png")
 
-    # --- 3. eye_iris.png (512x512 neutral luminance iris stroma + crypts + limbal ring) ---
-    isize = 512
-    iy, ix = np.mgrid[0:isize, 0:isize].astype(np.float32) / (isize - 1)
-    dx = (ix - 0.5) * 2.0
-    dy = (iy - 0.5) * 2.0
-    r = np.sqrt(dx ** 2 + dy ** 2)
-    a = np.arctan2(dy, dx)
-    # Organic angular fibers
-    warp = 0.03 * np.sin(a * 7.0 + r * 8.0) + 0.015 * np.sin(a * 19.0 - r * 5.0)
-    radial1 = 0.5 + 0.5 * np.sin((a + warp) * 46.0 + np.sin(r * 14.0) * 1.4)
-    radial2 = 0.5 + 0.5 * np.sin((a - warp * 0.7) * 98.0 + r * 11.0)
-    # Collarette ring around r=0.46
-    collarette = np.exp(-((r - 0.45 - 0.03 * np.sin(a * 9.0)) / 0.085) ** 2)
-    # Crypt flecks
-    crypt_n = gaussian_filter(rng.random((isize, isize)).astype(np.float32), sigma=2.2)
-    crypts = smoothstep(0.42, 0.70, crypt_n) * smoothstep(0.28, 0.45, r) * smoothstep(0.88, 0.62, r)
-    # Stroma luminance (0..1, tinted by eye color in shader)
-    stroma = 0.44 + 0.30 * radial1 + 0.16 * radial2 + 0.20 * collarette - 0.24 * crypts
-    # Limbal dark ring at outer edge r=0.86..1.0
-    limbal = 1.0 - 0.78 * smoothstep(0.76, 0.94, r)
-    # Inner pupillary ruff darkening
-    inner = smoothstep(0.18, 0.28, r)
-    # Output: R = stroma luminance, G = collarette warm-shift mask, B = radial relief/height, A = limbal mask
-    iris_rgba = np.stack([
-        np.clip(stroma * limbal * inner, 0.0, 1.0) * 255.0,
-        np.clip(collarette * inner, 0.0, 1.0) * 255.0,
-        np.clip(0.5 + 0.35 * (radial1 - 0.5) + 0.15 * (radial2 - 0.5), 0.0, 1.0) * 255.0,
-        np.clip(limbal, 0.0, 1.0) * 255.0,
-    ], axis=2).astype(np.uint8)
-    Image.fromarray(iris_rgba, "RGBA").save(TEX_DIR / "eye_iris.png")
+    write_iris_texture()
+
+
+def write_iris_texture(size=512):
+    """eye_iris.png: R how light the tissue is, G the ring where it folds, B relief, A the rim. No colour.
+
+    Thousands of fibres, each with its own course, thickness and shade, drawn in polar coordinates and then bent
+    round the pupil. Sine waves gave spokes as even as in a printed contact lens.
+    """
+    rng = np.random.default_rng(77)
+    na, nr = 2048, 256  # angle, radius 0..1.1
+    rad = np.linspace(0, 1.1, nr)
+    ang = np.linspace(-np.pi, np.pi, na, endpoint=False)
+
+    def wave(amount, sigma):  # a random closed curve round the pupil
+        w = gaussian_filter(rng.standard_normal(na), sigma, mode="wrap")
+        return amount * w / w.std()
+
+    fold = 0.47 + wave(0.030, 60) + wave(0.014, 14)
+    tissue, weight = np.zeros((na, nr)), np.full((na, nr), 1e-3)
+    for outer, count in ((True, 2600), (False, 1100)):
+        for _ in range(count):
+            a0 = rng.integers(na)
+            r0, r1 = (fold[a0] - 0.05 * rng.random(), rng.uniform(0.62, 1.1)) if outer else (0.12, fold[a0] + rng.normal(0, 0.03))
+            if outer and rng.random() < 0.3:
+                r0 = rng.uniform(0.5, 0.8)
+            i0, i1 = int(r0 / 1.1 * nr), int(min(r1, 1.09) / 1.1 * nr)
+            if i1 - i0 < 6:
+                continue
+            m = i1 - i0
+            walk = gaussian_filter(rng.standard_normal(m + 80), 16)[40:40 + m]
+            course = a0 + np.cumsum(walk) * rng.uniform(0.6, 3.2) + rng.normal(0, 0.10) * np.arange(m)
+            half = rng.uniform(1.2, 5.0)
+            shade = np.clip(rng.normal(0.52, 0.24), 0.05, 1.0)
+            along = np.sin(np.linspace(0.12, np.pi - 0.12, m)) ** 0.5
+            for d in range(-9, 10):
+                at = (np.round(course).astype(int) + d) % na
+                w = np.exp(-0.5 * (d / half) ** 2) * along * rng.uniform(0.7, 1.0)
+                tissue[at, np.arange(i0, i1)] += w * shade
+                weight[at, np.arange(i0, i1)] += w
+    t = tissue / weight
+    t = np.where(weight > 0.02, t, 0.5)
+    t = gaussian_filter(t, (1.0, 0.8), mode=("wrap", "nearest"))
+    t = (t - np.median(t)) * 1.5 + 0.46
+    A, R = np.meshgrid(ang, rad, indexing="ij")
+    # Crypts: dark openings between the fibres, just outside the fold, no two alike
+    holes = np.zeros((na, nr))
+    for _ in range(34):
+        a0, r0 = rng.uniform(-np.pi, np.pi), rng.uniform(0.50, 0.72)
+        wa, wr = rng.uniform(0.020, 0.075), rng.uniform(0.025, 0.075)
+        da = (A - a0 + np.pi) % (2 * np.pi) - np.pi
+        q = (da / wa) ** 2 + ((R - r0) / wr) ** 2
+        holes = np.maximum(holes, rng.uniform(0.25, 0.8) * smoothstep(1.2, 0.35, q))
+    # Furrows where the iris folds when the pupil widens: broken arcs
+    furrow = np.zeros((na, nr))
+    for r0 in (0.70, 0.79, 0.87):
+        course = r0 + wave(0.012, 40)
+        furrow += np.exp(-((R - course[:, None]) / 0.011) ** 2) * np.clip(wave(0.5, 90), 0, 1)[:, None]
+    # Broad fields that are lighter or darker
+    field = gaussian_filter(rng.standard_normal((na, nr)), (90, 26), mode=("wrap", "nearest"))
+    t = t + 0.09 * field / field.std() - 0.42 * holes - 0.14 * furrow
+    ring = np.exp(-((R - fold[:, None]) / 0.050) ** 2) * (0.55 + 0.45 * np.clip(wave(0.5, 24) + 0.5, 0, 1))[:, None]
+    t = t + 0.16 * ring
+    # The rim is a soft shadow of uneven width
+    rim = (0.90 + wave(0.014, 70))[:, None]
+    limbal = 1.0 - 0.72 * smoothstep(rim - 0.13, rim + 0.07, R)
+    inner = smoothstep(0.18, 0.28, R)
+
+    y, x = np.mgrid[0:size, 0:size] / (size - 1) * 2.0 - 1.0
+    at = [((np.arctan2(y, x) + np.pi) / (2 * np.pi) * na), np.hypot(x, y) / 1.1 * (nr - 1)]
+    bend = lambda f: map_coordinates(f, at, order=1, mode="nearest")
+    out = np.stack([np.clip(bend(t * limbal * inner), 0, 1), np.clip(bend(ring * inner), 0, 1),
+                    np.clip(bend(t), 0, 1), np.clip(bend(limbal), 0, 1)], 2)
+    Image.fromarray((out * 255).astype(np.uint8), "RGBA").save(TEX_DIR / "eye_iris.png")
 
 
 def build_anchors(

@@ -11,12 +11,12 @@ function exprVal(expr, name) {
   return typeof v === 'number' && Number.isFinite(v) ? THREE.MathUtils.clamp(v, 0, 1) : 0;
 }
 
-const WHITE = new THREE.Color('#ded8cc'), YELLOW = new THREE.Color('#b09468');
+const WHITE = new THREE.Color('#c6bfb1'), YELLOW = new THREE.Color('#a0855c');
 
 export function createTeethGumsMaterial(opts = {}) {
   const uniforms = {
     uEnamelColor: { value: new THREE.Color() },
-    uGumColor: { value: new THREE.Color(opts.gumColor || '#b0565c') },
+    uGumColor: { value: new THREE.Color(opts.gumColor || '#9c5552') },
     uJawOpen: { value: 0.0 },
     uLipShade: { value: 1.0 },
   };
@@ -31,7 +31,7 @@ export function createTeethGumsMaterial(opts = {}) {
     envMapIntensity: 0.72,
   });
 
-  material.customProgramCacheKey = () => 'avatar-studio-teeth-gums-v4';
+  material.customProgramCacheKey = () => 'avatar-studio-teeth-gums-v5';
 
   material.onBeforeCompile = (shader) => {
     Object.assign(shader.uniforms, uniforms);
@@ -126,7 +126,7 @@ export function createTeethGumsMaterial(opts = {}) {
 
         // Seat teeth naturally inside deep warm oral cavity (front incisors lit, molars shaded — never metallic!)
         float openLift = mix(0.22, 0.88, smoothstep(0.0, 0.6, uJawOpen));
-        vec3 cavityTint = mix(vec3(0.08, 0.025, 0.026), vec3(0.28, 0.14, 0.13), openLift);
+        vec3 cavityTint = mix(vec3(0.16, 0.07, 0.06), vec3(0.44, 0.30, 0.26), openLift);
         col = mix(col * cavityTint, col, mix(0.20, 1.0, frontVis));
         // Every tooth is its own shade, and the row darkens towards the corners of the mouth
         col *= mix(vec3(1.0), mix(vec3(0.88, 0.85, 0.79), vec3(1.03), toothHash(vec2(own * 0.37, 3.1))), tm);
@@ -181,6 +181,8 @@ export function createTeethGumsMaterial(opts = {}) {
           reflectedLight.indirectDiffuse *= uLipShade;
           reflectedLight.directSpecular *= uLipShade * uLipShade;
           reflectedLight.indirectSpecular *= uLipShade * uLipShade;
+          // Light bounces about in the wet mouth, so no side of a tooth is black
+          reflectedLight.indirectDiffuse += diffuseColor.rgb * vec3(0.13, 0.092, 0.080) * uLipShade * mix(0.45, 1.0, frontVisS);
           // Subtle ivory subsurface warmth on front enamel
           float openLiftS = mix(0.35, 1.0, smoothstep(0.0, 0.6, uJawOpen));
           reflectedLight.directDiffuse += diffuseColor.rgb * vec3(1.0, 0.76, 0.58) * tmS * frontVisS * 0.065 * openLiftS * uLipShade;
@@ -203,7 +205,7 @@ export function createTeethGumsMaterial(opts = {}) {
 
 export function createTongueMaterial(opts = {}) {
   const uniforms = {
-    uTongueColor: { value: new THREE.Color(opts.tongueColor || '#8f4648') },
+    uTongueColor: { value: new THREE.Color(opts.tongueColor || '#7d4540') },
   };
 
   const material = new THREE.MeshPhysicalMaterial({
@@ -218,7 +220,7 @@ export function createTongueMaterial(opts = {}) {
     envMapIntensity: 0.45,
   });
 
-  material.customProgramCacheKey = () => 'avatar-studio-tongue-v3';
+  material.customProgramCacheKey = () => 'avatar-studio-tongue-v4';
 
   material.onBeforeCompile = (shader) => {
     Object.assign(shader.uniforms, uniforms);
@@ -286,7 +288,7 @@ export function createTongueMaterial(opts = {}) {
         vec3 col = uTongueColor * (0.72 + pap * 0.50);
         // Thin pale coating on the back, darker towards the edges where the teeth shade it
         col = mix(col, vec3(0.42, 0.27, 0.25), 0.28 * tNoise(vRestPos.xz * 160.0) * smoothstep(0.014, 0.004, abs(vRestPos.x)));
-        col *= 1.0 - 0.45 * smoothstep(0.006, 0.020, abs(vRestPos.x));
+        col *= 1.0 - 0.72 * smoothstep(0.005, 0.020, abs(vRestPos.x));
         // Slightly paler pink dorsal surface, deeper ruby underside/groove
         col = mix(col, col * vec3(1.12, 0.98, 1.0), smoothstep(0.224, 0.236, vRestPos.y) * 0.35);
         col *= 1.0 - groove * 0.28;

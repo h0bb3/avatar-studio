@@ -1038,7 +1038,8 @@ def style_highBun(gr):
         (101, 1500, 0.0, 0.5, DENSE, (0.0066, 0.0090)),
         (102, 1700, 0.35, 1.0, MIXED, (0.0040, 0.0066)),
     ]:
-        i, rng = gr.roots(cnt, seed, edge=0.005, edge_min=0.2)
+        # Hair drawn back shows how it thins out towards the skin: a full edge looks like a fringe
+        i, rng = gr.roots(cnt, seed, edge=0.014, edge_min=0.03)
         p, n = gr.p[i], gr.n[i]
         m = len(i)
         base = p - knot
@@ -1057,14 +1058,14 @@ def style_highBun(gr):
         out.append(dict(P=resample(P, k), width=w, tile=tile, root=i, roll=0.15))
 
     # A close row of fine locks along the hairline, where pulled-back hair shows every root
-    i, rng = gr.roots(1700, 110, where=lambda q: (inside(q) < 0.016) * 1.0, edge=0.003, edge_min=0.6)
+    i, rng = gr.roots(1500, 110, where=lambda q: (inside(q) < 0.020) * 1.0, edge=0.011, edge_min=0.10)
     m = len(i)
     p, n = gr.p[i], gr.n[i]
     L = np.maximum(np.linalg.norm(p - knot, axis=1) * 1.05 - 0.010, 0.012) * rng.uniform(0.45, 0.95, m)
     P = grow(gr.f, gr.fs, p, n, L, comb, np.full(m, 0.0034), 0.030, rng.random(m), np.full(m, 0.06), stiff=0.2, hug=0.8)
     out.append(dict(P=resample(push_out(P, gr.f, gr.fs, 0.0007), 9), width=card_width(9, rng.uniform(0.0024, 0.0042, m), root=0.25, tip=0.5),
-                    tile=pick_tiles(rng, m, [0, 0, 0, 1, 1, 1, 1, 0]), root=i, roll=0.12))
-    out.append(baby_hair(gr, 109, 1100, comb))
+                    tile=pick_tiles(rng, m, [0, 0, 0, 0, 1, 1, 2, 0]), root=i, roll=0.12))
+    out.append(baby_hair(gr, 109, 2200, comb, length=(0.012, 0.034), lift=(0.02, 0.14)))
 
     # Loose hair along the hairline and at the nape
     near = lambda q: (inside(q) < 0.012) * (q[:, 2] < 0.070) * 1.0

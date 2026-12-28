@@ -661,15 +661,15 @@ export function createHairSystem(argA, argB) {
         const uStart = g.upper ? 0.15 : 0.19;
         const uEnd = g.upper ? 0.95 : 0.93;
         const uBase = uStart + (i / Math.max(1, g.count - 1)) * (uEnd - uStart);
-        const u = clamp(uBase + (rng() - 0.5) * 0.010, uStart - 0.01, uEnd + 0.01);
+        const u = clamp(uBase + (rng() - 0.5) * (g.upper ? 0.014 : 0.030), uStart - 0.01, uEnd + 0.01);
         const clumpPos = u * numClumps;
         const clumpBias = (Math.floor(clumpPos) + 0.5 - clumpPos) * 0.22;
         lashStrokes.push({
           gi, u, upper: g.upper, signX: g.signX,
-          rLen: (g.upper ? 0.62 : 0.45) + rng() * 0.5,
+          rLen: (g.upper ? 0.62 : 0.40) + rng() * (g.upper ? 0.5 : 0.75),
           rSweep: (rng() - 0.5) * 0.34 + clumpBias * 2.0,
           rCurl: 0.84 + rng() * 0.34,
-          width: g.upper ? mixNum(0.00007, 0.00012, rng()) : mixNum(0.00005, 0.00008, rng()),
+          width: g.upper ? mixNum(0.00007, 0.00012, rng()) : mixNum(0.00005, 0.00010, rng()),
           rand: rng(),
           tipAO: mixNum(0.88, 1.0, rng()),
         });
@@ -777,13 +777,13 @@ export function createHairSystem(argA, argB) {
 
       tmpA.copy(fwdDir).lerp(nRoot, 0.35).normalize();
       pCur.copy(pRoot).addScaledVector(tmpA, ls.upper ? 0.0015 : 0.0012);
-      if (ls.upper) pCur.addScaledVector(upDir, 0.0005);
+      pCur.addScaledVector(upDir, ls.upper ? 0.0005 : 0.0008 + 0.0004 * ls.rand);
 
       for (let s = 0; s <= LASH_SEGMENTS; s++) {
         const t = s / LASH_SEGMENTS;
         if (s > 0) {
           const baseUp = ls.upper ? mixNum(0.28, -0.52, blink) : -0.34;
-          const curlUp = ls.upper ? (1.0 - blink) * (t * t * 0.92 * ls.rCurl) : -(t * 0.34);
+          const curlUp = ls.upper ? (1.0 - blink) * (t * t * 0.92 * ls.rCurl) : 0.10 - t * 0.55 + t * t * 0.75;
           tangent.copy(fwdDir).addScaledVector(upDir, baseUp + curlUp).addScaledVector(rightDir, outSweep * (0.62 + 0.38 * t)).normalize();
           pCur.addScaledVector(tangent, stepLen);
         } else {
@@ -839,7 +839,7 @@ export function createHairSystem(argA, argB) {
 
     const stubble = beardStyle === 'none' || beardStyle === 'stubble' ? hairState?.stubble ?? 0 : 0;
     beardHair.update(stubble > 0.02
-      ? { style: 'stubble', color: hairState.stubbleColor, gray, density: 0.3 + 0.7 * stubble, trim: 0.0004 + 0.0022 * stubble }
+      ? { style: 'stubble', color: hairState.stubbleColor, gray, density: 0.3 + 0.7 * stubble, trim: 0.0004 + 0.0016 * stubble }
       : { style: beardStyle, color: beardColorHex, gray: Math.min(1, gray * 1.08), density: beardDensity }, gnmModel, lights);
 
     // Sync brow & lash materials

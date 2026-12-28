@@ -313,7 +313,9 @@ export function createSkinMaterial(textures = {}, opts = {}) {
 
           // w: glabella soft twin vertical frown creases between brows
           float glEnv = smoothstep(0.310, 0.318, p.y) * smoothstep(0.336, 0.326, p.y) * smoothstep(0.016, 0.008, ax) * front;
-          float gl = glEnv * exp(-pow((ax - 0.0058 + warp + 0.0016 * (hash21(own + side + 9.0) - 0.5)) / 0.0024, 2.0)) * (0.55 + 0.6 * hash21(own + side + 3.0));
+          float lean = (hash21(own + side + 21.0) - 0.5) * 0.35 * (p.y - 0.322);
+          float gl = glEnv * exp(-pow((ax - 0.0056 + lean + warp * 1.6 + 0.0040 * (hash21(own + side + 9.0) - 0.5)) / mix(0.0018, 0.0036, hash21(own + side + 13.0)), 2.0))
+            * (0.15 + 0.9 * hash21(own + side + 3.0)) * (0.45 + 1.1 * fbm2(p.xy * 160.0 + own));
 
           return vec4(fh, crow, nl, gl);
         }

@@ -40,6 +40,7 @@ export function createEyeInnerMaterial(textures = {}, side = 'left') {
     uLimbalRing: { value: 0.55 },
     uSclera: { value: 0.9 },
     uBlink: { value: 0.0 },
+    uTurn: { value: 0.0 },
     uSideSign: { value: sideSign },
     uLidUp: { value: new Float32Array(LID_KNOTS).fill(0.3) },
     uLidLow: { value: new Float32Array(LID_KNOTS).fill(-0.35) },
@@ -58,7 +59,7 @@ export function createEyeInnerMaterial(textures = {}, side = 'left') {
     envMapIntensity: 0.38,
   });
 
-  material.customProgramCacheKey = () => `avatar-studio-eye-inner-v8-${side}`;
+  material.customProgramCacheKey = () => `avatar-studio-eye-inner-v9-${side}`;
 
   material.onBeforeCompile = (shader) => {
     Object.assign(shader.uniforms, uniforms);
@@ -96,6 +97,7 @@ export function createEyeInnerMaterial(textures = {}, side = 'left') {
         uniform float uSclera;
         uniform float uLimbalRing;
         uniform float uBlink;
+        uniform float uTurn;
         uniform float uSideSign;
         uniform float uLidUp[9];
         uniform float uLidLow[9];
@@ -147,17 +149,18 @@ export function createEyeInnerMaterial(textures = {}, side = 'left') {
         float front = smoothstep(-0.05, 0.12, eyeDir.z);
 
         // Soft feathered iris-to-sclera transition (limbal ring sits at r ~0.88..1.03)
-        float irisMask = front * (1.0 - smoothstep(0.95, 1.06, r));
+        float irisMask = front * (1.0 - smoothstep(0.90, 1.09, r));
 
         // Sample baked radial iris texture (R=stroma lum, G=collarette, B=relief, A=limbal)
-        vec2 irisUv = vec2(0.5) + irisVec * 0.5;
+        // Turned its own way in each eye and each person
+        vec2 irisUv = vec2(0.5) + mat2(cos(uTurn), sin(uTurn), -sin(uTurn), cos(uTurn)) * irisVec * 0.5;
         vec4 irisData = texture2D(uIrisTex, clamp(irisUv, 0.0, 1.0));
         float stroma = irisData.r;
         float limbalTex = irisData.a;
 
         // Dynamic pupil radius inside iris (scaled cleanly from user pupilSize 0..1)
         float pupilRad = mix(0.22, 0.52, clamp(uPupilSize, 0.0, 1.0));
-        float pupilMask = 1.0 - smoothstep(pupilRad - 0.035, pupilRad + 0.025, r);
+        float pupilMask = 1.0 - smoothstep(pupilRad - 0.045, pupilRad + 0.035, r + 0.030 * (eyeNoise(vec2(atan(irisVec.y, irisVec.x) * 4.0 + 20.0, uTurn)) - 0.5));
 
         // The ring around the pupil: uneven, without an edge
         float irisAng = atan(irisVec.y, irisVec.x);
@@ -181,9 +184,9 @@ export function createEyeInnerMaterial(textures = {}, side = 'left') {
         irisCol = mix(irisCol, amberCol, collarette * 0.22);
 
         // Crisp dark limbal ring framing the iris (signature of youthful lifelike eyes!)
-        float limbalRing = smoothstep(0.66, 1.0, r);
+        float limbalRing = smoothstep(0.80, 1.02, r);
         vec3 limbalCol = uEyeColor * 0.11 + vec3(0.012);
-        float limbalAmt = clamp((limbalRing * 1.05 + (1.0 - limbalTex) * 0.42) * (0.30 + uLimbalRing * 1.20), 0.0, 1.0);
+        float limbalAmt = clamp((limbalRing * 0.45 + (1.0 - limbalTex) * 0.55) * (0.25 + uLimbalRing * 0.95), 0.0, 1.0);
         irisCol = mix(irisCol, limbalCol, limbalAmt);
 
         // Subtle upper-iris refraction darkening from cornea overhang
@@ -237,7 +240,7 @@ export function createEyeInnerMaterial(textures = {}, side = 'left') {
         finalCol *= mix(vec3(lidShade), mix(vec3(0.44, 0.33, 0.29), vec3(1.0), lidShade), 1.0 - irisMask);
         // Close to the lids the white is pink with fine vessels
         finalCol *= mix(vec3(1.0), vec3(1.0, 0.80, 0.77), (1.0 - irisMask) * exp(-max(min(above, below), 0.0) / 0.10));
-        float tearLine = exp(-pow((above - 0.022) / 0.012, 2.0)) * front;
+        float tearLine = exp(-pow((above - 0.006) / 0.010, 2.0)) * front * smoothstep(0.70, 0.45, abs(eyeDir.x));
         finalCol += vec3(0.030, 0.028, 0.027) * tearLine;
 
         diffuseColor.rgb = finalCol;
@@ -273,6 +276,10 @@ export function createEyeInnerMaterial(textures = {}, side = 'left') {
           float caustic = smoothstep(-0.15, 0.65, -dot(normalize(vec2(eyeDirL.x, eyeDirL.y) + 1e-4), normalize(kDir.xy + 1e-4)));
           float lift = (1.0 - clamp(uBlink, 0.0, 1.0)) * irisRing;
           reflectedLight.directDiffuse += min(uEyeColor * uKeyLightColor * caustic * lift * 0.07, uEyeColor * 0.15);
+          // The wet film above mirrors the lamps; the white itself is dull, and the corners see lids instead of the room
+          reflectedLight.directSpecular *= 0.30 * lidShade;
+          reflectedLight.indirectSpecular *= 0.6 * lidShade * lidShade;
+          reflectedLight.indirectDiffuse += diffuseColor.rgb * vec3(0.42, 0.30, 0.26) * (1.0 - lidShade) * (1.0 - irisMask);
           // Suppress inner iris specular sheet so cornea catchlights stay crisp over deep iris color
           reflectedLight.directSpecular *= mix(1.0, 0.28, irisRing);
         }
@@ -294,6 +301,7 @@ export function createEyeInnerMaterial(textures = {}, side = 'left') {
     if (appearanceState.limbalRing !== undefined) {
       uniforms.uLimbalRing.value = THREE.MathUtils.clamp(appearanceState.limbalRing, 0, 1);
     }
+    uniforms.uTurn.value = (appearanceState.skinSeed ?? 0) * 1.7 + sideSign * 1.1;
     if (typeof blinkAmount === 'number' && Number.isFinite(blinkAmount)) {
       uniforms.uBlink.value = THREE.MathUtils.clamp(blinkAmount, 0, 1);
     }
@@ -340,34 +348,64 @@ export function createEyeOuterMaterial() {
     envMapIntensity: 0.75,
   });
 
-  material.customProgramCacheKey = () => 'avatar-studio-eye-outer-v6';
+  material.customProgramCacheKey = () => 'avatar-studio-eye-outer-v7';
 
   material.onBeforeCompile = (shader) => {
-    shader.fragmentShader = shader.fragmentShader.replace(
-      '#include <opaque_fragment>',
-      /* glsl */ `
-      // Specular-only dielectric cornea (base color is #000000 => zero diffuse veil)
-      vec3 Nv = normalize(normal);
-      vec3 Vv = normalize(vViewPosition);
-      float ndv = clamp(dot(Nv, Vv), 0.0, 1.0);
-      float fres = pow(1.0 - ndv, 5.0);
-      // Hardly dark at all: a stronger rim turned the white of the eye charcoal towards the corners
-      float alphaOut = mix(0.015, 0.10, fres);
-      vec3 specOnly = outgoingLight;
-      // Suppress faint broad room-ambient glaze over the center of the pupil while keeping crisp catchlights full strength
-      float specPeak = max(specOnly.r, max(specOnly.g, specOnly.b));
-      float catchlightGate = smoothstep(0.08, 0.60, specPeak + fres * 0.45);
-      specOnly *= mix(0.08, 1.0, catchlightGate) / (1.0 + 0.45 * specPeak);
-      // In the corners the lids stand between the eye and the room
-      specOnly *= 1.0 - 0.92 * smoothstep(0.30, 0.62, 1.0 - ndv);
-      gl_FragColor = vec4(specOnly, alphaOut);
-      `
-    );
+    shader.fragmentShader = shader.fragmentShader
+      .replace(
+        '#include <common>',
+        /* glsl */ `
+        #include <common>
+        // The studio's lamps are square screens of cloth, brighter in the middle, and the lashes hang into their picture
+        float screenIn(vec3 r, vec3 l, vec2 size) {
+          vec3 a = normalize(cross(vec3(0.12, 1.0, 0.0), l)), b = cross(l, a);
+          vec2 q = vec2(dot(r, a), dot(r, b)) / size;
+          vec2 e = 1.0 - smoothstep(vec2(0.72), vec2(1.12), abs(q));
+          float lashes = 1.0 - 0.45 * smoothstep(-0.1, 1.0, q.y) * (0.5 + 0.5 * sin(q.x * 9.0 + q.y * 2.0 + sin(q.x * 4.0)));
+          return e.x * e.y * step(0.0, dot(r, l)) * (1.0 - 0.35 * dot(q, q) * 0.5) * lashes;
+        }
+        `
+      )
+      .replace(
+        '#include <lights_fragment_end>',
+        /* glsl */ `
+        #include <lights_fragment_end>
+        {
+          // A lamp without size gives a round white dot, like paint on glass
+          vec3 seen = reflect(-geometryViewDir, geometryNormal);
+          vec3 lamps = vec3(0.0);
+          #if NUM_DIR_LIGHTS > 0
+            lamps += screenIn(seen, directionalLights[0].direction, vec2(0.085, 0.125)) * vec3(0.62, 0.60, 0.57);
+          #endif
+          #if NUM_DIR_LIGHTS > 1
+            lamps += screenIn(seen, directionalLights[1].direction, vec2(0.035, 0.13)) * vec3(0.10, 0.11, 0.125);
+          #endif
+          reflectedLight.directSpecular = lamps;
+          clearcoatSpecularDirect = vec3(0.0);
+          // The same lamps stand in the picture of the room, too coarse to be seen this sharply
+          reflectedLight.indirectSpecular = min(reflectedLight.indirectSpecular, vec3(0.05));
+          clearcoatSpecularIndirect = min(clearcoatSpecularIndirect, vec3(0.05));
+        }
+        `
+      )
+      .replace(
+        '#include <opaque_fragment>',
+        /* glsl */ `
+        // Only what the wet surface mirrors, no light of its own
+        float ndv = clamp(dot(normalize(normal), normalize(vViewPosition)), 0.0, 1.0);
+        float fres = pow(1.0 - ndv, 5.0);
+        float peak = max(outgoingLight.r, max(outgoingLight.g, outgoingLight.b));
+        // The room is a faint veil, the lamps are clear
+        vec3 mirrored = outgoingLight * mix(0.22, 1.0, smoothstep(0.08, 0.45, peak));
+        // In the corners the lids stand between the eye and the room
+        mirrored *= 1.0 - 0.92 * smoothstep(0.30, 0.62, 1.0 - ndv);
+        // Hardly dark at all: a stronger rim turned the white of the eye charcoal towards the corners
+        gl_FragColor = vec4(mirrored, mix(0.015, 0.10, fres));
+        `
+      );
   };
 
-  function update() {
-    // Reserved for future wetness/tearline tuning
-  }
+  function update() {}
 
   return { material, update };
 }
