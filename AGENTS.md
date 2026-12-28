@@ -220,6 +220,7 @@ avatar-studio/
 - **Lost graphics context:** `scene.js` redraws the studio's surroundings when the context comes back. Without that the indirect light is gone and faces turn dark and hard. On `mira-ai` the GPU is shared, so run one GPU browser at a time and try again when a picture tool says «WebGL context lost».
 - **Beards** are grown by `build_hair_grooms.py` (`beard-*.bin`). The skin below a full one is darkened, or pink holes show.
 - **Camera colours** are `raw ** 1.4` times the matrix in `bake.py`, fitted against RealDenseFace-Ava256's sRGB photos. Ava-256 stores `K` and `T` for row vectors.
+- **Verdict (Codex, 2026-12-28):** clearly computer-generated as a set; Samuel «might briefly pass for a photograph». What gives it away, worst first: hair and beard in painted clumps, glassy eyes, and expressions where everyone gets the same mouth and teeth.
 - **Not usable:** 3D Scan Store's free head (its licence bars character makers), Digital Emily and Ira (no redistribution), FFHQ-UV-Intrinsics (no derivatives).
 
 ## Photo Likeness Facts (t1250, 2026-12-26)
@@ -243,6 +244,7 @@ avatar-studio/
 
 - **Privacy (ABSOLUTE):** Tobias's voice, photos, personal meshes, and secret avatar links MUST NEVER enter this public repo, `public/assets/`, logs, or screenshots. Photo fitting tests use only open, licensed test faces.
 - **Publishing (`m100`):** This is Tobias's own project (`h0bb3/avatar-studio`). Agents push directly to `main` and deploy GitHub Pages without asking user approval.
+- **Deploy:** Copy `dist/` to `gh-pages` with `rsync --checksum`, keep `.nojekyll`, and open the live page afterwards. Without `--checksum` a fresh checkout can hide a changed `index.html` of the same size, and the site then asks for a script that is gone (2026-12-28).
 - **Review (`m150`):** Visible changes are reviewed by a separate agent using a strong model from another family (Opus for Gemini builds) on desktop and 390px screenshots before closing a milestone. **Workflow rule:** Do NOT attach `task: "t1141"` when starting reviewer agents; reviewers report back solely via `message_agent` (never `task_done`), and the owner agent reports task progress/completion on `t1141`.
 - **Machine Safety (`mira-ai`, `m121`, `m131`):** No `sudo`. Never touch `llama-server` or `fredde`'s processes. Wrap heavy Python jobs with `systemd-run --user --scope -p MemoryMax=40G`.
 - **Close what a check starts (`t1384`):** Every script that launches a browser or a server closes both in `try/finally`, and a run you interrupt is followed by a look for leftover `chromium --headless` processes of your own. A forgotten SwiftShader browser once used 16 of 32 cores for two days.
