@@ -58,7 +58,7 @@ export function createEyeInnerMaterial(textures = {}, side = 'left') {
     envMapIntensity: 0.38,
   });
 
-  material.customProgramCacheKey = () => `avatar-studio-eye-inner-v7-${side}`;
+  material.customProgramCacheKey = () => `avatar-studio-eye-inner-v8-${side}`;
 
   material.onBeforeCompile = (shader) => {
     Object.assign(shader.uniforms, uniforms);
@@ -232,7 +232,9 @@ export function createEyeInnerMaterial(textures = {}, side = 'left') {
         float upperShadow = 1.0 - 0.50 * exp(-max(below, 0.0) / 0.20) - 0.38 * exp(-max(below, 0.0) / 0.045);
         float lowerShadow = 1.0 - 0.42 * exp(-max(above, 0.0) / 0.055);
         float sideShadow = 1.0 - 0.45 * smoothstep(0.46, 0.88, abs(eyeDir.x));
-        finalCol *= upperShadow * lowerShadow * sideShadow;
+        // Light spreads inside the white, so even its darkest corner stays warm and never turns charcoal
+        float lidShade = upperShadow * lowerShadow * sideShadow;
+        finalCol *= mix(vec3(lidShade), mix(vec3(0.44, 0.33, 0.29), vec3(1.0), lidShade), 1.0 - irisMask);
         // Close to the lids the white is pink with fine vessels
         finalCol *= mix(vec3(1.0), vec3(1.0, 0.80, 0.77), (1.0 - irisMask) * exp(-max(min(above, below), 0.0) / 0.10));
         float tearLine = exp(-pow((above - 0.022) / 0.012, 2.0)) * front;
@@ -338,7 +340,7 @@ export function createEyeOuterMaterial() {
     envMapIntensity: 0.75,
   });
 
-  material.customProgramCacheKey = () => 'avatar-studio-eye-outer-v5';
+  material.customProgramCacheKey = () => 'avatar-studio-eye-outer-v6';
 
   material.onBeforeCompile = (shader) => {
     shader.fragmentShader = shader.fragmentShader.replace(
@@ -349,13 +351,15 @@ export function createEyeOuterMaterial() {
       vec3 Vv = normalize(vViewPosition);
       float ndv = clamp(dot(Nv, Vv), 0.0, 1.0);
       float fres = pow(1.0 - ndv, 5.0);
-      // Clean Schlick Fresnel alpha: ~0.015 straight-on over pupil/iris, rising to 0.52 at grazing rim
-      float alphaOut = mix(0.015, 0.52, fres);
+      // Hardly dark at all: a stronger rim turned the white of the eye charcoal towards the corners
+      float alphaOut = mix(0.015, 0.10, fres);
       vec3 specOnly = outgoingLight;
       // Suppress faint broad room-ambient glaze over the center of the pupil while keeping crisp catchlights full strength
       float specPeak = max(specOnly.r, max(specOnly.g, specOnly.b));
       float catchlightGate = smoothstep(0.08, 0.60, specPeak + fres * 0.45);
       specOnly *= mix(0.08, 1.0, catchlightGate) / (1.0 + 0.45 * specPeak);
+      // In the corners the lids stand between the eye and the room
+      specOnly *= 1.0 - 0.92 * smoothstep(0.30, 0.62, 1.0 - ndv);
       gl_FragColor = vec4(specOnly, alphaOut);
       `
     );

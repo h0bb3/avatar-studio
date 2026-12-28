@@ -2,6 +2,7 @@ import { bindFrontPoint } from './skinPoint.js';
 import * as THREE from 'three';
 import { GLTFExporter } from 'three/examples/jsm/exporters/GLTFExporter.js';
 import { sparseMorphs } from './sparseMorphs.js';
+import { createTeeth } from './teeth.js';
 import { createSkinMaterial, createBustPedestalMaterial } from '../render/skinShader.js';
 import { createEyeInnerMaterial, createEyeOuterMaterial, LID_REACH } from '../render/eyeShader.js';
 import { createTeethGumsMaterial, createTongueMaterial } from '../render/mouthShader.js';
@@ -440,6 +441,9 @@ export async function loadGnmModel(textures, onProgress) {
     group.add(mesh);
   }
 
+  const shapeTeeth = createTeeth({ upper: partMeta.upper_teeth, lower: partMeta.lower_teeth }, basePos);
+  const teethState = { crooked: 0, size: 0 };
+
   // Bust pedestal cap anchored smoothly to the skin bottom neck ring
   const bustInfo = meta.bustCap;
   const bustRestPos = readTypedSlice(meshBuf, bustInfo.positions);
@@ -847,6 +851,7 @@ export async function loadGnmModel(textures, onProgress) {
 
       // Apply subtle natural facial asymmetry right after PCA, before eyes & blendshapes
       applyFacialAsymmetry();
+      shapeTeeth(canonicalRest, { ...teethState, seed: asymmetryState.faceSeed });
 
       identityVersion++;
 
@@ -1080,6 +1085,12 @@ export async function loadGnmModel(textures, onProgress) {
     if (changed) identityDirty = true;
   }
 
+  function setTeeth({ crooked = teethState.crooked, size = teethState.size }) {
+    if (crooked === teethState.crooked && size === teethState.size) return;
+    Object.assign(teethState, { crooked, size });
+    identityDirty = true;
+  }
+
   function getAsymmetry() {
     return { ...asymmetryState };
   }
@@ -1202,7 +1213,7 @@ export async function loadGnmModel(textures, onProgress) {
     eyeRightOuterCtrl.update();
     const { upperLip, lowerLip } = anchors.landmarks;
     const lipGap = (pos) => pos[upperLip * 3 + 1] - pos[lowerLip * 3 + 1];
-    teethMatCtrl.update(exprDict, lipGap(canonicalExpr) - lipGap(canonicalRest));
+    teethMatCtrl.update(exprDict, lipGap(canonicalExpr) - lipGap(canonicalRest), state.teethShade);
     tongueMatCtrl.update();
 
     lastEyeAppearanceKey = state.skinTone ?? '';
@@ -1561,7 +1572,7 @@ export async function loadGnmModel(textures, onProgress) {
       const tmAttr = g.attributes.toothMask;
       const numVerts = g.attributes.position.count;
       const colors = new Float32Array(numVerts * 3);
-      const enamel = new THREE.Color('#e4dcd0');
+      const enamel = teethMatCtrl.enamel().multiplyScalar(1.15);
       const gum = new THREE.Color('#b0565c');
       for (let i = 0; i < numVerts; i++) {
         const tm = tmAttr ? smoothstep(0.25, 0.75, tmAttr.getX(i)) : 1.0;
@@ -1803,6 +1814,7 @@ export async function loadGnmModel(textures, onProgress) {
     setSkinComposer,
     getIdentityDetail,
     setAsymmetry,
+    setTeeth,
     getAsymmetry,
     setSkinMarks,
     getSkinMarks,

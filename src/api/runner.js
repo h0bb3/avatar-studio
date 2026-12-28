@@ -14,7 +14,7 @@ const VALID_APPEARANCE_KEYS = new Set([
   'roughness', 'skinRoughness', 'sssStrength', 'wrinkles',
   'beardShadow', 'lipDarkness', 'lipRedness', 'skinDetail', 'skinRedness', 'underEyeShadow', 'moles', 'blemishes', 'ageSpots', 'skinSeed',
   'birthmark', 'birthmarkStrength', 'skinMarks',
-  'stubble', 'stubbleColor',
+  'stubble', 'stubbleColor', 'teethShade', 'teethCrooked', 'teethSize',
   'lipColor', 'lipStrength', 'lipOpacity', 'lipGloss',
   'blush', 'blushColor',
   'eyeColor', 'eyeCenterColor', 'eyeHue', 'irisDetail', 'eyeDetail', 'limbalRing', 'pupilSize', 'scleraBrightness',

@@ -39,7 +39,7 @@ def seat_teeth(m, T, fields):
     print('teeth and tongue:', len(mouth), 'vertices')
     for f in fields:
         f[mouth] = X(T[mouth]) @ (fit @ f[skin])
-    fields[0][mouth, 2] -= .0025  # thinner lips than the template's leave less room when they are drawn over the teeth
+    fields[0][mouth, 2] -= .0032  # thinner lips than the template's leave less room when they are drawn over the teeth
 
 
 def fill_inside(m, T, fields, inside, rings, what):

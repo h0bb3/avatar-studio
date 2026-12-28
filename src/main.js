@@ -9,6 +9,7 @@ import { createStudioScene, LIGHTING_PRESETS } from './render/scene.js';
 import { createStudioCamera, CAMERA_PRESETS } from './render/camera.js';
 import { loadGnmModel } from './rig/gnmModel.js';
 import { createSkinComposer, skinSettings, faceColor } from './render/skinComposer.js';
+import { personalExpression } from './anim/personal.js';
 import {
   createHairSystem,
   HAIR_STYLES,
@@ -232,6 +233,9 @@ function defaultAppearanceState() {
     skinWarmth: 0,
     skinVariation: 0.6,
     mottling: 1,
+    teethShade: 0.4,
+    teethCrooked: 0.3,
+    teethSize: 0,
     skinSeed: 1.0,
     skinDetail: null,
     skinRedness: 0.3,
@@ -656,7 +660,7 @@ async function init() {
       beardColor: hs.beardColor || hs.color || state.appearance.stubbleColor,
       hairColor: hs.color,
       hairGray: hs.gray ?? 0,
-      hairlineTint: hs.style === 'bald' ? 0.0 : 0.62 * Math.min(1, 0.25 + 0.75 * (hs.density ?? 1)), // thin hair shows the scalp
+      hairlineTint: hs.style === 'bald' ? 0.0 : (hs.style === 'buzz' ? 0.85 : 0.62) * Math.min(1, 0.25 + 0.75 * (hs.density ?? 1)), // thin hair shows the scalp
     };
   }
 
@@ -694,7 +698,9 @@ async function init() {
     const preset = lookupExpressionPreset(id);
     resetExpressions(id);
     if (!preset) return false;
-    const weights = preset.values || preset.weights || preset.expressions || preset;
+    // The preset says what the face means, the person how it is made
+    const { faceSeed = 1, faceVariation = 0 } = state.asymmetry;
+    const weights = personalExpression(preset.values || preset.weights || preset.expressions || preset, faceSeed, Math.min(1, faceVariation / 0.7));
     for (const [k, v] of Object.entries(weights)) {
       if (k in state.expressions && typeof v === 'number') {
         state.expressions[k] = clamp01(v);
@@ -906,6 +912,7 @@ async function init() {
 
     syncKeyLightDir();
     const shaderAppearance = buildShaderAppearance();
+    gnmModel.setTeeth({ crooked: state.appearance.teethCrooked, size: state.appearance.teethSize });
     gnmModel.update(shaderAppearance, keyLightDir);
     skinComposer.render(skinSettings({ ...shaderAppearance, stubble: shaderAppearance.cardBeard ? 0 : shaderAppearance.stubble }, skinComposer.meta.controls));
     hairSystem?.update?.(state.hair, gnmModel, keyLightDir, hairLights());

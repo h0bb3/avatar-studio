@@ -96,7 +96,7 @@ function mulberry32(seed) {
 // Kept: Camera-facing cylindrical strand shader for EYEBROWS & EYELASHES only
 // ---------------------------------------------------------------------------
 function makeStrandMaterial(opts = {}) {
-  const alphaTest = opts.alphaTest ?? 0.01;
+  const alphaTest = opts.alphaTest ?? 0.002;
   const opacity = opts.opacity ?? 0.86;
   const rootDarken = opts.rootDarken ?? 0.68;
   const rootFade = opts.rootFade ?? 0.10;
@@ -234,7 +234,7 @@ function makeStrandMaterial(opts = {}) {
       }
 
       void main() {
-        float edgeAlpha = 1.0 - smoothstep(0.56, 1.0, abs(vAcross));
+        float edgeAlpha = 1.0 - smoothstep(0.25, 1.0, abs(vAcross));
         float tipAlpha = 1.0 - smoothstep(uTipFadeStart, 1.0, vT) * uTipFadeStrength;
         float rootAlpha = uRootFade > 0.001 ? smoothstep(0.0, uRootFade, vT) : 1.0;
         float softA = clamp(edgeAlpha * tipAlpha * rootAlpha * uOpacity * vCovScale, 0.0, 1.0);
@@ -416,12 +416,12 @@ export function createHairSystem(argA, argB) {
   const browMat = makeStrandMaterial({
     name: 'browStrandsSoft', opacity: 0.74, rootDarken: 0.80, rootFade: 0.10,
     tipFadeStart: 0.55, tipFadeStrength: 0.92, sheen: 0.18, trtGain: 0.22, ttGain: 0.12,
-    minPxWidth: 0.90, minCovScale: 0.30, diffuseGain: 0.84, ambientGain: 0.84, colorJitter: 0.24,
+    minPxWidth: 1.9, minCovScale: 0.16, diffuseGain: 0.84, ambientGain: 0.84, colorJitter: 0.24,
   });
   const lashMat = makeStrandMaterial({
     name: 'lashStrandsSoft', opacity: 0.60, rootDarken: 0.85, rootFade: 0.04,
     tipFadeStart: 0.58, tipFadeStrength: 0.86, sheen: 0.20, trtGain: 0.14, ttGain: 0.08,
-    minPxWidth: 0.90, minCovScale: 0.34, diffuseGain: 0.72, ambientGain: 0.68, colorJitter: 0.14,
+    minPxWidth: 1.9, minCovScale: 0.17, diffuseGain: 0.72, ambientGain: 0.68, colorJitter: 0.14,
     isLash: true,
   });
 

@@ -12,11 +12,26 @@
  * the studio's own three lights and self-shadow baked in six directions.
  */
 import * as THREE from 'three';
+import { createStrands } from './strandHair.js';
 
 const TILES = 8;
 const ATLAS_W = 1024;
 const ATLAS_H = 512;
 const CAGE_K = 7;
+
+/** How much of the hair this computer can draw: less when the pictures come slowly. Shared by hair and beard. */
+const pace = {
+  share: typeof matchMedia === 'function' && matchMedia('(pointer: coarse)').matches ? 0.4 : 1,
+  last: 0, slow: 0,
+  tick() {
+    const now = performance.now(), gap = now - this.last;
+    if (gap < 4) return;
+    this.last = now;
+    if (gap > 400) return; // a hidden tab or a new avatar, not a slow one
+    this.slow = this.slow * 0.96 + (gap > 32 ? 0.04 : 0);
+    if (this.slow > 0.7 && this.share > 0.25) { this.share = Math.max(0.25, this.share * 0.7); this.slow = 0; }
+  },
+};
 
 function mulberry32(seed) {
   let s = seed >>> 0;
@@ -140,145 +155,6 @@ const PLACE = /* glsl */ `
   }
 `;
 
-const VERT = /* glsl */ `
-  ${PLACE}
-  attribute vec4 aNrm;    // xyz, w = random per card
-  attribute vec4 aVisA;   // +x, -x, +y, -y
-
-  varying vec2 vUv;
-  varying vec3 vPos;
-  varying vec3 vNrm;
-  varying vec3 vTan;
-  varying vec3 vVisP;
-  varying vec3 vVisN;
-  varying vec2 vRnd;      // random per card, position across the card
-
-  void main() {
-    mat4 M = hairMatrix();
-    mat3 R = mat3(M);
-    vec3 c = (M * vec4(hairPoint(), 1.0)).xyz;
-    vec3 T = normalize(R * aTan.xyz);
-    vec3 S = normalize(R * aSide.xyz);
-    vec3 N = normalize(R * aNrm.xyz);
-    vec3 V = normalize(cameraPosition - c);
-    // Turn cards seen edge-on a little towards the camera
-    vec3 F = cross(T, V);
-    F /= max(length(F), 1e-3);
-    float turn = dot(F, S);
-    S = normalize(mix(S, F * (turn / sqrt(turn * turn + 0.04)), 0.45)); // no jump where the sign changes
-    float w = aVisB.z * uWidth;
-    vec3 p = c + S * (aSide.w * 0.5 * w);
-    vUv = uv;
-    vPos = p;
-    // Round the lock: normals fan out towards the card's edges
-    vNrm = normalize(N + S * aSide.w * 0.55);
-    vTan = T;
-    vVisP = vec3(aVisA.x, aVisA.z, aVisB.x);
-    vVisN = vec3(aVisA.y, aVisA.w, aVisB.y);
-    vRnd = vec2(aNrm.w * 0.5 + 0.5, aSide.w);
-    gl_Position = projectionMatrix * viewMatrix * vec4(p, 1.0);
-  }
-`;
-
-const FRAG = /* glsl */ `
-  uniform sampler2D uAtlas;
-  uniform vec3 uColor;
-  uniform float uGray;
-  uniform float uCover;
-  uniform float uBuzz;
-  uniform float uCut;     // no multisampling: a hard edge at half coverage
-  uniform vec3 uLightDir[3];
-  uniform vec3 uLightHead[3]; // the same, seen from the turned head: the baked shadow follows it
-  uniform vec3 uLightCol[3];
-  uniform float uEnv;
-
-  varying vec2 vUv;
-  varying vec3 vPos;
-  varying vec3 vNrm;
-  varying vec3 vTan;
-  varying vec3 vVisP;
-  varying vec3 vVisN;
-  varying vec2 vRnd;
-
-  float lobe(float x, float s) { x /= s; return exp(-0.5 * x * x) / s; }
-
-  float visible(vec3 d) {
-    vec3 q = d * d;
-    return 0.11 + 0.89 * dot(q, mix(vVisN, vVisP, step(0.0, d)));
-  }
-
-  void main() {
-    vec4 tex = texture2D(uAtlas, vUv);
-    float a = clamp((tex.a - 0.42) * 1.9 + 0.5, 0.0, 1.0);
-    a = mix(a, min(1.0, tex.a * 1.5), step(0.9, uBuzz)) * uCover;
-    if (a < uCut) discard;
-
-    float v = vUv.y;
-    float id = tex.g;
-    float hairRnd = clamp(0.5 + (id - 0.5) * 0.92 + (vRnd.x - 0.5) * 0.22, 0.0, 1.0);
-
-    // --- Colour of the fibre: every hair a little different, roots darker, tips lighter
-    vec3 base = uColor * mix(0.80, 1.22, hairRnd) * mix(0.94, 1.06, vRnd.x);
-    base *= mix(0.72, 1.10, smoothstep(0.0, 0.75, v));
-    base = mix(base, base * vec3(1.10, 1.0, 0.90), (vRnd.x - 0.5) * 0.4);
-    // Graying turns whole hairs white, more of them the further the slider goes
-    float turned = smoothstep(hairRnd * 0.80, hairRnd * 0.80 + 0.25, uGray);
-    turned = mix(uGray * sqrt(uGray), turned, 0.35) * smoothstep(0.0, 0.05, uGray);
-    vec3 white = vec3(0.40, 0.395, 0.39) * mix(0.80, 1.14, id);
-    base = mix(base, white, turned * 0.96);
-    // Light bounces between fibres: pale hair scatters more and looks less saturated than one hair
-    float lum = dot(base, vec3(0.30, 0.59, 0.11));
-    base = mix(base, vec3(lum) * vec3(1.06, 1.0, 0.92), 0.12 + 0.55 * smoothstep(0.03, 0.40, lum));
-    vec3 body = base * (1.0 - 0.45 * lum);
-
-    vec3 N = normalize(vNrm);
-    vec3 V = normalize(cameraPosition - vPos);
-    vec3 T = normalize(vTan);
-    float jitter = (id - 0.5) * 0.30 + (vRnd.x - 0.5) * 0.10;
-    float deep = mix(0.50, 1.0, smoothstep(0.10, 0.95, tex.b));
-
-    float sinV = dot(T, V);
-    // Single hairs on the skin have no lock to glow with
-    float open = dot(vVisP + vVisN, vec3(1.0 / 6.0));
-    float gloss = mix(1.0, 0.10, max(uBuzz * 0.8, smoothstep(0.34, 0.56, open)));
-    vec3 col = vec3(0.0);
-    for (int i = 0; i < 3; i++) {
-      vec3 L = uLightDir[i];
-      float vis = visible(uLightHead[i]);
-      float sinL = dot(T, L);
-      float cosL = sqrt(max(0.0, 1.0 - sinL * sinL));
-      float wrap = clamp((dot(N, L) + 0.35) / 1.35, 0.0, 1.0);
-      vec3 E = uLightCol[i] * vis;
-
-      vec3 diff = body * mix(wrap, cosL * (0.35 + 0.65 * wrap), 0.45) * 0.3183 * 1.25;
-
-      float h = (sinL + sinV) * 0.5 + jitter * 0.5;
-      float phi = 0.5 + 0.5 * dot(normalize(L - T * sinL + 1e-4), normalize(V - T * sinV + 1e-4));
-      float front = smoothstep(-0.15, 0.45, dot(N, L));
-      float r = lobe(h + 0.045, 0.125) * front * (0.35 + 0.65 * phi);
-      float trt = lobe(h - 0.075, 0.17) * front * phi;
-      float tt = lobe(h - 0.02, 0.22) * pow(1.0 - phi, 2.0);
-      vec3 spec = vec3(0.011) * r + base * (0.045 * trt) + pow(max(base, vec3(0.004)), vec3(0.75)) * (0.045 * tt);
-      col += E * (diff + spec * cosL * gloss);
-    }
-
-    // Studio room: soft boxes above, in front and to the left, dark floor
-    vec3 up = vec3(0.60, 0.64, 0.72) * vVisP.y * (0.55 + 0.45 * N.y);
-    vec3 fr = vec3(0.62, 0.60, 0.58) * vVisP.z * (0.50 + 0.50 * N.z);
-    vec3 lf = vec3(0.42, 0.47, 0.56) * vVisN.x * (0.50 - 0.50 * N.x);
-    vec3 rt = vec3(0.44, 0.41, 0.38) * vVisP.x * (0.50 + 0.50 * N.x);
-    vec3 bk = vec3(0.36, 0.38, 0.42) * vVisN.z * (0.50 - 0.50 * N.z);
-    vec3 amb = (up + fr + lf + rt + bk) * uEnv;
-    float shine = pow(1.0 - abs(sinV), 3.0);
-    col += amb * (body * 0.62 + vec3(0.012) * shine);
-
-    col *= deep;
-    gl_FragColor = vec4(col, a);
-    #include <tonemapping_fragment>
-    #include <colorspace_fragment>
-  }
-`;
-
 const DEPTH_VERT = /* glsl */ `
   ${PLACE}
   varying vec2 vUv;
@@ -388,7 +264,7 @@ function parseGroom(buf, reach) {
   geom.setAttribute('aVisB', new THREE.BufferAttribute(aVisB, 4, true));
   geom.setIndex(new THREE.BufferAttribute(index, 1));
   geom.boundingSphere = new THREE.Sphere(new THREE.Vector3(0, 0.27, 0), 0.4);
-  return { geom, centers, rootVert, roots, n, k, maxWidth: f[6] };
+  return { geom, centers, rootVert, roots, side, nrm, width, vis, tile, n, k, maxWidth: f[6] };
 }
 
 // ---------------------------------------------------------------------------
@@ -436,7 +312,6 @@ export function createGroomHair({ beard = false } = {}) {
   let cage = null;
   let wanted = null;
   let shown = null;
-  let screenSamples = -1;
   let prefetching = false;
 
   const shared = {
@@ -447,7 +322,6 @@ export function createGroomHair({ beard = false } = {}) {
     uGray: { value: 0 },
     uCover: { value: 1 },
     uEnv: { value: 0.85 },
-    uCut: { value: 0.06 },
     uLightHead: { value: [new THREE.Vector3(), new THREE.Vector3(), new THREE.Vector3()] },
     uLightDir: { value: [new THREE.Vector3(0, 0, 1), new THREE.Vector3(1, 0, 0), new THREE.Vector3(0, 0, -1)] },
     uLightCol: { value: [new THREE.Color(2, 2, 2), new THREE.Color(1, 1, 1), new THREE.Color(1, 1, 1)] },
@@ -458,32 +332,21 @@ export function createGroomHair({ beard = false } = {}) {
     const rows = Math.ceil(g.roots.length / ROOT_W);
     const rootTex = new THREE.DataTexture(new Float32Array(ROOT_W * rows * 4), ROOT_W, rows, THREE.RGBAFormat, THREE.FloatType);
     rootTex.needsUpdate = true;
-    const own = { uRoots: { value: rootTex }, uWidth: { value: g.maxWidth }, uBuzz: { value: entry.id === 'buzz' ? 1 : beard ? 0.8 : 0 } };
+    const own = { uRoots: { value: rootTex }, uWidth: { value: g.maxWidth } };
     const uniforms = { ...shared, ...own };
-    const mat = new THREE.ShaderMaterial({
-      name: 'hairGroom', uniforms, vertexShader: VERT, fragmentShader: FRAG,
-      side: THREE.DoubleSide, alphaToCoverage: true,
-      // Alpha only picks samples: written to the canvas it would let the page shine through thin hair
-      blending: THREE.CustomBlending, blendSrc: THREE.OneFactor, blendDst: THREE.ZeroFactor,
-      blendSrcAlpha: THREE.ZeroFactor, blendDstAlpha: THREE.OneFactor,
-    });
-    const mesh = new THREE.Mesh(g.geom, mat);
+    const strands = createStrands(g, shared, own, { beard, buzz: entry.id === 'buzz' });
+    // The locks as flat cards: never seen, but they cast the shadow and go into a GLB
+    const mesh = new THREE.Mesh(g.geom, new THREE.MeshBasicMaterial({ colorWrite: false, depthWrite: false, depthTest: false }));
     mesh.name = beard ? 'beardCardsCore' : 'hairCardsCore';
-    mesh.renderOrder = 2;
     mesh.castShadow = true;
     mesh.visible = false;
     mesh.customDepthMaterial = new THREE.ShaderMaterial({
       uniforms, vertexShader: DEPTH_VERT, fragmentShader: DEPTH_FRAG, side: THREE.DoubleSide,
     });
-    mesh.onBeforeRender = (renderer) => {
-      const rt = renderer.getRenderTarget(), gl = renderer.getContext();
-      if (!rt && screenSamples < 0) screenSamples = gl.getParameter(gl.SAMPLES);
-      const cut = (rt ? rt.samples : screenSamples) > 1 ? 0.06 : 0.5;
-      if (cut !== shared.uCut.value) { shared.uCut.value = cut; mat.uniformsNeedUpdate = true; }
-    };
+    mesh.add(...strands.meshes);
     mesh.userData = { assetId: entry.id, bakeExport: () => ({ geometry: bakeGeometry(rec), atlas: atlas.image }) };
     group.add(mesh);
-    const rec = { id: entry.id, ...g, mesh, mat, own, bind: null, version: -1, pose: -1 };
+    const rec = { id: entry.id, ...g, mesh, strands, own, at: new Float32Array(g.centers.length), bind: null, version: -1, pose: -1 };
     return rec;
   }
 
@@ -531,9 +394,11 @@ export function createGroomHair({ beard = false } = {}) {
         x += centers[p3] + rx * f; y += centers[p3 + 1] + ry * f; z += centers[p3 + 2] + rz * f;
         const o = p * 6;
         pos[o] = pos[o + 3] = x; pos[o + 1] = pos[o + 4] = y; pos[o + 2] = pos[o + 5] = z;
+        rec.at[p3] = x; rec.at[p3 + 1] = y; rec.at[p3 + 2] = z;
       }
     }
     rec.geom.attributes.position.needsUpdate = true;
+    rec.strands.move(rec.at);
   }
 
   /** Roots stay on the skin when an expression or the neck moves it: a few hundred points, on the GPU after that. */
@@ -591,7 +456,11 @@ export function createGroomHair({ beard = false } = {}) {
     const thin = clamp01((1 - density) / 0.6), thick = clamp01((density - 1) / 0.4);
     const cards = Math.round(rec.n * (0.87 - 0.52 * thin + 0.13 * thick));
     rec.geom.setDrawRange(0, cards * (rec.k - 1) * 6);
-    rec.own.uWidth.value = rec.maxWidth * (1 - 0.38 * thin + 0.16 * thick);
+    const widen = 1 - 0.38 * thin + 0.16 * thick;
+    rec.own.uWidth.value = rec.maxWidth * widen;
+    rec.strands.setDensity(cards, widen);
+    pace.tick();
+    rec.strands.setShare(pace.share);
     shared.uCover.value = 1 - 0.25 * thin + 0.10 * thick;
   }
 
@@ -663,7 +532,7 @@ export function createGroomHair({ beard = false } = {}) {
     dispose() {
       for (const rec of records.values()) {
         if (rec instanceof Promise) continue;
-        rec.geom.dispose(); rec.mat.dispose(); rec.own.uRoots.value.dispose(); rec.mesh.customDepthMaterial.dispose();
+        rec.geom.dispose(); rec.strands.dispose(); rec.mesh.material.dispose(); rec.own.uRoots.value.dispose(); rec.mesh.customDepthMaterial.dispose();
       }
       atlas.dispose();
     },

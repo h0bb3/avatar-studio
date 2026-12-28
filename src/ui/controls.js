@@ -728,6 +728,16 @@ export function createStudioUI({
       ),
     );
 
+    panel.appendChild(
+      createSection(
+        'Teeth',
+        null,
+        addApSlider('teethShade', 'White to Yellow', { defaultValue: 0.4 }),
+        addApSlider('teethCrooked', 'Crooked', { defaultValue: 0.3 }),
+        addApSlider('teethSize', 'Size', { min: -1, bipolar: true }),
+      ),
+    );
+
     // Eyes
     const eyeSwatches = createSwatchBar(EYE_SWATCHES, (hex) => {
       callbacks.onAppearanceChange({ eyeColor: hex });
@@ -1848,7 +1858,7 @@ export function createStudioUI({
       'skinWarmth', 'beardShadow', 'lipDarkness', 'lipRedness', 'skinRedness', 'underEyeShadow', 'moles', 'blemishes', 'ageSpots', 'birthmarkStrength',
       'limbalRing', 'pupilSize',
       'lipOpacity', 'lipGloss', 'blush', 'eyeshadow', 'eyeliner',
-      'stubble',
+      'stubble', 'teethShade', 'teethCrooked', 'teethSize',
     ];
     for (const k of toneKeys) {
       if (ap[k] !== undefined && appearanceControls[k]) {

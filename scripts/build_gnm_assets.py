@@ -1153,6 +1153,28 @@ def build_anchors(
     }
 
 
+def pack_expressions(exp_names, exp_basis, least=1e-5):
+    """Sparse uint16 index + int16 dx, dy, dz per expression; returns the header for gnm_meta.json and the bytes."""
+    exp_header = []
+    exp_entries = []
+    entry_cursor = 0
+    for ei in range(len(exp_names)):
+        deltas = exp_basis[ei]  # (17821, 3)
+        mag = np.linalg.norm(deltas, axis=1)
+        nz_idx = np.where(mag > least)[0].astype(np.uint16)
+        nz_d = deltas[nz_idx]
+        sc = float(max(np.abs(nz_d).max() if len(nz_d) else 1e-6, 1e-6))
+        dq = np.clip(np.round((nz_d / sc) * 32767.0), -32767, 32767).astype(np.int16)
+        # Pack interleaved (uint16 idx, int16 dx, int16 dy, int16 dz) => 8 bytes/entry
+        rec = np.empty((len(nz_idx), 4), dtype=np.int16)
+        rec[:, 0] = nz_idx.view(np.int16)
+        rec[:, 1:4] = dq
+        exp_entries.append(rec.tobytes())
+        exp_header.append({"name": exp_names[ei], "offset": entry_cursor, "count": int(len(nz_idx)), "scale": round(sc, 7)})
+        entry_cursor += len(nz_idx)
+    return exp_header, b"".join(exp_entries)
+
+
 def main() -> None:
     if not RAW_PATH.exists():
         raise SystemExit(f"Missing {RAW_PATH}")
@@ -1272,24 +1294,9 @@ def main() -> None:
     # 3. Identity and its sliders come from scans: scripts/scans/export_shape.py
 
     # 4. Pack gnm_expressions.bin (sparse uint16 idx + int16 dx, dy, dz)
-    exp_header = []
-    exp_entries = []
-    entry_cursor = 0
-    for ei in range(len(exp_names)):
-        deltas = exp_basis[ei]  # (17821, 3)
-        mag = np.linalg.norm(deltas, axis=1)
-        nz_idx = np.where(mag > 1e-5)[0].astype(np.uint16)
-        nz_d = deltas[nz_idx]
-        sc = float(max(np.abs(nz_d).max() if len(nz_d) else 1e-6, 1e-6))
-        dq = np.clip(np.round((nz_d / sc) * 32767.0), -32767, 32767).astype(np.int16)
-        # Pack interleaved (uint16 idx, int16 dx, int16 dy, int16 dz) => 8 bytes/entry
-        rec = np.empty((len(nz_idx), 4), dtype=np.int16)
-        rec[:, 0] = nz_idx.view(np.int16)
-        rec[:, 1:4] = dq
-        exp_entries.append(rec.tobytes())
-        exp_header.append({"name": exp_names[ei], "offset": entry_cursor, "count": int(len(nz_idx)), "scale": round(sc, 7)})
-        entry_cursor += len(nz_idx)
-    (OUT_DIR / "gnm_expressions.bin").write_bytes(b"".join(exp_entries))
+    # GNM's own; scripts/scans/export_moves.py then puts the learned ones in their place
+    exp_header, exp_data = pack_expressions(exp_names, exp_basis)
+    (OUT_DIR / "gnm_expressions.bin").write_bytes(exp_data)
 
     # 6. Anchors for hair, eyebrows, eyelashes, beard, landmarks
     anchors = build_anchors(verts, normals, tris, vg_map)

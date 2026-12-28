@@ -11,9 +11,11 @@ function exprVal(expr, name) {
   return typeof v === 'number' && Number.isFinite(v) ? THREE.MathUtils.clamp(v, 0, 1) : 0;
 }
 
+const WHITE = new THREE.Color('#ded8cc'), YELLOW = new THREE.Color('#b09468');
+
 export function createTeethGumsMaterial(opts = {}) {
   const uniforms = {
-    uEnamelColor: { value: new THREE.Color(opts.enamelColor || '#cfc2ad') },
+    uEnamelColor: { value: new THREE.Color() },
     uGumColor: { value: new THREE.Color(opts.gumColor || '#b0565c') },
     uJawOpen: { value: 0.0 },
     uLipShade: { value: 1.0 },
@@ -29,7 +31,7 @@ export function createTeethGumsMaterial(opts = {}) {
     envMapIntensity: 0.72,
   });
 
-  material.customProgramCacheKey = () => 'avatar-studio-teeth-gums-v2';
+  material.customProgramCacheKey = () => 'avatar-studio-teeth-gums-v3';
 
   material.onBeforeCompile = (shader) => {
     Object.assign(shader.uniforms, uniforms);
@@ -40,6 +42,8 @@ export function createTeethGumsMaterial(opts = {}) {
         /* glsl */ `
         #include <common>
         attribute float toothMask;
+        attribute vec3 aTooth; // across the tooth, from gum to edge, which tooth
+        varying vec3 vTooth;
         attribute vec3 aRestPos;
         varying float vToothMask;
         varying vec3 vRestPos;
@@ -50,6 +54,7 @@ export function createTeethGumsMaterial(opts = {}) {
         /* glsl */ `
         #include <begin_vertex>
         vToothMask = toothMask;
+        vTooth = aTooth;
         vRestPos = aRestPos;
         `
       );
@@ -65,6 +70,7 @@ export function createTeethGumsMaterial(opts = {}) {
         uniform float uLipShade;
         varying float vToothMask;
         varying vec3 vRestPos;
+        varying vec3 vTooth;
 
         float toothHash(vec2 p) {
           p = fract(p * vec2(123.34, 456.21));
@@ -92,16 +98,19 @@ export function createTeethGumsMaterial(opts = {}) {
         float frontVis = smoothstep(0.088, 0.118, vRestPos.z);
 
         // Subtle enamel warmth near gumline & cool translucent ivory at incisal edges
-        float distFromEdge = abs(vRestPos.y - 0.2315);
-        float cervical = smoothstep(0.002, 0.011, distFromEdge);
-        float perikymata = sin(vRestPos.y * 1200.0) * 0.012 * frontVis;
-        float ridge = sin(vRestPos.x * 1100.0) * 0.018 * frontVis;
+        float cervical = smoothstep(0.75, 0.05, vTooth.y);
+        float own = floor(vTooth.z + 0.5);
+        float cloud = toothNoise(vec2(vTooth.x * 1.7 + own * 7.3, vTooth.y * 3.1)) - 0.5;
         vec3 enamel = mix(
           uEnamelColor * vec3(0.96, 0.97, 1.01),
           uEnamelColor * vec3(1.02, 0.94, 0.80),
           cervical * 0.52
         );
-        enamel *= 1.0 + perikymata + ridge;
+        enamel *= 1.0 + cloud * 0.14;
+        // The edge lets light through into the dark mouth
+        enamel = mix(enamel, enamel * vec3(0.74, 0.78, 0.84), smoothstep(0.80, 1.0, vTooth.y) * 0.7);
+        // Teeth shade each other where they meet
+        enamel *= mix(vec3(1.0), vec3(0.42, 0.33, 0.27), smoothstep(0.62, 1.02, abs(vTooth.x)) * 0.85);
         // Subtle crevice darkening where tooth meets gum
         float gumSeam = 1.0 - smoothstep(0.0, 0.22, abs(vToothMask - 0.5));
         enamel *= 1.0 - gumSeam * 0.18;
@@ -120,7 +129,7 @@ export function createTeethGumsMaterial(opts = {}) {
         vec3 cavityTint = mix(vec3(0.08, 0.025, 0.026), vec3(0.28, 0.14, 0.13), openLift);
         col = mix(col * cavityTint, col, mix(0.20, 1.0, frontVis));
         // Every tooth is its own shade, and the row darkens towards the corners of the mouth
-        col *= mix(1.0, 0.93 + 0.12 * toothNoise(vec2(floor(vRestPos.x * 135.0 + 0.5), 3.0)), tm);
+        col *= mix(vec3(1.0), mix(vec3(0.88, 0.85, 0.79), vec3(1.03), toothHash(vec2(own * 0.37, 3.1))), tm);
         col *= 1.0 - 0.45 * smoothstep(0.010, 0.026, abs(vRestPos.x));
         // Slight upper-lip cast shadow darkening upper tooth crowns subtly
         float upperShade = smoothstep(0.232, 0.244, vRestPos.y);
@@ -175,15 +184,16 @@ export function createTeethGumsMaterial(opts = {}) {
       );
   };
 
-  /** `lipsApart`: how much further apart the lips are than at rest, in metres. */
-  function update(exprState = null, lipsApart = 1) {
-    uniforms.uLipShade.value = THREE.MathUtils.lerp(0.10, 1, THREE.MathUtils.smoothstep(lipsApart, 0.001, 0.007));
+  /** `lipsApart`: how much further apart the lips are than at rest, in metres. `shade`: white 0 to yellow 1. */
+  function update(exprState = null, lipsApart = 1, shade = 0.4) {
+    uniforms.uEnamelColor.value.copy(WHITE).lerp(YELLOW, THREE.MathUtils.clamp(shade, 0, 1));
+    uniforms.uLipShade.value = THREE.MathUtils.lerp(0.10, 1, THREE.MathUtils.smoothstep(lipsApart, 0.0015, 0.009));
     if (exprState) {
       uniforms.uJawOpen.value = exprVal(exprState, 'jaw_drop');
     }
   }
 
-  return { material, update };
+  return { material, update, enamel: () => uniforms.uEnamelColor.value.clone() };
 }
 
 export function createTongueMaterial(opts = {}) {

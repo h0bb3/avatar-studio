@@ -315,409 +315,409 @@
     {
       "name": "brow_lowerer_l",
       "offset": 0,
-      "count": 2115,
-      "scale": 0.0060538
+      "count": 8265,
+      "scale": 0.0066858
     },
     {
       "name": "brow_lowerer_r",
-      "offset": 2115,
-      "count": 2046,
-      "scale": 0.0060539
+      "offset": 8265,
+      "count": 8265,
+      "scale": 0.0066858
     },
     {
       "name": "cheek_puff_l",
-      "offset": 4161,
-      "count": 2366,
-      "scale": 0.0132164
+      "offset": 16530,
+      "count": 8147,
+      "scale": 0.009707
     },
     {
       "name": "cheek_puff_r",
-      "offset": 6527,
-      "count": 2389,
-      "scale": 0.0132174
+      "offset": 24677,
+      "count": 8147,
+      "scale": 0.009707
     },
     {
       "name": "cheek_raiser_l",
-      "offset": 8916,
-      "count": 1203,
-      "scale": 0.0061341
+      "offset": 32824,
+      "count": 8040,
+      "scale": 0.0053576
     },
     {
       "name": "cheek_raiser_r",
-      "offset": 10119,
-      "count": 1203,
-      "scale": 0.0061341
+      "offset": 40864,
+      "count": 8042,
+      "scale": 0.0053576
     },
     {
       "name": "cheek_suck_l",
-      "offset": 11322,
-      "count": 1223,
-      "scale": 0.0056229
+      "offset": 48906,
+      "count": 7944,
+      "scale": 0.0035898
     },
     {
       "name": "cheek_suck_r",
-      "offset": 12545,
-      "count": 1105,
-      "scale": 0.0056228
+      "offset": 56850,
+      "count": 7941,
+      "scale": 0.0035898
     },
     {
       "name": "chin_raiser_b",
-      "offset": 13650,
-      "count": 2150,
-      "scale": 0.0099599
+      "offset": 64791,
+      "count": 7907,
+      "scale": 0.0089106
     },
     {
       "name": "chin_raiser_t",
-      "offset": 15800,
-      "count": 1384,
-      "scale": 0.0078194
+      "offset": 72698,
+      "count": 8053,
+      "scale": 0.0064785
     },
     {
       "name": "dimpler_l",
-      "offset": 17184,
-      "count": 2687,
-      "scale": 0.0059225
+      "offset": 80751,
+      "count": 7997,
+      "scale": 0.0058691
     },
     {
       "name": "dimpler_r",
-      "offset": 19871,
-      "count": 2335,
-      "scale": 0.0059237
+      "offset": 88748,
+      "count": 7991,
+      "scale": 0.0058691
     },
     {
       "name": "eyes_closed_l",
-      "offset": 22206,
-      "count": 777,
+      "offset": 96739,
+      "count": 673,
       "scale": 0.0100395
     },
     {
       "name": "eyes_closed_r",
-      "offset": 22983,
-      "count": 799,
+      "offset": 97412,
+      "count": 702,
       "scale": 0.0100388
     },
     {
       "name": "eyes_look_down_l",
-      "offset": 23782,
-      "count": 873,
+      "offset": 98114,
+      "count": 673,
       "scale": 0.0049508
     },
     {
       "name": "eyes_look_down_r",
-      "offset": 24655,
-      "count": 873,
+      "offset": 98787,
+      "count": 673,
       "scale": 0.0049508
     },
     {
       "name": "eyes_look_left_l",
-      "offset": 25528,
-      "count": 836,
+      "offset": 99460,
+      "count": 579,
       "scale": 0.0020083
     },
     {
       "name": "eyes_look_left_r",
-      "offset": 26364,
-      "count": 832,
+      "offset": 100039,
+      "count": 579,
       "scale": 0.0020469
     },
     {
       "name": "eyes_look_right_l",
-      "offset": 27196,
-      "count": 832,
+      "offset": 100618,
+      "count": 579,
       "scale": 0.0020469
     },
     {
       "name": "eyes_look_right_r",
-      "offset": 28028,
-      "count": 836,
+      "offset": 101197,
+      "count": 579,
       "scale": 0.0020083
     },
     {
       "name": "eyes_look_up_l",
-      "offset": 28864,
-      "count": 766,
+      "offset": 101776,
+      "count": 468,
       "scale": 0.001312
     },
     {
       "name": "eyes_look_up_r",
-      "offset": 29630,
-      "count": 766,
+      "offset": 102244,
+      "count": 468,
       "scale": 0.001312
     },
     {
       "name": "inner_brow_raiser_l",
-      "offset": 30396,
-      "count": 815,
-      "scale": 0.0070277
+      "offset": 102712,
+      "count": 8050,
+      "scale": 0.0047517
     },
     {
       "name": "inner_brow_raiser_r",
-      "offset": 31211,
-      "count": 781,
-      "scale": 0.0066352
+      "offset": 110762,
+      "count": 8054,
+      "scale": 0.0047517
     },
     {
       "name": "jaw_drop",
-      "offset": 31992,
-      "count": 6965,
-      "scale": 0.031175
+      "offset": 118816,
+      "count": 8209,
+      "scale": 0.0277149
     },
     {
       "name": "jaw_sideways_left",
-      "offset": 38957,
-      "count": 5945,
-      "scale": 0.0105176
+      "offset": 127025,
+      "count": 7950,
+      "scale": 0.0110565
     },
     {
       "name": "jaw_sideways_right",
-      "offset": 44902,
-      "count": 5946,
-      "scale": 0.0105174
+      "offset": 134975,
+      "count": 7944,
+      "scale": 0.0110565
     },
     {
       "name": "jaw_thrust",
-      "offset": 50848,
-      "count": 5049,
-      "scale": 0.0079665
+      "offset": 142919,
+      "count": 8069,
+      "scale": 0.0084747
     },
     {
       "name": "lid_tightener_l",
-      "offset": 55897,
-      "count": 1849,
+      "offset": 150988,
+      "count": 8553,
       "scale": 0.0035532
     },
     {
       "name": "lid_tightener_r",
-      "offset": 57746,
-      "count": 1819,
+      "offset": 159541,
+      "count": 8560,
       "scale": 0.003553
     },
     {
       "name": "lip_corner_depressor_l",
-      "offset": 59565,
-      "count": 2915,
-      "scale": 0.0067618
+      "offset": 168101,
+      "count": 7779,
+      "scale": 0.0055168
     },
     {
       "name": "lip_corner_depressor_r",
-      "offset": 62480,
-      "count": 2786,
-      "scale": 0.0067593
+      "offset": 175880,
+      "count": 7776,
+      "scale": 0.0055168
     },
     {
       "name": "lip_corner_puller_l",
-      "offset": 65266,
-      "count": 3221,
-      "scale": 0.0143578
+      "offset": 183656,
+      "count": 7959,
+      "scale": 0.0131956
     },
     {
       "name": "lip_corner_puller_r",
-      "offset": 68487,
-      "count": 3094,
-      "scale": 0.0143555
+      "offset": 191615,
+      "count": 7965,
+      "scale": 0.0131956
     },
     {
       "name": "lip_funneler_lb",
-      "offset": 71581,
-      "count": 1873,
-      "scale": 0.0081404
+      "offset": 199580,
+      "count": 7848,
+      "scale": 0.0064575
     },
     {
       "name": "lip_funneler_lt",
-      "offset": 73454,
-      "count": 943,
-      "scale": 0.0137413
+      "offset": 207428,
+      "count": 8008,
+      "scale": 0.0122804
     },
     {
       "name": "lip_funneler_rb",
-      "offset": 74397,
-      "count": 1827,
-      "scale": 0.0081377
+      "offset": 215436,
+      "count": 7847,
+      "scale": 0.0064779
     },
     {
       "name": "lip_funneler_rt",
-      "offset": 76224,
-      "count": 903,
-      "scale": 0.0137262
+      "offset": 223283,
+      "count": 8002,
+      "scale": 0.0123346
     },
     {
       "name": "lip_pressor_l",
-      "offset": 77127,
-      "count": 1209,
-      "scale": 0.0027361
+      "offset": 231285,
+      "count": 7767,
+      "scale": 0.0026448
     },
     {
       "name": "lip_pressor_r",
-      "offset": 78336,
-      "count": 1315,
-      "scale": 0.0027377
+      "offset": 239052,
+      "count": 7769,
+      "scale": 0.0026448
     },
     {
       "name": "lip_pucker_l",
-      "offset": 79651,
-      "count": 1970,
-      "scale": 0.0132796
+      "offset": 246821,
+      "count": 7660,
+      "scale": 0.0117226
     },
     {
       "name": "lip_pucker_r",
-      "offset": 81621,
-      "count": 1902,
-      "scale": 0.0132849
+      "offset": 254481,
+      "count": 7661,
+      "scale": 0.0117226
     },
     {
       "name": "lip_stretcher_l",
-      "offset": 83523,
-      "count": 2980,
-      "scale": 0.0072662
+      "offset": 262142,
+      "count": 7971,
+      "scale": 0.0082024
     },
     {
       "name": "lip_stretcher_r",
-      "offset": 86503,
-      "count": 2667,
-      "scale": 0.0072668
+      "offset": 270113,
+      "count": 7970,
+      "scale": 0.0082024
     },
     {
       "name": "lip_suck_lb",
-      "offset": 89170,
-      "count": 1555,
-      "scale": 0.0048735
+      "offset": 278083,
+      "count": 7796,
+      "scale": 0.0044518
     },
     {
       "name": "lip_suck_lt",
-      "offset": 90725,
-      "count": 2385,
-      "scale": 0.0048612
+      "offset": 285879,
+      "count": 7926,
+      "scale": 0.0033777
     },
     {
       "name": "lip_suck_rb",
-      "offset": 93110,
-      "count": 1555,
-      "scale": 0.0048741
+      "offset": 293805,
+      "count": 7794,
+      "scale": 0.0044518
     },
     {
       "name": "lip_suck_rt",
-      "offset": 94665,
-      "count": 2379,
-      "scale": 0.0048614
+      "offset": 301599,
+      "count": 7930,
+      "scale": 0.0033777
     },
     {
       "name": "lip_tightener_l",
-      "offset": 97044,
-      "count": 1176,
-      "scale": 0.0044971
+      "offset": 309529,
+      "count": 7771,
+      "scale": 0.0052595
     },
     {
       "name": "lip_tightener_r",
-      "offset": 98220,
-      "count": 1305,
-      "scale": 0.0044962
+      "offset": 317300,
+      "count": 7769,
+      "scale": 0.0052595
     },
     {
       "name": "lips_toward",
-      "offset": 99525,
-      "count": 2140,
-      "scale": 0.0159387
+      "offset": 325069,
+      "count": 7614,
+      "scale": 0.015308
     },
     {
       "name": "lower_lip_depressor_l",
-      "offset": 101665,
-      "count": 1185,
-      "scale": 0.0100289
+      "offset": 332683,
+      "count": 7830,
+      "scale": 0.0080511
     },
     {
       "name": "lower_lip_depressor_r",
-      "offset": 102850,
-      "count": 1151,
-      "scale": 0.0094975
+      "offset": 340513,
+      "count": 7826,
+      "scale": 0.0080511
     },
     {
       "name": "mouth_left",
-      "offset": 104001,
-      "count": 4929,
-      "scale": 0.0244492
+      "offset": 348339,
+      "count": 8018,
+      "scale": 0.0236074
     },
     {
       "name": "mouth_right",
-      "offset": 108930,
-      "count": 4913,
-      "scale": 0.0244479
+      "offset": 356357,
+      "count": 8021,
+      "scale": 0.0236074
     },
     {
       "name": "nose_wrinkler_l",
-      "offset": 113843,
-      "count": 2714,
-      "scale": 0.0100866
+      "offset": 364378,
+      "count": 8093,
+      "scale": 0.0076021
     },
     {
       "name": "nose_wrinkler_r",
-      "offset": 116557,
-      "count": 2714,
-      "scale": 0.0100867
+      "offset": 372471,
+      "count": 8100,
+      "scale": 0.0076021
     },
     {
       "name": "outer_brow_raiser_l",
-      "offset": 119271,
-      "count": 1237,
-      "scale": 0.0065673
+      "offset": 380571,
+      "count": 8083,
+      "scale": 0.0053659
     },
     {
       "name": "outer_brow_raiser_r",
-      "offset": 120508,
-      "count": 1179,
-      "scale": 0.0065679
+      "offset": 388654,
+      "count": 8080,
+      "scale": 0.0053659
     },
     {
       "name": "upper_lid_raiser_l",
-      "offset": 121687,
-      "count": 412,
+      "offset": 396734,
+      "count": 308,
       "scale": 0.0036376
     },
     {
       "name": "upper_lid_raiser_r",
-      "offset": 122099,
-      "count": 412,
+      "offset": 397042,
+      "count": 308,
       "scale": 0.0036376
     },
     {
       "name": "upper_lip_raiser_l",
-      "offset": 122511,
-      "count": 2200,
-      "scale": 0.009997
+      "offset": 397350,
+      "count": 8016,
+      "scale": 0.008083
     },
     {
       "name": "upper_lip_raiser_r",
-      "offset": 124711,
-      "count": 2110,
-      "scale": 0.0098441
+      "offset": 405366,
+      "count": 8019,
+      "scale": 0.008083
     },
     {
       "name": "tongue_out",
-      "offset": 126821,
-      "count": 741,
+      "offset": 413385,
+      "count": 654,
       "scale": 0.0377464
     },
     {
       "name": "tongue_left",
-      "offset": 127562,
-      "count": 715,
+      "offset": 414039,
+      "count": 628,
       "scale": 0.0529361
     },
     {
       "name": "tongue_right",
-      "offset": 128277,
-      "count": 713,
+      "offset": 414667,
+      "count": 629,
       "scale": 0.052948
     },
     {
       "name": "tongue_up",
-      "offset": 128990,
-      "count": 352,
+      "offset": 415296,
+      "count": 310,
       "scale": 0.0343314
     },
     {
       "name": "tongue_down",
-      "offset": 129342,
-      "count": 354,
+      "offset": 415606,
+      "count": 311,
       "scale": 0.0344828
     }
   ]

@@ -1,4 +1,4 @@
-# Licence of the learned head shapes and skin
+# Licence of the learned head shapes, expressions and skin
 
 These files are adapted from photos and scans of real people and are licensed under
 [Creative Commons Attribution-NonCommercial 4.0 International](https://creativecommons.org/licenses/by-nc/4.0/) (CC BY-NC 4.0).
@@ -6,6 +6,7 @@ They may not be used commercially.
 
 - everything in `public/assets/skin/`
 - `public/assets/gnm_identity.bin`
+- `public/assets/gnm_expressions.bin`
 - `public/assets/semantic_sliders.json`
 - `public/assets/face_points.json`
 
@@ -19,5 +20,5 @@ They may not be used commercially.
 ## Changes
 
 The scans of about 240 people were turned into statistics: an average head, 64 directions in which heads differ, an average skin colour and the
-ways it varies. Fine skin layers (pores, creases, stubble, uneven tone) are sewn from small patches of many people. Freckles and sun
+ways it varies. The rig's expressions were corrected with what the movements of 244 of them have in common. Fine skin layers (pores, creases, stubble, uneven tone) are sewn from small patches of many people. Freckles and sun
 spots are drawn. No file holds the face of one person, and none of the people in the data is offered as an avatar.

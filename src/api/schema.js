@@ -199,6 +199,9 @@ export const TOOLS = [
         beardShadow: { type: 'number', minimum: 0, maximum: 1, description: 'Darker, cooler skin where a shaved beard grows. 0 for none.' },
         lipDarkness: { type: 'number', minimum: -1, maximum: 1, description: 'How much darker the lips are than on most people with this skin. 0 is usual.' },
         lipRedness: { type: 'number', minimum: -1, maximum: 1, description: 'How much redder the lips are than on most people with this skin. 0 is usual.' },
+        teethShade: { type: 'number', minimum: 0, maximum: 1, description: 'White (0) to yellow (1). 0.4 is usual.' },
+        teethCrooked: { type: 'number', minimum: 0, maximum: 1, description: '0 is a perfect row, 0.3 usual, 1 very crooked. faceSeed picks which teeth.' },
+        teethSize: { type: 'number', minimum: -1, maximum: 1, description: 'Short and small to long and large teeth.' },
         freckles: { type: 'number', minimum: 0, maximum: 1 },
         blush: { type: 'number', minimum: 0, maximum: 1 },
         wrinkles: { type: 'number', minimum: 0, maximum: 1 },
@@ -431,7 +434,7 @@ export const TOOLS = [
   {
     name: 'fit_avatar_from_photos',
     description:
-      'Run multi-photo facial landmarking and identity optimization on the uploaded session photos to fit the GNM avatar shape, tone, and optional projected albedo texture.',
+      'Run multi-photo facial landmarking and identity optimization on the uploaded session photos to fit the GNM avatar shape, tone, and optional projected albedo texture. A photo does not tell dark skin in bright light from fairer skin in dim light, so dark skin often reads too light: compare with the photo afterwards and set skinTone yourself.',
     inputSchema: {
       type: 'object',
       properties: {
