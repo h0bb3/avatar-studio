@@ -2,7 +2,7 @@ Avatar Studio
 Copyright 2026 h0bb3
 
 This repository contains software and derived 3D assets licensed under the Apache License, Version 2.0 (see LICENSE).
-The learned head shapes and skin are the exception: CC BY-NC 4.0, no commercial use (section 5).
+The learned head shapes and skin are the exception: CC BY-NC 4.0, no commercial use (section 4).
 
 Third-Party Attributions & Modifications
 ========================================
@@ -22,7 +22,7 @@ Third-Party Attributions & Modifications
    - Sparsely encoded and int16-quantized all 68 OpenXR expression blendshapes in
      `public/assets/gnm_expressions.bin`.
    - Derived anatomical hair/beard/brow/lash anchor maps in `public/assets/anchors.json`.
-   - Replaced the identity modes by shapes learned from scans, see section 5.
+   - Replaced the identity modes by shapes learned from scans, see section 4.
    - Baked procedural anatomical UV mask textures under `public/assets/textures/`.
 
 2. GNM Tongue Animation Blendshapes (included within GNM OpenXR Head v4.0)
@@ -55,34 +55,7 @@ Third-Party Attributions & Modifications
    Copyright Google LLC
    License: Apache License, Version 2.0
 
-4. MakeHuman Community Sculpted Beard Assets (public/assets/hair/)
-   Retargeted to Google GNM OpenXR Head v4 with Thin-Plate Spline warp, skull/ear
-   SDF clearance, UV-aligned tangents, sparse k=3 skinning weights, and normalized
-   512x512 luminance+alpha & tangent-space normal maps (scripts/build_hair_assets.py).
-   No longer used by the app since the beards are grown like the scalp hair; the files are still here.
-   Scalp hair and beards are Avatar Studio's own work (scripts/build_hair_grooms.py,
-   Apache License, Version 2.0).
-
-   CC0 1.0 Universal (Public Domain Dedication):
-   - MakeHuman System Assets (base mesh `base.obj`, used for the retargeting)
-     Author: MakeHuman System
-     Source: https://static.makehumancommunity.org/assets/assetpacks/makehuman_system_assets.html
-   - `grinsegold_beard_sigmund_wip` (`shortBoxed`)
-     Author: grinsegold
-     Source: https://static.makehumancommunity.org/assets/assetpacks/bodyparts05.html
-   - `culturalibre_faun_beard` (`goatee`)
-     Author: culturalibre
-     Source: https://static.makehumancommunity.org/assets/assetpacks/bodyparts05.html
-
-   Creative Commons Attribution 4.0 International (CC BY 4.0):
-   https://creativecommons.org/licenses/by/4.0/
-   - `grinsegold_full_beard` (`fullBeard`) and `grinsegold_moustache` (`mustache`)
-     Author: grinsegold
-     Source: https://static.makehumancommunity.org/assets/assetpacks/bodyparts06.html
-     Changes: Retargeted to GNM Head v4, skin clearance applied, textures
-     normalized to 512x512 recolorable luminance+alpha and tangent-space normals.
-
-5. Head shapes and skin learned from Ava-256 (public/assets/skin/, gnm_identity.bin,
+4. Head shapes and skin learned from Ava-256 (public/assets/skin/, gnm_identity.bin,
    semantic_sliders.json, face_points.json in public/assets/)
    License: Creative Commons Attribution-NonCommercial 4.0 International (CC BY-NC 4.0)
    https://creativecommons.org/licenses/by-nc/4.0/

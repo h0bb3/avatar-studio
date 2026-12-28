@@ -46,8 +46,6 @@ const TEXTURE_MANIFEST = [
   { key: 'beardMasks', file: 'beard_masks.png', repeat: false },
   { key: 'hairlineMask', file: 'hairline_mask.png', repeat: false },
   { key: 'eyeIris', file: 'eye_iris.png', repeat: false },
-  { key: 'hairAtlas', file: 'hair_strand_atlas.png', repeat: false },
-  { key: 'hairNormal', file: 'hair_strand_normal.png', repeat: false },
 ];
 
 const CAMERA_KEY_ALIASES = {

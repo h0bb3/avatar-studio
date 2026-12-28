@@ -12,11 +12,7 @@ Outputs under public/assets/:
   semantic_sliders.json
   anchors.json
   textures/skin_masks.png
-  textures/wrinkle_masks.png
   textures/beard_masks.png
-  textures/pore_normal.png
-  textures/hair_strand_atlas.png
-  textures/hair_strand_normal.png
   textures/eye_iris.png
 """
 
@@ -644,91 +640,6 @@ def compute_vertex_ao(verts: np.ndarray, normals: np.ndarray, skin_ext_mask: np.
     return ao_full
 
 
-def generate_hair_atlas(tex_dir: Path, rng: np.random.Generator | None = None) -> None:
-    """Generate crisp feathered 1024x1024 hair_strand_atlas.png & hair_strand_normal.png.
-
-    Strips 0, 1: dense scalp locks (~68-76% coverage with clear strand separation).
-    Strips 2, 3: airy wispy / beard-tuft fibers (~42-55% coverage with distinct fine hairs).
-    45% of fibers start right at hy=0.0 (zero flat horizontal root gap); 55% stagger across [0.01, 0.11].
-    """
-    if rng is None:
-        rng = np.random.default_rng(42)
-    tex_dir.mkdir(parents=True, exist_ok=True)
-    hs = 1024
-    hy, hx = np.mgrid[0:hs, 0:hs].astype(np.float32) / hs  # hy=0 root, hy=1 tip
-    alpha = np.zeros((hs, hs), dtype=np.float32)
-    height_h = np.zeros((hs, hs), dtype=np.float32)
-    lum = np.zeros((hs, hs), dtype=np.float32)
-
-    strip_specs = [
-        # (n_strands, w_min, w_max, wave_scale)
-        (78, 0.0026, 0.0056, 0.50),
-        (70, 0.0026, 0.0054, 0.85),
-        (54, 0.0018, 0.0040, 0.65),
-        (44, 0.0018, 0.0038, 1.00),
-    ]
-
-    for strip, (n_strands, w_min, w_max, wave_scale) in enumerate(strip_specs):
-        u0 = strip * 0.25
-        u_loc = (hx - u0) / 0.25
-        in_strip = (u_loc >= 0.0) & (u_loc < 1.0)
-        # Soft lateral card envelope so side edges never cut harshly against UV boundary
-        lat_env = smoothstep(0.0, 0.12, u_loc) * smoothstep(1.0, 0.88, u_loc)
-        for si in range(n_strands):
-            su = 0.08 + 0.84 * (si / max(n_strands - 1, 1)) + rng.normal(0, 0.012)
-            freq = rng.uniform(1.0, 3.0)
-            phase = rng.uniform(0, 6.28)
-            amp = rng.uniform(0.010, 0.032) * wave_scale
-            center_u = su + amp * np.sin(hy * freq * math.pi + phase) * (0.18 + 0.82 * hy)
-
-            # 70% start right at root (hy=0) for immediate hairline/part coverage; 30% stagger across [0.005, 0.075]
-            if rng.random() < 0.70:
-                root_start = 0.0
-                root_fade = smoothstep(0.0, 0.008, hy)
-            else:
-                root_start = float(rng.uniform(0.005, 0.075))
-                root_fade = smoothstep(root_start, root_start + 0.032, hy)
-
-            root_taper = 0.78 + 0.22 * smoothstep(root_start, root_start + 0.06, hy)
-            tip_taper = 1.0 - 0.62 * (hy ** 1.25)
-            width = rng.uniform(w_min, w_max) * root_taper * tip_taper
-
-            tip_len = float(rng.uniform(0.55, 1.0))
-            tip_fade = smoothstep(tip_len, tip_len - 0.28, hy)
-
-            d = np.abs(u_loc - center_u)
-            s_prof = np.exp(-((d / np.maximum(width, 1e-4)) ** 2.0)) * tip_fade * root_fade * lat_env
-            s_bright = float(rng.uniform(0.52, 1.15))
-            mask = in_strip & (s_prof > alpha)
-            alpha = np.where(in_strip, np.maximum(alpha, s_prof), alpha)
-            height_h = np.where(in_strip, np.maximum(height_h, s_prof * float(rng.uniform(0.65, 1.0))), height_h)
-            lum = np.where(mask, s_bright * (0.48 + 0.52 * np.sqrt(hy + 0.02)), lum)
-
-    # Gentle anti-aliasing blur only (no * 1.18 bloat — preserves airy strand separation!)
-    alpha_c = np.clip(gaussian_filter(alpha, sigma=0.35), 0.0, 1.0)
-    lum_c = np.clip(lum, 0.18, 1.0)
-    # R = luminance variation, G = height/depth, B = root-to-tip gradient (0=root, 1=tip), A = alpha
-    hair_rgba = np.stack([
-        lum_c * 255.0,
-        np.clip(height_h, 0.0, 1.0) * 255.0,
-        hy * 255.0,
-        alpha_c * 255.0,
-    ], axis=2).astype(np.uint8)
-    Image.fromarray(hair_rgba, "RGBA").save(tex_dir / "hair_strand_atlas.png")
-
-    # Matching strand normal map (horizontal curvature across strands)
-    dhx = (np.roll(height_h, -1, axis=1) - np.roll(height_h, 1, axis=1)) * 4.0
-    dhy = (np.roll(height_h, -1, axis=0) - np.roll(height_h, 1, axis=0)) * 0.8
-    nhz = np.ones_like(height_h)
-    nhl = np.sqrt(dhx ** 2 + dhy ** 2 + nhz ** 2)
-    hnorm_rgb = np.stack([
-        ((-dhx / nhl) * 0.5 + 0.5) * 255.0,
-        ((dhy / nhl) * 0.5 + 0.5) * 255.0,
-        ((nhz / nhl) * 0.5 + 0.5) * 255.0,
-    ], axis=2).astype(np.uint8)
-    Image.fromarray(hnorm_rgb, "RGB").save(tex_dir / "hair_strand_normal.png")
-
-
 def fit_sphere_least_squares(pts: np.ndarray) -> tuple[np.ndarray, float]:
     """Fit an exact sphere (center, radius) to 3D points via linear least squares."""
     A = np.column_stack([2.0 * pts, np.ones(len(pts), dtype=np.float64)])
@@ -895,43 +806,7 @@ def build_uv_textures(
     # Smooth feathered buzz hairline (zero square sb_buzz smudge block!)
     hl_buzz = np.clip(smoothstep(hl_y - 0.014, hl_y + 0.016, y) * (1.0 - ear_cut) * skin_ext, 0.0, 1.0)
 
-    # --- 2. wrinkle_masks.png (R=forehead, G=crow's feet, B=nasolabial+marionette, A=glabella) ---
-    # Forehead horizontal lines (4 clean undulating bands)
-    fh_env = (
-        smoothstep(0.328, 0.338, y) * smoothstep(0.378, 0.362, y)
-        * smoothstep(0.068, 0.042, ax) * (z > 0.075) * skin_ext
-    )
-    fh_wave = np.abs(np.sin((y - 0.332 + 0.002 * np.cos(x * 75.0)) * 390.0))
-    w_forehead = fh_env * smoothstep(0.45, 0.02, fh_wave)
-
-    # Crow's feet radiating from outer eye corners
-    w_crow = np.zeros(N, dtype=np.float32)
-    for side in (1.0, -1.0):
-        ec = eye_l if side > 0 else eye_r
-        ox = (x - (ec[0] + side * 0.0155)) * side
-        oy = y - (ec[1] - 0.002)
-        r = np.sqrt(ox ** 2 + oy ** 2)
-        ang = np.arctan2(oy, np.maximum(ox, 1e-4))
-        c_env = smoothstep(0.0, 0.004, ox) * smoothstep(0.032, 0.014, r) * smoothstep(0.95, 0.55, np.abs(ang)) * (z > 0.060) * skin_ext
-        rays = np.abs(np.sin(ang * 7.5))
-        w_crow = np.maximum(w_crow, c_env * smoothstep(0.35, 0.02, rays))
-
-    # Nasolabial folds sweeping from nose alae past mouth corners
-    nl_x_curve = 0.015 + 0.019 * smoothstep(0.268, 0.228, y) + 0.005 * smoothstep(0.228, 0.195, y)
-    nl_dist = np.abs(ax - nl_x_curve)
-    nl_env = smoothstep(0.274, 0.262, y) * smoothstep(0.206, 0.228, y) * (z > 0.088) * skin_ext
-    w_naso = nl_env * smoothstep(0.0052, 0.0008, nl_dist)
-    # Marionette lines dropping gently from mouth corners
-    mar_dist = np.abs(ax - (0.0265 + 0.003 * smoothstep(0.228, 0.198, y)))
-    mar_env = smoothstep(0.232, 0.224, y) * smoothstep(0.188, 0.205, y) * (z > 0.092) * skin_ext
-    w_naso = np.maximum(w_naso, mar_env * smoothstep(0.0045, 0.0008, mar_dist) * 0.72)
-
-    # Glabella vertical frown creases between brows
-    gl_env = smoothstep(0.308, 0.316, y) * smoothstep(0.338, 0.328, y) * smoothstep(0.018, 0.010, ax) * (z > 0.100) * skin_ext
-    gl_creases = np.exp(-((ax - 0.0065) / 0.0024) ** 2) + 0.45 * np.exp(-(ax / 0.0020) ** 2)
-    w_glabella = np.clip(gl_env * gl_creases, 0.0, 1.0)
-
-    # --- 3. beard_masks.png (R=full beard, G=mustache, B=goatee/chin, A=255 opaque!) ---
+    # --- 2. beard_masks.png (R=full beard, G=mustache, B=goatee/chin, A=255 opaque!) ---
     # Full beard contour along cheekbone down jaw & under chin — strictly excludes ears & neck behind jaw!
     jaw_line_y = 0.242 + 0.030 * smoothstep(0.035, 0.076, ax) - 0.006 * smoothstep(0.0, 0.025, ax)
     b_top = smoothstep(jaw_line_y + 0.006, jaw_line_y - 0.006, y)
@@ -958,19 +833,17 @@ def build_uv_textures(
     # Opaque alpha=1.0 prevents HTML Canvas 2D premultiplied-alpha RGB wipe in exportGLB()!
     opaque_ones = np.ones(N, dtype=np.float32)
 
-    # Rasterize all 4 mask sets using skin triangles
+    # Rasterize the 3 mask sets using skin triangles
     uv_skin = tri_uvs[skin_tri_indices]
     t_skin = tris[skin_tri_indices]
 
     skin_vals = np.stack([lip_mask, brow_lash_mask, vasc, ao], axis=1)[t_skin]
-    wrinkle_vals = np.stack([w_forehead, w_crow, w_naso, w_glabella], axis=1)[t_skin]
     beard_vals = np.stack([b_full, b_must, b_goatee, opaque_ones], axis=1)[t_skin]
     # hairline_mask: R=scalp root shadow, G=buzz density, B=nostril interior cavity, A=1.0 opaque!
     hairline_vals = np.stack([hl_core, hl_buzz, nostril_mask, opaque_ones], axis=1)[t_skin]
 
     print("Rasterizing UV maps (1024x1024)...")
     skin_img, _ = rasterize_uv_field(uv_skin, skin_vals, TEX_SIZE)
-    wrinkle_img, _ = rasterize_uv_field(uv_skin, wrinkle_vals, TEX_SIZE)
     beard_img, _ = rasterize_uv_field(uv_skin, beard_vals, TEX_SIZE)
     hairline_img, _ = rasterize_uv_field(uv_skin, hairline_vals, TEX_SIZE)
 
@@ -983,7 +856,6 @@ def build_uv_textures(
             skin_img[:, :, c] = gaussian_filter(skin_img[:, :, c], sigma=1.4)
         else:
             skin_img[:, :, c] = gaussian_filter(skin_img[:, :, c], sigma=1.1)
-        wrinkle_img[:, :, c] = gaussian_filter(wrinkle_img[:, :, c], sigma=0.7)
         if c < 3:
             beard_img[:, :, c] = gaussian_filter(beard_img[:, :, c], sigma=1.0)
             hairline_img[:, :, c] = gaussian_filter(hairline_img[:, :, c], sigma=2.2 if c < 2 else 0.9)
@@ -996,51 +868,10 @@ def build_uv_textures(
     beard_img[:, :, 0] = np.clip(beard_img[:, :, 0] * (0.86 + 0.28 * fine_noise), 0.0, 1.0)
 
     Image.fromarray(np.clip(skin_img * 255.0, 0, 255).astype(np.uint8), "RGBA").save(TEX_DIR / "skin_masks.png")
-    Image.fromarray(np.clip(wrinkle_img * 255.0, 0, 255).astype(np.uint8), "RGBA").save(TEX_DIR / "wrinkle_masks.png")
     Image.fromarray(np.clip(beard_img * 255.0, 0, 255).astype(np.uint8), "RGBA").save(TEX_DIR / "beard_masks.png")
     Image.fromarray(np.clip(hairline_img * 255.0, 0, 255).astype(np.uint8), "RGBA").save(TEX_DIR / "hairline_mask.png")
 
-    # --- 4. pore_normal.png (512x512 seamless cellular skin pores + roughness in A) ---
-    ps = 512
-    # Tileable multi-octave Voronoi-like skin pores + subtle epidermal ridge lines
-    yy, xx = np.mgrid[0:ps, 0:ps].astype(np.float32) / ps
-    n_pores = 1600
-    px = rng.random(n_pores).astype(np.float32)
-    py = rng.random(n_pores).astype(np.float32)
-    # Periodic KD-tree via 3x3 tiling
-    pts = []
-    for ox in (-1, 0, 1):
-        for oy in (-1, 0, 1):
-            pts.append(np.stack([px + ox, py + oy], axis=1))
-    pts = np.concatenate(pts, axis=0)
-    ptree = cKDTree(pts)
-    grid = np.stack([xx.ravel(), yy.ravel()], axis=1)
-    d12, _ = ptree.query(grid, k=2)
-    d1 = d12[:, 0].reshape(ps, ps)
-    d2 = d12[:, 1].reshape(ps, ps)
-    # Sharp dimple pores at cell centers + gentle Voronoi micro-crease lines along edges
-    pore_dimple = np.exp(-((d1 / 0.0046) ** 2))
-    edge_ridge = np.exp(-(((d2 - d1) / 0.0028) ** 2)) * 0.35
-    # Add fine multi-scale skin grain
-    grain1 = gaussian_filter(rng.standard_normal((ps, ps)).astype(np.float32), sigma=1.1, mode="wrap")
-    grain2 = gaussian_filter(rng.standard_normal((ps, ps)).astype(np.float32), sigma=3.5, mode="wrap")
-    height = -pore_dimple * 0.85 - edge_ridge * 0.38 + grain1 * 0.14 + grain2 * 0.22
-    # Periodic central differences for seamless normal map
-    dh_dx = (np.roll(height, -1, axis=1) - np.roll(height, 1, axis=1)) * 2.8
-    dh_dy = (np.roll(height, -1, axis=0) - np.roll(height, 1, axis=0)) * 2.8
-    nz = np.ones_like(height)
-    nlen = np.sqrt(dh_dx ** 2 + dh_dy ** 2 + nz ** 2)
-    nx_u = ((-dh_dx / nlen) * 0.5 + 0.5) * 255.0
-    ny_u = ((dh_dy / nlen) * 0.5 + 0.5) * 255.0
-    nz_u = ((nz / nlen) * 0.5 + 0.5) * 255.0
-    rough_u = np.clip((0.50 + pore_dimple * 0.22 - grain2 * 0.12) * 255.0, 0, 255)
-    pore_rgba = np.stack([nx_u, ny_u, nz_u, rough_u], axis=2).astype(np.uint8)
-    Image.fromarray(pore_rgba, "RGBA").save(TEX_DIR / "pore_normal.png")
-
-    # --- 5. hair_strand_atlas.png & hair_strand_normal.png (1024x1024, 4 card strips) ---
-    generate_hair_atlas(TEX_DIR, rng)
-
-    # --- 6. eye_iris.png (512x512 neutral luminance iris stroma + crypts + limbal ring) ---
+    # --- 3. eye_iris.png (512x512 neutral luminance iris stroma + crypts + limbal ring) ---
     isize = 512
     iy, ix = np.mgrid[0:isize, 0:isize].astype(np.float32) / (isize - 1)
     dx = (ix - 0.5) * 2.0
