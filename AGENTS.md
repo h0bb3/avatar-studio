@@ -250,6 +250,7 @@ avatar-studio/
 ## Hard Rules
 
 - **Privacy (ABSOLUTE):** Tobias's voice, photos, personal meshes, and secret avatar links MUST NEVER enter this public repo, `public/assets/`, logs, or screenshots. Photo fitting tests use only open, licensed test faces.
+- **Visits:** GoatCounter counts page views as `/avatar-studio/` (2026-12-28, t1442: Tobias wants visits as a basis for what to work on). One tag last in `<head>` of `index.html`, pinned with `integrity`, no cookies, nothing from localhost. It sends the page address and its query, never photos, settings or models. Never put it on the secret avatar links.
 - **Publishing (`m100`):** This is Tobias's own project (`h0bb3/avatar-studio`). Agents push directly to `main` and deploy GitHub Pages without asking user approval.
 - **Deploy:** Copy `dist/` to `gh-pages` with `rsync --checksum`, keep `.nojekyll`, and open the live page afterwards. Without `--checksum` a fresh checkout can hide a changed `index.html` of the same size, and the site then asks for a script that is gone (2026-12-28).
 - **Review (`m150`):** Visible changes are reviewed by a separate agent using a strong model from another family (Opus for Gemini builds) on desktop and 390px screenshots before closing a milestone. **Workflow rule:** Do NOT attach `task: "t1141"` when starting reviewer agents; reviewers report back solely via `message_agent` (never `task_done`), and the owner agent reports task progress/completion on `t1141`.
