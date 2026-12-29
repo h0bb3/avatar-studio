@@ -409,6 +409,7 @@ export async function loadGnmModel(textures, onProgress) {
       if (name === 'skin') {
         geom.setAttribute('aLid', new THREE.BufferAttribute(lidRims(restPos, basePos, anchors), 2));
         geom.setAttribute('aCrease', new THREE.BufferAttribute(creasePositions(basePos, meanPos, indices, renderToOrig), 3));
+        geom.setAttribute('aLipNear', new THREE.BufferAttribute(new Float32Array(info.numVerts * 2), 2));
       }
     }
 
@@ -740,6 +741,110 @@ export async function loadGnmModel(textures, onProgress) {
     }
   }
 
+  // The red of each lip as rows of points from the inside out, each from one corner of the mouth to the other
+  const lipRows = [lips.upper, lips.lower];
+  const LIP_COLS = lipRows[0][0].length;
+  const LIP_FOLLOWS = [0.5, 1, 1, 0.6, 0.25];   // how far each row comes along when its lip is moved
+  const LIP_SEAL = 0.0002;                      // metres the lips keep cutting into each other, or the gap between them shows
+  const LIP_SHADE = 0.003;                      // metres between the lips at which one no longer shades the other
+  const lipOver = new Float32Array(LIP_COLS);
+  // The lips are one at the corners of the mouth: nothing is measured or moved there
+  const lipCorner = Array.from(lipOver, (_, c) => smoothstep(0, 3, Math.min(c, LIP_COLS - 1 - c)));
+  const lipNear = partMeta.skin.geom.getAttribute('aLipNear');
+  for (let i = 0; i < lipNear.count; i++) lipNear.array[i * 2] = 9;   // all other skin is far from that line
+  const lipDrawn = new Map();
+  partMeta.skin.renderToOrig.forEach((o, i) => { if (!lipDrawn.has(o)) lipDrawn.set(o, []); lipDrawn.get(o).push(i); });
+
+  /** How far the point at row r, column c of one lip is from the other lip, straight up or down; below 0 inside it. */
+  function lipGap(p, lip, r, c) {
+    const rows = lipRows[1 - lip];
+    const at = lipRows[lip][r][c] * 3;
+    const x = p[at], z = p[at + 2];
+    let gap = null;
+    for (let q = 0; q + 1 < rows.length; q++) {
+      for (let k = Math.max(0, c - 4); k < Math.min(LIP_COLS - 1, c + 4); k++) {
+        const quad = [rows[q][k], rows[q][k + 1], rows[q + 1][k + 1], rows[q + 1][k]];
+        for (const [i, j, l] of [[0, 1, 2], [0, 2, 3]]) {
+          const a = quad[i] * 3, b = quad[j] * 3, d = quad[l] * 3;
+          const abx = p[b] - p[a], abz = p[b + 2] - p[a + 2], adx = p[d] - p[a], adz = p[d + 2] - p[a + 2];
+          const area = abx * adz - adx * abz;
+          if (Math.abs(area) < 1e-12) continue;
+          const u = ((x - p[a]) * adz - adx * (z - p[a + 2])) / area;
+          const v = (abx * (z - p[a + 2]) - (x - p[a]) * abz) / area;
+          if (u < 0 || v < 0 || u + v > 1) continue;
+          const y = p[a + 1] + u * (p[b + 1] - p[a + 1]) + v * (p[d + 1] - p[a + 1]);
+          const g = lip === 0 ? p[at + 1] - y : y - p[at + 1];
+          if (gap === null || g < gap) gap = g;
+        }
+      }
+    }
+    return gap;
+  }
+
+  /**
+   * Resting lips lie against each other. The learned heads let them cut into each other by up to a millimetre, more
+   * the fuller they are, and the line between them was then a hard straight edge, as on lips pressed together.
+   */
+  function seatLips() {
+    for (let pass = 0; pass < 2; pass++) {
+      lipOver.fill(NaN);
+      for (let lip = 0; lip < 2; lip++) {
+        for (let r = 1; r < 4; r++) {
+          for (let c = 0; c < LIP_COLS; c++) {
+            const gap = lipGap(canonicalRest, lip, r, c);
+            if (gap !== null && !(lipOver[c] >= -gap)) lipOver[c] = -gap;
+          }
+        }
+      }
+      const at = (c) => {
+        const o = lipOver[clamp(c, 0, LIP_COLS - 1)];
+        return Number.isNaN(o) ? 0 : clamp(o - LIP_SEAL, -0.0015, 0.0025);
+      };
+      const half = lipCorner.map((corner, c) => (corner * (at(c - 1) + 2 * at(c) + at(c + 1))) / 8);
+      for (const [lip, way] of [[0, 1], [1, -1]]) {
+        lipRows[lip].forEach((row, r) => row.forEach((v, c) => { canonicalRest[v * 3 + 1] += way * LIP_FOLLOWS[r] * half[c]; }));
+      }
+    }
+  }
+
+  /**
+   * Hardly any light gets in where the lips lie against each other: without that shade the line between them is a
+   * scratch. Each point of a lip gets its way along the lip to that line in mm, and how near the lips are there.
+   * The way is what the shader interpolates, since the points themselves are millimetres apart.
+   */
+  function shadeLips() {
+    const p = canonicalExpr;
+    const gaps = [0, 0, 0, 0, 0], along = [0, 0, 0, 0, 0];
+    for (let lip = 0; lip < 2; lip++) {
+      const rows = lipRows[lip];
+      for (let c = 0; c < LIP_COLS; c++) {
+        let least = Infinity;
+        for (let r = 0; r < rows.length; r++) {
+          gaps[r] = lipGap(p, lip, r, c) ?? 0.004;
+          least = Math.min(least, gaps[r]);
+          if (r) along[r] = along[r - 1] + Math.hypot(...[0, 1, 2].map((a) => p[rows[r][c] * 3 + a] - p[rows[r - 1][c] * 3 + a]));
+        }
+        // The line: coming from outside, where the other lip is first as near as it gets
+        const level = Math.max(least, 0) + 0.00015;
+        let line = along[rows.length - 1];
+        for (let r = rows.length - 1; r > 0; r--) {
+          if (gaps[r] > level && gaps[r - 1] <= level) {
+            line = along[r - 1] + ((level - gaps[r - 1]) / (gaps[r] - gaps[r - 1])) * (along[r] - along[r - 1]);
+            break;
+          }
+        }
+        const near = lipCorner[c] * (1 - smoothstep(0.0003, LIP_SHADE, least));
+        for (let r = 0; r < rows.length; r++) {
+          for (const i of lipDrawn.get(rows[r][c])) {
+            lipNear.array[i * 2] = (along[r] - line) * 1000;
+            lipNear.array[i * 2 + 1] = near;
+          }
+        }
+      }
+    }
+    lipNear.needsUpdate = true;
+  }
+
   function applyFacialAsymmetry() {
     const overall = clamp(asymmetryState.asymmetry, 0, 1);
     const seed = Number.isFinite(asymmetryState.asymmetrySeed) ? asymmetryState.asymmetrySeed : 1.0;
@@ -886,6 +991,7 @@ export async function loadGnmModel(textures, onProgress) {
       // Apply subtle natural facial asymmetry right after PCA, before eyes & blendshapes
       applyFacialAsymmetry();
       seatLids();
+      seatLips();
       shapeTeeth(canonicalRest, { ...teethState, seed: asymmetryState.faceSeed });
 
       identityVersion++;
@@ -921,6 +1027,7 @@ export async function loadGnmModel(textures, onProgress) {
       const mean = (n) => ((exprDict[`${n}_l`] || 0) + (exprDict[`${n}_r`] || 0)) / 2;
       const thinner = 0.45 * Math.max(0, lipsNow) * clamp(mean('lip_corner_puller') + 0.6 * mean('lip_stretcher') + 1.2 * mean('lip_pucker'), 0, 1.2);
       if (thinner > 1e-4) for (let i = 0; i < lipField.length; i++) canonicalExpr[i] -= thinner * lipField[i];
+      shadeLips();
       poseDirty = true;
       exprDirty = false;
     }

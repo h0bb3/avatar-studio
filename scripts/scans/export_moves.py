@@ -13,7 +13,7 @@ from scipy.spatial import cKDTree
 
 import ava
 import shape
-from export_shape import OUT, fill_inside, group  # noqa: E402, also finds the module below
+from export_shape import OUT, calm_corners, fill_inside, group  # noqa: E402, also finds the module below
 from build_gnm_assets import pack_expressions  # noqa: E402
 from learn_poses import LOWER_LIP, UPPER_LIP
 
@@ -107,6 +107,7 @@ def main():
     E = m['expression_basis'] + D
     smiling_eyes(m, T, E, names)
     pucker(m, T, E, names, group(m, 'mouth_sock') & hidden)
+    calm_corners(m, T, E)  # as for the head shapes: near a corner of the mouth neighbours move alike, or its triangles turn over
     header, data = pack_expressions(names, E, 8e-5)
     (OUT / 'gnm_expressions.bin').write_bytes(data)
     meta = json.loads((OUT / 'gnm_meta.json').read_text()); meta['expressions'] = header

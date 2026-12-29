@@ -161,6 +161,8 @@ export function createSkinMaterial(textures = {}, opts = {}) {
         attribute vec3 aRestPos;
         attribute vec2 aLid;
         attribute vec3 aCrease;
+        attribute vec2 aLipNear;
+        varying vec2 vLipNear;
         varying vec3 vCrease;
         varying vec2 vLid;
         varying vec2 vSkinUv;
@@ -176,6 +178,7 @@ export function createSkinMaterial(textures = {}, opts = {}) {
         vSkinRestPos = aRestPos;
         vLid = aLid;
         vCrease = aCrease;
+        vLipNear = aLipNear;
         vMouthSock = mouthSock;
         `
       );
@@ -235,6 +238,7 @@ export function createSkinMaterial(textures = {}, opts = {}) {
         varying vec3 vCrease;
         varying vec3 vSkinRestPos;
         varying float vMouthSock;
+        varying vec2 vLipNear;
 
         // Height of the brow hair against the head model, in metres
         float browLift(float u) {
@@ -743,6 +747,16 @@ export function createSkinMaterial(textures = {}, opts = {}) {
           float sssScale = uSSS * (1.0 - mouthS) * headSssGate * (1.0 - nostrilS) * (1.0 - scalpUnderS);
           reflectedLight.directSpecular *= (1.0 - nostrilS) * (1.0 - scalpUnderS * 0.90);
           reflectedLight.indirectSpecular *= (1.0 - nostrilS) * (1.0 - scalpUnderS * 0.90);
+          // Where the lips lie against each other hardly any light gets in
+          float lipShade = 1.0 - vLipNear.y * (0.55 * (1.0 - smoothstep(-0.2, 1.2, vLipNear.x)) + 0.40 * (1.0 - smoothstep(-0.2, 5.0, vLipNear.x)));
+          reflectedLight.directDiffuse *= lipShade;
+          reflectedLight.indirectDiffuse *= lipShade;
+          reflectedLight.directSpecular *= lipShade * lipShade;
+          reflectedLight.indirectSpecular *= lipShade * lipShade;
+          #ifdef USE_CLEARCOAT
+            clearcoatSpecularDirect *= lipShade * lipShade;
+            clearcoatSpecularIndirect *= lipShade * lipShade;
+          #endif
           // No room is mirrored inside a mouth: a corner of it shone blue
           reflectedLight.directSpecular *= 1.0 - 0.7 * mouthS;
           reflectedLight.indirectSpecular *= 1.0 - 0.95 * mouthS;

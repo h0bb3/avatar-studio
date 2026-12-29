@@ -19,6 +19,7 @@ Run with:
 """
 
 import json
+import re
 import struct
 import sys
 from pathlib import Path
@@ -477,13 +478,13 @@ def baby_hair(gr, seed, count, comb, length=(0.008, 0.021), lift=(0.08, 0.32)):
                 tile=np.full(m, 6), root=i, roll=0.3)
 
 
-def crown_patch(gr, seed, at, way, length, k, rise, reach=0.019):
+def crown_patch(gr, seed, at, way, length, k, rise, reach=0.019, lam=0.016, body=None):
     """Locks laid one way over the spot where the flow parts, so no bare star shows on the crown."""
     rng = np.random.default_rng(seed)
     i = poisson(gr.p, 150, rng, weight=(np.linalg.norm(gr.p - at, axis=1) < reach) * 1.0)
     m = len(i)
     P = grow(gr.f, gr.fs, gr.p[i], gr.n[i], length * rng.uniform(0.7, 1.1, m), lambda q, u: way + noise3(q, 20, seed) * 0.22,
-             np.full(m, rise), 0.016, rng.uniform(0.2, 0.9, m), np.full(m, 0.08), stiff=0.14, hug=0.5)
+             np.full(m, rise), lam, rng.uniform(0.2, 0.9, m), np.full(m, 0.08), stiff=0.14, hug=0.5, body=body)
     return dict(P=resample(P, k), width=card_width(k, rng.uniform(0.0045, 0.0072, m), root=0.3, tip=0.4), tile=pick_tiles(rng, m, MIXED), root=i, roll=0.25)
 
 
@@ -607,8 +608,38 @@ def beard_skin(gr, kind, stubble=False):
     g.__dict__.update(gr.__dict__)
     g.p, g.n, g.vi = p[ok], unit((vn[t[idx]] * w[..., None]).sum(1))[ok], t[idx, np.argmax(w, 1)][ok]
     g.ins = dens[ok] * 0.014
-    g.red, g.red_n = cKDTree(red), unit((vn[t[idx]] * w[..., None]).sum(1))[lips > 0.5]
+    g.mouths = mouths(h, t[idx][lips > 0.5], w[lips > 0.5])
     return g, tache[ok], dens.sum() / (beard_field(p, 'full')[0] * (1 - lips)).sum()
+
+
+def mouths(head, tri, w):
+    """The mouth at rest, smiling, laughing and open: how far each point of the skin has moved, then the red of the lips
+    and the opening between them as points with their normals. A beard is cut against all of them."""
+    meta = json.loads((ASSETS / "gnm_meta.json").read_text())
+    raw = np.frombuffer((ASSETS / "gnm_expressions.bin").read_bytes(), np.int16).reshape(-1, 4)
+    source = (ROOT / "src" / "anim" / "blendshapeMap.js").read_text()
+    faces = {m[1]: {k: float(x) for k, x in re.findall(r"(\w+): ([\d.]+)", m[2])}
+             for m in re.finditer(r"id: '(\w+)',\s*label: '[^']*',\s*expressions: \{([^}]*)\}", source)}
+    rows = json.loads((ASSETS / "semantic_sliders.json").read_text())["lips"]
+    upper, lower = np.array(rows["upper"][0]), np.array(rows["lower"][0])
+    v, skin, out = head["verts"], head["r2o"][head["tri_outer"]], []
+    for face in ({}, faces["warmSmile"], faces["laugh"], dict(jaw_drop=0.6), dict(jaw_drop=1.0)):
+        move = np.zeros_like(v)
+        for e in meta["expressions"]:
+            if e["name"] in face:
+                d = raw[e["offset"]:e["offset"] + e["count"]]
+                move[d[:, 0].view(np.uint16)] += face[e["name"]] * d[:, 1:] * (e["scale"] / 32767)
+        now = v + move
+        vn = vertex_normals(now, skin)
+        pts, nrm = (now[tri] * w[..., None]).sum(1), unit((vn[tri] * w[..., None]).sum(1))
+        # The opening: from the inner edge of one lip to that of the other, where they are apart
+        a, b = now[upper], now[lower]
+        apart = np.linalg.norm(a - b, axis=1) > 0.002
+        u = np.linspace(0, 1, 28)[:, None, None]
+        gap = (a[apart] * (1 - u) + b[apart] * u).reshape(-1, 3)
+        ahead = np.tile(unit(vn[upper[apart]] + vn[lower[apart]]), (28, 1))
+        out.append((move, cKDTree(np.r_[pts, gap]), np.r_[nrm, ahead]))
+    return out
 
 
 def style_stubble(gr, count=17000, length=0.0034):
@@ -661,26 +692,34 @@ def style_beard(gr, kind, layers, length, chin_length, curl, rise):
 
         P = grow(gr.f, gr.fs, q0, g.n[i], L, comb, rise * lerp(0.6, 1.2, chin) * np.where(tm, 0.6, 1), 0.007, rng.uniform(*lay, m),
                  rng.uniform(0.22, 0.55, m), stiff=0.12, hug=0.15)
-        P, whole = trim_at_lips(push_out(P, gr.f, gr.fs, 0.0005), g.red, g.red_n)
+        P, whole, room = trim_at_lips(push_out(P, gr.f, gr.fs, 0.0005), g.mouths, g.vi[i])
         P, i, chin, m = P[whole], i[whole], chin[whole], int(whole.sum())
-        width = card_width(k, rng.uniform(*wid, m) * lerp(0.6, 1, g.ins[i] / 0.014), root=0.7, tip=0.7)
+        # The hairs of a lock stand half its width to either side: near the lips a lock is no wider than its room
+        width = np.minimum(rng.uniform(*wid, m) * lerp(0.6, 1, g.ins[i] / 0.014), 2 * (room[whole] - 0.0008))
+        width = card_width(k, width, root=0.7, tip=0.7)
         out.append(dict(P=resample(P, k), width=width, tile=pick_tiles(rng, m, probs), vi=g.vi[i], root=i, roll=0.5))
     return out
 
 
-def trim_at_lips(P, red, normals, gap=0.0026):
-    """Beard hairs are cut where they would lie on the lips or hang in front of them; those with too little left are dropped."""
-    far, j = red.query(P)
-    off = P - red.data[j]
-    aside = np.linalg.norm(off - normals[j] * (off * normals[j]).sum(-1, keepdims=True), axis=-1)
-    on = (far < gap) | ((far < 0.012) & (aside < 0.0022))
+def trim_at_lips(P, mouths, vi, gap=0.0026):
+    """Beard hairs are cut where they would lie on the lips or hang in front of them or of the open mouth; those with too
+    little left are dropped. A hair goes where the skin at its root goes, so one that is clear of the resting lips can
+    hang across the corner of a laughing mouth: every mouth in `mouths` counts. Also how near each lock still comes."""
+    on, room = np.zeros(P.shape[:2], bool), np.full(P.shape[:2], 1.0)
+    for move, red, normals in mouths:
+        far, j = red.query(P + move[vi][:, None])
+        off = P + move[vi][:, None] - red.data[j]
+        aside = np.linalg.norm(off - normals[j] * (off * normals[j]).sum(-1, keepdims=True), axis=-1)
+        on |= (far < gap) | ((far < 0.012) & (aside < 0.0022))
+        room = np.minimum(room, far)
     last = P.shape[1] - 1
     cut = np.where(on.any(1), np.argmax(on, 1) - 1, last)  # the last point that is clear
     P = P.copy()
     for i in np.flatnonzero((cut < last) & (cut > 0)):
         u = np.linspace(0, cut[i], P.shape[1])
         P[i] = np.stack([np.interp(u, np.arange(P.shape[1]), P[i, :, a]) for a in range(3)], -1)
-    return P, cut > 0.25 * last
+    room = np.where(np.arange(last + 1) <= cut[:, None], room, 1.0).min(1)
+    return P, cut > 0.25 * last, room
 
 
 def beard_roots(g, count, rng):
@@ -929,6 +968,9 @@ def long_style(gr, *, seed, part_x, part_bend, layers, ylen, rise, wave=None, cl
         # Above the ear some falls forward and some back: more grows there, or the scalp shows in a stripe
         return 0.55 + 0.45 * np.exp(-(((q[:, 2] - 0.022) / 0.024) ** 2))
 
+    def behind_part(q):
+        return smoothstep(0.030, 0.012, np.abs(q[:, 0] - line(q))) * smoothstep(0.045, 0.028, q[:, 2]) * smoothstep(-0.040, -0.015, q[:, 2]) * (q[:, 1] > 0.38)
+
     def at_part(q):
         return off_part(q, 0.0006) * (np.abs(q[:, 0] - line(q)) < 0.0075) * (q[:, 1] > 0.355) * smoothstep(0.034, 0.048, q[:, 2])
 
@@ -963,7 +1005,11 @@ def long_style(gr, *, seed, part_x, part_bend, layers, ylen, rise, wave=None, cl
         parting, short = li >= len(layers) - 2, li == len(layers) - 1
         if parting:
             side0 = np.where(side0 >= 0, 1.0, -1.0)
-        lay = rng.uniform(lay_lo, lay_hi, m)
+        # In front of the crown the layers lie close: no hair comes from the front to cover the first locks of the
+        # upper ones, and they stood over the rest as loose bows
+        lay = rng.uniform(lay_lo, lay_hi, m) * lerp(1, 0.5, smoothstep(-0.035, 0.015, p[:, 2]) * (p[:, 1] > 0.38))
+        # Locks from the end of the parting run back across those that fall to the side: they lie under them
+        lay = lay * (1 - 0.6 * (1 - np.abs(side0)) ** 2 * smoothstep(0.0, 0.02, p[:, 2]) * (p[:, 1] > 0.38))
         yend = ylen(p, rng, m)
         # Length: over the scalp to where it leaves the head, then down to its end
         az = np.radians(azimuth(p))
@@ -994,7 +1040,11 @@ def long_style(gr, *, seed, part_x, part_bend, layers, ylen, rise, wave=None, cl
 
         # Off the parting it stands up within a centimetre; short pieces there stay low
         lift = (0.10 if short else 0.06 + 0.42 * top * smoothstep(0.4, 0.9, np.abs(side0))) + rng.uniform(-0.03, 0.05, m)
-        P = grow(gr.f, gr.fs, p, n, L, comb, np.full(m, rise * (0.4 if short else 1)), lerp(0.020, 0.012, smoothstep(0.3, 0.8, np.abs(side0))), lay, lift, body=body, stiff=0.16, hug=0.55,
+        # Behind the end of the parting no hair lies in front of the roots. Seen from the front, hair that rises there
+        # within a centimetre is a tuft of small loops, so it leans back and rises over five
+        bare = behind_part(p)
+        lift = lift * (1 - 0.8 * bare)
+        P = grow(gr.f, gr.fs, p, n, L, comb, np.full(m, rise * (0.4 if short else 1)), lerp(lerp(0.020, 0.012, smoothstep(0.3, 0.8, np.abs(side0))), 0.050, bare), lay, lift, body=body, stiff=0.16, hug=0.55,
                  gravity=lambda q, s, u: 0.9 * smoothstep(0.34, 0.30, q[:, 1]), face_guard=guard, free_y=free_y)
         P = smooth_path(P, 30)
         key = p + side0[:, None] * np.array([0.05, 0, 0])
@@ -1043,7 +1093,8 @@ def long_style(gr, *, seed, part_x, part_bend, layers, ylen, rise, wave=None, cl
     own = rng.normal(0, 0.22, (m, 3))
     P = grow(gr.f, gr.fs, gr.p[i], gr.n[i], rng.uniform(0.010, 0.024, m), lambda q, u: v3(way * 1.0, -0.15, -0.35) + own, np.full(m, 0.0016), 0.008, rng.random(m), rng.uniform(0.02, 0.10, m), stiff=0.15, hug=0.5)
     out.append(dict(P=resample(push_out(P, gr.f, gr.fs, 0.0008), k), width=card_width(k, rng.uniform(0.0008, 0.0017, m), root=1, tip=0.6), tile=np.full(m, 6), root=i, roll=0.2))
-    patch = crown_patch(gr, seed + 9, np.array([part_x * 0.6, 0.406, -0.004]), np.array([0.0, -0.4, -1.0]), 0.095, k, 0.75 * rise, reach=0.024)
+    # It lies in the hair around it and rises as slowly: standing on top it was a comb of small loops seen from the front
+    patch = crown_patch(gr, seed + 9, np.array([part_x * 0.6, 0.406, -0.004]), np.array([0.0, -0.4, -1.0]), 0.095, k, 0.75 * rise, reach=0.024, lam=0.045, body=body)
     out.append(patch | dict(P=lay_down(patch['P'])))
     return out
 

@@ -19,6 +19,7 @@ const clamp = (v, lo, hi) => Math.min(hi, Math.max(lo, v));
 // How bright cameras make things look: a little brighter than the skin itself, and they lift dark faces
 const EXPOSURE = { mean: 0.45, sd: 0.4 };
 const LIGHT = 11; // brightness, two of colour, eight of direction
+const SHADED_ROWS = 3; // of the five rows of points on each lip, from the inside: with two, a smile's teeth still count as lip
 
 function solve(A, b, n) {
   for (let i = 0; i < n; i++) { // Cholesky, in place
@@ -81,6 +82,8 @@ export function readSkin(photos, poses, gnmData, model, { sliders, identityDetai
   const S = k; // the named properties, then the variations
   const n = S + LIGHT * photos.length;
 
+  // Where the lips meet they lie in each other's shade, and in a smile those points land on the teeth
+  const shaded = new Set([gnmData.lips.upper, gnmData.lips.lower].flatMap((lip) => lip.slice(0, SHADED_ROWS).flat()));
   const rows = []; // { w, f: Float32Array(n * 3), y: [3] }
   photos.forEach(({ imageData }, p) => {
     const pose = poses[p];
@@ -90,7 +93,7 @@ export function readSkin(photos, poses, gnmData, model, { sliders, identityDetai
       const o = r2o[i] * 3;
       const [bx, by, bz] = [Math.abs(basePos[o]), basePos[o + 1], basePos[o + 2]];
       // The face: not the brows and lashes, the scalp, the ears, the nostrils or the inside of the mouth
-      if (by < 0.2 || by > 0.352 || bz < 0.03 || (mouthSock && mouthSock[i] > 0.1)) continue;
+      if (by < 0.2 || by > 0.352 || bz < 0.03 || (mouthSock && mouthSock[i] > 0.1) || shaded.has(r2o[i])) continue;
       if (by > 0.305 && by < 0.327 && bx > 0.004 && bx < 0.062) continue;
       if (by > 0.288 && by < 0.306 && bx > 0.014 && bx < 0.050) continue;
       if (by > 0.255 && by < 0.264 && bx > 0.003 && bx < 0.013) continue;

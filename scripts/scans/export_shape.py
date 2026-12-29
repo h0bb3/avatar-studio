@@ -96,6 +96,56 @@ def lip_curve(m, T):
     return rise - rise[ring].mean(0), bend - bend[ring].mean(0)
 
 
+def lip_rows(m, T):
+    """The red of each lip as rows of points from the inside out, each from one corner of the mouth to the other.
+    The rig lays the lips against each other with them (`seatLips` in gnmModel.js)."""
+    tri = m['triangles'].astype(int); tri = tri[group(m, 'skin')[tri].all(1)]
+    e = np.concatenate([tri[:, [0, 1]], tri[:, [1, 2]], tri[:, [2, 0]]])
+    inside = group(m, 'mouth_sock') & ~group(m, 'skin_exterior')
+    rows = {}
+    for lip in ('upper', 'lower'):
+        red = group(m, lip + '_lip'); done = inside.copy(); rows[lip] = []
+        while (red & ~done).any():
+            hit = done[e]
+            row = np.unique(np.r_[e[hit[:, 0], 1], e[hit[:, 1], 0]]); row = row[red[row] & ~done[row]]
+            rows[lip].append([int(v) for v in row[np.argsort(T[row, 0])]]); done[row] = True
+    assert {len(r) for r in rows['upper'] + rows['lower']} == {29} and len(rows['upper']) == len(rows['lower']) == 5
+    return rows
+
+
+def mend_midline(rows, fields):
+    """The registrations set the points down the middle of the lips up to a millimetre off, the same way in everybody:
+    a notch in the line between the lips. They follow the points beside them instead, as on the template."""
+    for row in rows['upper'] + rows['lower']:
+        k = len(row) // 2
+        for f in fields:
+            f[row[k]] = (f[row[k - 1]] + f[row[k + 1]]) / 2
+
+
+CORNER = .0025, .006   # metres from a corner of the mouth: wholly evened out within the first, untouched beyond the second
+ROUNDS = 16           # fewer leave folds, more make smiles millimetres narrower
+
+
+def calm_corners(m, T, fields):
+    """In the corners of the mouth the points lie tenths of a millimetre apart, and the registrations place each a little
+    off. Fuller lips then laid the edge of the lip on the row beside it, and in a smile those flat triangles turned
+    over: a thin dotted line below the corner. Near a corner every point now differs from the template more like its
+    neighbours do, the nearest counting most."""
+    tri = m['triangles'].astype(int); tri = tri[group(m, 'skin')[tri].all(1)]
+    e = np.unique(np.sort(np.concatenate([tri[:, [0, 1]], tri[:, [1, 2]], tri[:, [2, 0]]]), 1), axis=0)
+    red = np.flatnonzero((group(m, 'upper_lip') | group(m, 'lower_lip')) & group(m, 'skin_exterior'))
+    for side in (-1, 1):
+        far = np.linalg.norm(T - T[red[np.argmax(side * T[red, 0])]], axis=1)
+        w = np.clip((CORNER[1] - far) / (CORNER[1] - CORNER[0]), 0, 1); w = (w * w * (3 - 2 * w))[:, None]
+        a, b = e[(w[e, 0] > 0).any(1)].T
+        near = 1 / np.maximum(np.linalg.norm(T[a] - T[b], axis=1), 2e-4)[:, None]
+        total = np.zeros((len(T), 1)); np.add.at(total, a, near); np.add.at(total, b, near)
+        for f in fields:
+            for _ in range(ROUNDS):
+                s = np.zeros_like(f); np.add.at(s, a, near * f[b]); np.add.at(s, b, near * f[a])
+                f += w * (total > 0) * (s / np.maximum(total, 1e-9) - f)
+
+
 def solve_lips(m, T, basis, fields):
     """The curve in the modes. `height` tells how high the lips of any head are; the bend must not change that."""
     mir = m['mirror_indices']
@@ -126,11 +176,14 @@ def main():
     basis, jbasis = z['basis'][:K], z['jbasis'][:K]
     offset, basis = z['mean'] - T, basis.copy()
     fields = [offset, *basis]
+    rows = lip_rows(m, T)
+    mend_midline(rows, fields)
     hidden = group(m, 'skin') & ~group(m, 'skin_exterior') & (T[:, 2] > .03)
     # No camera sees into a nostril, and the registration pinches it shut
     nostril = hidden & (T[:, 1] > .2512) & (T[:, 1] < .29) & (np.abs(T[:, 0]) < .02) & (T[:, 2] > .09) & ~group(m, 'mouth_sock')
     fill_inside(m, T, fields, nostril, 2, 'nostrils:')
     fill_inside(m, T, fields, group(m, 'mouth_sock') & hidden, 0, 'inside of the mouth:')
+    calm_corners(m, T, fields)
     seat_teeth(m, T, fields)
     groups = {str(n): g > .5 for n, g in zip(m['vertex_group_names'], m['vertex_groups'])}
     normals = compute_vertex_normals(T, m['triangles'].astype(np.int32))
@@ -140,7 +193,7 @@ def main():
     vectors['lipFullness'] = [round(float(c), 6) for c in rise * STEP]
     mean = T + offset
     lips = {'mean': round(float(mean[UPPER[0], 1] - mean[LOWER[-1], 1]) * 1000, 3), 'step': STEP, 'reach': REACH,
-            'height': [round(float(c), 6) for c in height], 'bend': [round(float(c), 7) for c in bend]}
+            'height': [round(float(c), 6) for c in height], 'bend': [round(float(c), 7) for c in bend], **rows}
     q = lambda x, s: np.clip(np.round(x / s * 32767), -32767, 32767).astype(np.int16)
     scales = np.abs(basis).max((1, 2)).astype(np.float32); ms = np.float32(np.abs(offset).max())
     pad = b'\0' * (2 * (offset.size % 2))
