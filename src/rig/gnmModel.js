@@ -757,8 +757,8 @@ export async function loadGnmModel(textures, onProgress) {
   const lipDrawn = new Map();
   partMeta.skin.renderToOrig.forEach((o, i) => { if (!lipDrawn.has(o)) lipDrawn.set(o, []); lipDrawn.get(o).push(i); });
 
-  // The triangles of each lip as they are drawn (three points and the columns they span): a quad cut the other
-  // way lies up to a tenth of a millimetre elsewhere
+  // The triangles of each lip as they are drawn: a quad cut the other way lies up to a tenth of a millimetre
+  // elsewhere. Kept per column, as the points of those that lie within four columns of it.
   const lipTris = lipRows.map((rows) => {
     const column = new Map();
     rows.forEach((row) => row.forEach((v, c) => column.set(v, c)));
@@ -771,19 +771,18 @@ export async function loadGnmModel(textures, onProgress) {
       if (!v.every((o) => column.has(o)) || seen.has(key)) continue;
       seen.add(key);
       const cols = v.map((o) => column.get(o));
-      out.push(v[0] * 3, v[1] * 3, v[2] * 3, Math.min(...cols), Math.max(...cols));
+      out.push([v[0] * 3, v[1] * 3, v[2] * 3, Math.min(...cols), Math.max(...cols)]);
     }
-    return Int32Array.from(out);
+    return Array.from({ length: LIP_COLS }, (_, c) => Int32Array.from(out.filter((t) => t[4] >= c - 4 && t[3] <= c + 4).flatMap((t) => t.slice(0, 3))));
   });
 
   /** How far the point at row r, column c of one lip is from the other lip, straight up or down; below 0 inside it. */
   function lipGap(p, lip, r, c) {
-    const tris = lipTris[1 - lip];
+    const tris = lipTris[1 - lip][c];
     const at = lipRows[lip][r][c] * 3;
     const x = p[at], z = p[at + 2];
     let gap = null;
-    for (let t = 0; t < tris.length; t += 5) {
-      if (tris[t + 4] < c - 4 || tris[t + 3] > c + 4) continue;
+    for (let t = 0; t < tris.length; t += 3) {
       const a = tris[t], b = tris[t + 1], d = tris[t + 2];
       const abx = p[b] - p[a], abz = p[b + 2] - p[a + 2], adx = p[d] - p[a], adz = p[d + 2] - p[a + 2];
       const area = abx * adz - adx * abz;
