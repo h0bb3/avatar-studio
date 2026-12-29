@@ -15,6 +15,7 @@ import ava
 import shape
 from export_shape import OUT, fill_inside, group  # noqa: E402, also finds the module below
 from build_gnm_assets import pack_expressions  # noqa: E402
+from learn_poses import LOWER_LIP, UPPER_LIP
 
 
 # The muscles of a full smile besides the cheeks. What they leave of the real movement round the eyes is `cheek_raiser`
@@ -39,6 +40,28 @@ def smiling_eyes(m, T, E, names):
         E[k][v] = now * (1 - where)[:, None] + (real - others) * (where * half)[:, None]
 
 
+def open_mouth(T, E, D, names):
+    """The jaw as people drop it. A weight opens the mouth as far as before; brows and lids stay out of it."""
+    z = np.load(ava.CACHE / 'poses.npz')
+    v, k = z['vertices'], names.index('jaw_drop')
+    now = E[k] + D[k]
+    real = z['open'] * (now[UPPER_LIP, 1] - now[LOWER_LIP, 1])
+    where = ease(.285, .262, T[v, 1])[:, None]
+    D[k][v] = D[k][v] * (1 - where) + (real - E[k][v]) * where
+
+
+def still_chin(E, D, names, chin):
+    """Only the jaw moves the chin. People drop it a little in most faces, so every muscle learned to carry it along, and
+    together they pulled the chin back three times as far as a laugh does. What rides on the jaw follows it here too."""
+    k = names.index('jaw_drop')
+    jaw = (E[k] + D[k])[:, 1]
+    rides = np.clip(jaw / jaw[chin].mean(), 0, 1)
+    rides = (rides / rides[chin].mean())[:, None]
+    for j, n in enumerate(names):
+        if not n.startswith(('jaw_', 'chin_')):
+            D[j] -= rides * D[j][chin].mean(0)
+
+
 def pucker(m, T, E, names, sock):
     """Both halves of `lip_pucker` together are the real thing round the mouth. People often say «oo» in those frames, with
     the lips three millimetres apart. That belongs to the jaw, so `lips_toward` closes it again, without its pull inwards."""
@@ -59,8 +82,11 @@ def main():
     T, names = m['template_vertex_positions'].astype(np.float64), [str(n) for n in m['expression_names']]
     known = z['vertices']
     D = np.zeros((len(names), len(T), 3)); D[:, known] = z['mean'].reshape(len(names), -1, 3)
-    # Fades out towards the edge of the learned face and towards the eyelids
     skin = group(m, 'skin') & group(m, 'skin_exterior')
+    chin = skin & (np.abs(T[:, 0]) < .012) & (T[:, 1] > .196) & (T[:, 1] < .212) & (T[:, 2] > .10)
+    open_mouth(T, m['expression_basis'], D, names)
+    still_chin(m['expression_basis'], D, names, chin)
+    # Fades out towards the edge of the learned face and towards the eyelids
     beyond = np.flatnonzero(skin & ~np.isin(np.arange(len(T)), known))
     fade = np.clip(cKDTree(T[beyond]).query(T)[0] / .018, 0, 1)
     near = cKDTree(T[group(m, 'eyes')]).query(T)[0]
@@ -73,8 +99,7 @@ def main():
     fill_inside(m, T, D, group(m, 'mouth_sock') & hidden, 0, 'inside of the mouth:')
     nostril = hidden & (T[:, 1] > .2512) & (T[:, 1] < .29) & (np.abs(T[:, 0]) < .02) & (T[:, 2] > .09) & ~group(m, 'mouth_sock')
     fill_inside(m, T, D, nostril, 1, 'nostrils:')
-    # The lower teeth go with the chin: people drop the jaw a little in many faces
-    chin = skin & (np.abs(T[:, 0]) < .012) & (T[:, 1] > .196) & (T[:, 1] < .212) & (T[:, 2] > .10)
+    # The lower teeth go with the chin
     low = group(m, 'lower_teeth_and_gums') | group(m, 'tongue')
     drop = D[:, chin].mean(1)
     drop[np.linalg.norm(drop, axis=1) < 2e-4] = 0

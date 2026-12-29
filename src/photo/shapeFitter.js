@@ -22,7 +22,7 @@ const REST_SHAPES = [
   ['brow_lowerer_l', 0.3], ['brow_lowerer_r', 0.3],
   ['inner_brow_raiser_l', 0.3], ['inner_brow_raiser_r', 0.3],
   ['outer_brow_raiser_l', 0.3], ['outer_brow_raiser_r', 0.3],
-  ['jaw_drop', 0.25],
+  ['jaw_drop', 0.4],
   ['lip_corner_puller_l', 0.3], ['lip_corner_puller_r', 0.3],
   ['lip_corner_depressor_l', 0.3], ['lip_corner_depressor_r', 0.3],
   ['lip_stretcher_l', 0.2], ['lip_stretcher_r', 0.2],

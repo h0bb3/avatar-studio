@@ -64,10 +64,11 @@ def fill_inside(m, T, fields, inside, rings, what):
 UPPER, LOWER = [12279, 12276, 12272, 12285, 12282], [12280, 12271, 12284, 12270]
 ALONG = .6      # how far the teeth follow the lips: 0 lets them through thin lips, 1 through the chin below full ones
 STEP = 7.0      # mm of lip height for one step of the slider on ordinary lips
-REACH = 2.5, 3  # mm: so fast the steps shrink towards thin and towards full, or people pass what anybody has
+REACH = 2.5, 6.5  # mm: so fast the steps shrink towards thin and towards full, or people pass what anybody has
 SOFT = .004
 FAR = 2.0       # how firmly the rest of the head stays, against 14 round the mouth
 PRESSED = 80    # percent of the thin-lipped to leave out
+HELD_IN = 70    # and of the full-lipped
 
 
 def lip_curve(m, T):
@@ -82,7 +83,11 @@ def lip_curve(m, T):
     # fifth whose lips lie furthest out for their height counts
     out = X[:, UPPER[2:] + LOWER[:3], 2].mean(1) - (X[:, 12291, 2] + X[:, 12263, 2]) / 2
     out -= A @ np.linalg.lstsq(A, out, rcond=None)[0]
-    use = (d > 0) | (out > np.percentile(out[d < 0], PRESSED))
+    # And above it many hold the lower lip in against the teeth: those count whose lower lip rolls out most
+    roll = X[:, LOWER[0], 2] + X[:, LOWER[1], 2] - 2 * X[:, 12266, 2] + (X[:, LOWER[0], 2] - X[:, LOWER[-1], 2])
+    roll -= A @ np.linalg.lstsq(A, roll, rcond=None)[0]
+    use = np.where(d > 0, roll > np.percentile(roll[d > 0], HELD_IN), out > np.percentile(out[d < 0], PRESSED))
+    print('learned from', int((use & (d < 0)).sum()), 'thinner and', int((use & (d > 0)).sum()), 'fuller mouths')
     rise, bend = np.linalg.lstsq(A[use], X[use].reshape(use.sum(), -1), rcond=None)[0][1:].reshape(2, -1, 3)
     # What the whole lower face does along with it belongs to other sliders
     far = np.hypot(T[:, 0] / 1.3, T[:, 1] - .233)

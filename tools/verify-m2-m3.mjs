@@ -555,7 +555,7 @@ async function run() {
         { name: 'mirrorPatch', x: 203, y: 270 },
         { name: 'outerCheekL', x: 160, y: 296 },
         { name: 'outerCheekR', x: 320, y: 296 },
-        { name: 'chin', x: 244, y: 400 },
+        { name: 'chin', x: 244, y: 430 }, // on the chin itself: thirty pixels higher lies the shadow of the lower lip
         { name: 'forehead', x: 244, y: 150 },
       ];
       async function sample6Patches() {

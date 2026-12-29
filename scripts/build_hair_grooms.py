@@ -238,7 +238,7 @@ def noise3(p, freq, seed):
 STEPS = 64
 
 
-def grow(f, fs, root, nrm, length, comb, rise, lam, lay, lift, stiff=0.35, hug=0.5, gravity=None, face_guard=0.0, free_y=None, h0=0.0008):
+def grow(f, fs, root, nrm, length, comb, rise, lam, lay, lift, stiff=0.35, hug=0.5, gravity=None, face_guard=0.0, free_y=None, h0=0.0008, body=None):
     """
     Integrate strands from the scalp.
       comb(p, u)  desired direction (need not be tangent)
@@ -247,6 +247,7 @@ def grow(f, fs, root, nrm, length, comb, rise, lam, lay, lift, stiff=0.35, hug=0
       lift        starting angle off the scalp (0 lies flat, 1 straight out)
       hug         how hard strands above their offset are pulled back to it
       free_y      below this height nothing pulls inwards: the hair hangs
+      body(p)     how thick the hair is at a place, times rise
     """
     n = len(root)
     p = root + nrm * h0
@@ -265,7 +266,8 @@ def grow(f, fs, root, nrm, length, comb, rise, lam, lay, lift, stiff=0.35, hug=0
         g = fs.grad(p)
         d = f.val(p)
         s = s + length / STEPS
-        target = h0 + rise * (1 - np.exp(-s / lam)) * (0.35 + 0.65 * lay) + 0.0012 * lay
+        thick = rise if body is None else rise * body(p)
+        target = h0 + thick * (1 - np.exp(-s / lam)) * (0.35 + 0.65 * lay) + 0.0012 * lay
         # Remove the part of the wish that goes into the body, keep strands gliding along it
         into = np.minimum((want * g).sum(-1, keepdims=True), 0)
         near = smoothstep(0.012, 0.0, d - target)[:, None]
@@ -306,7 +308,7 @@ def stray(P):
     face = (z > 0.088) & (ax < 0.058) & (y < 0.343) & (y > 0.17)
     throat = (y < 0.205) & (ax < 0.046) & (z > 0.0)
     # Locks that slip out over the forehead below the hairline
-    brow = (inside(P) < -0.0035) & (z > 0.062) & (y > 0.325)
+    brow = (inside(P) < -0.0022) & (z > 0.062) & (y > 0.325)
     return (face | throat | brow).any(1)
 
 
@@ -481,7 +483,7 @@ def crown_patch(gr, seed, at, way, length, k, rise, reach=0.019):
     i = poisson(gr.p, 150, rng, weight=(np.linalg.norm(gr.p - at, axis=1) < reach) * 1.0)
     m = len(i)
     P = grow(gr.f, gr.fs, gr.p[i], gr.n[i], length * rng.uniform(0.7, 1.1, m), lambda q, u: way + noise3(q, 20, seed) * 0.22,
-             np.full(m, rise), 0.016, rng.uniform(0.2, 0.9, m), np.full(m, 0.16), stiff=0.14, hug=0.5)
+             np.full(m, rise), 0.016, rng.uniform(0.2, 0.9, m), np.full(m, 0.08), stiff=0.14, hug=0.5)
     return dict(P=resample(P, k), width=card_width(k, rng.uniform(0.0045, 0.0072, m), root=0.3, tip=0.4), tile=pick_tiles(rng, m, MIXED), root=i, roll=0.25)
 
 
@@ -562,8 +564,9 @@ def beard_field(p, kind):
     neck = smoothstep(0, 0.015, y + 2 * wob - low)
     chin = smoothstep(0.2305, 0.2255, y + 0.30 * np.maximum(x - 0.012, 0)) * (z > 0.03)
     soul = smoothstep(0.0075, 0.0035, x) * smoothstep(0.234, 0.231, y) * (z > 0.10)
-    tache = smoothstep(0.0025, 0.0055, y - np.interp(x, [0, 0.008, 0.018, 0.027, 0.034], [0.2400, 0.2415, 0.2390, 0.2320, 0.2250])) \
-        * smoothstep(0.0, 0.004, np.interp(x, [0, 0.010, 0.020, 0.030, 0.036], [0.2605, 0.2615, 0.2575, 0.2480, 0.2380]) - y) * smoothstep(0.036, 0.029, x) * (z > 0.09)
+    # The moustache ends on the lip, below the turn to the nose
+    tache = smoothstep(-0.001, 0.002, y - np.interp(x, [0, 0.008, 0.018, 0.027, 0.034], [0.2400, 0.2415, 0.2390, 0.2320, 0.2250])) \
+        * smoothstep(0.0, 0.003, np.interp(x, [0, 0.008, 0.014, 0.020, 0.029, 0.036], [0.2535, 0.2550, 0.2546, 0.2550, 0.2475, 0.2380]) - y) * smoothstep(0.036, 0.029, x) * (z > 0.09)
     tache = tache * lerp(0.55, 1, smoothstep(0.0, 0.005, x))
     around = smoothstep(0.036, 0.028, x)
     if kind == "mustache":
@@ -588,17 +591,23 @@ def beard_skin(gr, kind, stubble=False):
     p = (v[t[idx]] * w[..., None]).sum(1)
     dens, tache = beard_field(p, kind)
     lips = LIPS(p)
+    up = unit((vn[t[idx]] * w[..., None]).sum(1))[:, 1]
     if stubble:  # right down to the red of the lip, but not into the nostrils
         x, y = np.abs(p[:, 0]), p[:, 1]
         dens = np.maximum(dens, 0.8 * smoothstep(0.034, 0.026, x) * smoothstep(0.236, 0.240, y + 0.08 * x) * (y < 0.250) * (p[:, 2] > 0.09))
-        up = unit((vn[t[idx]] * w[..., None]).sum(1))[:, 1]
-        dens = dens * ~((y > 0.249) & (up < -0.45))
+    dens = dens * lerp(1, smoothstep(-0.40, -0.10, up), (p[:, 1] > 0.247) * 1.0)  # nor on the underside of the nose
+    # Clear of the red of the lips, and more so at the corners of the mouth, where they fold
+    red = p[lips > 0.5]
+    corner = red[np.argmax(np.abs(red[:, 0]))]
+    dens = dens * smoothstep(*((0.0004, 0.0012) if stubble else (0.0008, 0.0026)), cKDTree(red).query(p)[0])
+    dens = dens * smoothstep(*((0.0020, 0.0045) if stubble else (0.0035, 0.0070)), np.hypot(np.abs(p[:, 0]) - abs(corner[0]), p[:, 1] - corner[1]))
     dens = dens * (1 - lips) * ~((np.abs(p[:, 0]) > 0.0735) & (p[:, 1] > 0.232))  # not on the ears
     ok = dens > 0.02
     g = object.__new__(Groomer)
     g.__dict__.update(gr.__dict__)
     g.p, g.n, g.vi = p[ok], unit((vn[t[idx]] * w[..., None]).sum(1))[ok], t[idx, np.argmax(w, 1)][ok]
     g.ins = dens[ok] * 0.014
+    g.red, g.red_n = cKDTree(red), unit((vn[t[idx]] * w[..., None]).sum(1))[lips > 0.5]
     return g, tache[ok], dens.sum() / (beard_field(p, 'full')[0] * (1 - lips)).sum()
 
 
@@ -652,10 +661,26 @@ def style_beard(gr, kind, layers, length, chin_length, curl, rise):
 
         P = grow(gr.f, gr.fs, q0, g.n[i], L, comb, rise * lerp(0.6, 1.2, chin) * np.where(tm, 0.6, 1), 0.007, rng.uniform(*lay, m),
                  rng.uniform(0.22, 0.55, m), stiff=0.12, hug=0.15)
-        P = push_out(P, gr.f, gr.fs, 0.0005)
+        P, whole = trim_at_lips(push_out(P, gr.f, gr.fs, 0.0005), g.red, g.red_n)
+        P, i, chin, m = P[whole], i[whole], chin[whole], int(whole.sum())
         width = card_width(k, rng.uniform(*wid, m) * lerp(0.6, 1, g.ins[i] / 0.014), root=0.7, tip=0.7)
         out.append(dict(P=resample(P, k), width=width, tile=pick_tiles(rng, m, probs), vi=g.vi[i], root=i, roll=0.5))
     return out
+
+
+def trim_at_lips(P, red, normals, gap=0.0026):
+    """Beard hairs are cut where they would lie on the lips or hang in front of them; those with too little left are dropped."""
+    far, j = red.query(P)
+    off = P - red.data[j]
+    aside = np.linalg.norm(off - normals[j] * (off * normals[j]).sum(-1, keepdims=True), axis=-1)
+    on = (far < gap) | ((far < 0.012) & (aside < 0.0022))
+    last = P.shape[1] - 1
+    cut = np.where(on.any(1), np.argmax(on, 1) - 1, last)  # the last point that is clear
+    P = P.copy()
+    for i in np.flatnonzero((cut < last) & (cut > 0)):
+        u = np.linspace(0, cut[i], P.shape[1])
+        P[i] = np.stack([np.interp(u, np.arange(P.shape[1]), P[i, :, a]) for a in range(3)], -1)
+    return P, cut > 0.25 * last
 
 
 def beard_roots(g, count, rng):
@@ -878,8 +903,12 @@ def style_sidePart(gr):
 
 def long_style(gr, *, seed, part_x, part_bend, layers, ylen, rise, wave=None, clumps=170, k=14, curl_under=0.0,
                sweep=0.80, guard=1.0, tip=0.45, free_y=0.315, clump_amt=(0.35, 0.8), noise=0.10,
-               drape=0.0, split=84, inward=0.22):
-    """Hair that is parted, falls over the ears and hangs: bob, wavy, long."""
+               drape=0.0, split=84, inward=0.22, side=0.5):
+    """Hair that is parted, falls over the ears and hangs: bob, wavy, long.
+
+    It is thickest over the crown (rise) and thins to `side` of that at the temples. As thick there as on
+    top, or flat along the parting, it makes the head look square.
+    """
     out = []
 
     def line(q):
@@ -888,15 +917,20 @@ def long_style(gr, *, seed, part_x, part_bend, layers, ylen, rise, wave=None, cl
         return part_x + part_bend * np.sin(z * 45) + 0.0011 * np.sin(z * 210 + seed) + 0.0006 * np.sin(z * 520 + 2 * seed)
 
     def part_side(q):
-        return np.tanh((q[:, 0] - line(q)) / lerp(0.0014, 0.032, smoothstep(0.000, -0.046, q[:, 2])))
+        return np.tanh((q[:, 0] - line(q)) / lerp(0.0014, 0.045, smoothstep(0.056, 0.016, q[:, 2])))
 
+    # The parting ends before the crown, where hair falls back over it: open all the way it cuts the head in two
     def off_part(q, gap):
         # No roots on the line itself: locks from both sides would close it like a zip
         d = np.abs(q[:, 0] - line(q))
-        return ((d > gap * smoothstep(-0.040, 0.0, q[:, 2])) | (q[:, 1] < 0.355)) * 1.0
+        return ((d > gap * smoothstep(0.022, 0.050, q[:, 2])) | (q[:, 1] < 0.355)) * 1.0
+
+    def where_it_parts(q):
+        # Above the ear some falls forward and some back: more grows there, or the scalp shows in a stripe
+        return 0.55 + 0.45 * np.exp(-(((q[:, 2] - 0.022) / 0.024) ** 2))
 
     def at_part(q):
-        return off_part(q, 0.0006) * (np.abs(q[:, 0] - line(q)) < 0.0075) * (q[:, 1] > 0.355) * (q[:, 2] > -0.045) * 1.0
+        return off_part(q, 0.0006) * (np.abs(q[:, 0] - line(q)) < 0.0075) * (q[:, 1] > 0.355) * smoothstep(0.034, 0.048, q[:, 2])
 
     def at_edge(q):
         # Closest to the line, or its edge is ragged
@@ -905,8 +939,23 @@ def long_style(gr, *, seed, part_x, part_bend, layers, ylen, rise, wave=None, cl
     # A close row of roots along the parting, and short ones below: a long lock is bare for its first centimetre
     layers = layers + [(1700, 0.0, 0.7, [1, 1, 1, 0, 0, 0, 0, 0], (0.0028, 0.0046)), (1700, 0.0, 0.35, [1, 1, 1, 0, 0, 0, 0, 0], (0.0026, 0.0040))]
 
+    def body(q):
+        # and thinner at the forehead than over the crown, which then closes the outline behind the parting
+        top = np.clip((q[:, 1] - 0.330) / 0.076, 0, 1) ** 1.8
+        crown = 0.92 + 0.36 * np.exp(-((q[:, 0] / 0.036) ** 2))
+        # Where the parting ends it rises slowly, or a tuft stands there
+        off = smoothstep(0.004, 0.030, np.abs(q[:, 0] - line(q)))
+        low = np.clip((q[:, 2] - lerp(-0.034, 0.006, off)) / lerp(0.056, 0.052, off), 0, 1)
+        return lerp(side, lerp(crown, lerp(0.16, 0.28, off), low * low * (3 - 2 * low)), top)
+
+    def lay_down(P):
+        # Nothing stands out of the crown
+        q = P.reshape(-1, 3)
+        over = np.maximum(gr.f.val(q) - (0.0010 + 0.92 * rise * body(q)), 0) * smoothstep(0.375, 0.390, q[:, 1])
+        return smooth_path((q - gr.fs.grad(q) * over[:, None]).reshape(P.shape), 6)
+
     for li, (cnt, lay_lo, lay_hi, probs, wid) in enumerate(layers):
-        i, rng = gr.roots(cnt, seed + li, where=at_edge if li == len(layers) - 1 else at_part if li == len(layers) - 2 else lambda q: off_part(q, 0.0032))
+        i, rng = gr.roots(cnt, seed + li, where=at_edge if li == len(layers) - 1 else at_part if li == len(layers) - 2 else lambda q: off_part(q, 0.0032) * where_it_parts(q))
         p, n = gr.p[i], gr.n[i]
         top, _ = region(p)
         m = len(i)
@@ -931,19 +980,21 @@ def long_style(gr, *, seed, part_x, part_bend, layers, ylen, rise, wave=None, cl
         def comb(q, u):
             tp = smoothstep(0.340, 0.392, q[:, 1])
             fr = smoothstep(0.02, 0.09, q[:, 2])
-            bk = smoothstep(0.0, -0.05, q[:, 2])
+            bk = lerp(smoothstep(0.0, -0.05, q[:, 2]), smoothstep(0.040, -0.035, q[:, 2]), 0.4 + 0.6 * tp)
             up = smoothstep(0.30, 0.34, q[:, 1])
             low = smoothstep(0.275, 0.200, q[:, 1])
+            mid = smoothstep(0.045, 0.015, np.abs(q[:, 0]))
             # Over the forehead: sideways along the hairline until it is past the temple
             brow = fr * smoothstep(0.072, 0.050, np.abs(q[:, 0])) * smoothstep(0.325, 0.345, q[:, 1])
             d = v3(side0 * (1.15 * np.maximum(tp, brow) + 0.10) * (1 - 0.65 * bk),
                    (-0.55 - 1.2 * (1 - tp) - 0.9 * bk) * (1 - 0.62 * brow),
-                   -(sweep * fr * up) - 0.45 * bk * tp + fore * low)
+                   -(sweep * fr * up) - np.maximum((0.45 + 0.95 * mid) * bk, 1.4 * (1 - np.abs(side0)) ** 2) * tp + fore * low)
             d[:, 0] -= np.sign(q[:, 0]) * inward * low * smoothstep(0.050, 0.075, np.abs(q[:, 0]))
             return unit(d) + noise3(q, 9, seed + 7) * noise * (0.4 + 0.6 * u[:, None])
 
-        lift = 0.10 + 0.24 * top + rng.uniform(-0.03, 0.05, m)
-        P = grow(gr.f, gr.fs, p, n, L, comb, np.full(m, rise), 0.045, lay, lift, stiff=0.16, hug=0.55,
+        # Off the parting it stands up within a centimetre; short pieces there stay low
+        lift = (0.10 if short else 0.06 + 0.42 * top * smoothstep(0.4, 0.9, np.abs(side0))) + rng.uniform(-0.03, 0.05, m)
+        P = grow(gr.f, gr.fs, p, n, L, comb, np.full(m, rise * (0.4 if short else 1)), lerp(0.020, 0.012, smoothstep(0.3, 0.8, np.abs(side0))), lay, lift, body=body, stiff=0.16, hug=0.55,
                  gravity=lambda q, s, u: 0.9 * smoothstep(0.34, 0.30, q[:, 1]), face_guard=guard, free_y=free_y)
         P = smooth_path(P, 30)
         key = p + side0[:, None] * np.array([0.05, 0, 0])
@@ -967,13 +1018,14 @@ def long_style(gr, *, seed, part_x, part_bend, layers, ylen, rise, wave=None, cl
         P = P + noise3(P, 13, seed + li + 60) * (0.0018 * smoothstep(0.02, 0.16, s))[..., None]
         P = guard_face(P, 1.0) if guard else P
         P = push_out(P, gr.f, gr.fs, 0.0010 + 0.0014 * rng.random((m, 1)) * smoothstep(0, 0.02, s))
+        P = lay_down(P)
         wd, tile = soften_edge(gr, i, rng, card_width(k, rng.uniform(*wid, m), tip=tip), pick_tiles(rng, m, probs), reach=0.008 if parting else 0.021)
         # Nor may a single lock stand up out of the parting
-        over_part = (np.abs(P[..., 0] - part_x) < 0.016) & (P[..., 1] > 0.39) & (gr.f.val(P.reshape(-1, 3)).reshape(P.shape[:2]) > 0.0068)
+        over_part = (np.abs(P[..., 0] - part_x) < 0.016) & (P[..., 1] > 0.39) & (P[..., 2] > 0.040) & (gr.f.val(P.reshape(-1, 3)).reshape(P.shape[:2]) > 0.0050 + 0.9 * np.abs(P[..., 0] - part_x))
         # nor run along it
         D, mid = np.diff(P, axis=1), (P[:, 1:] + P[:, :-1]) / 2
         step = np.linalg.norm(D, axis=-1)
-        along = (np.abs(mid[..., 0] - part_x) < 0.028) & (mid[..., 1] > 0.385) & (mid[..., 2] > 0) & (np.abs(D[..., 0]) < 0.6 * step)
+        along = (np.abs(mid[..., 0] - part_x) < 0.028) & (mid[..., 1] > 0.385) & (mid[..., 2] > 0.040) & (np.abs(D[..., 0]) < 0.6 * step)
         ok = ~stray(P) & ~over_part.any(1) & ((step * along).sum(1) < 0.012)
         out.append(dict(P=resample(smooth_path(P, 4), k)[ok], width=wd[ok], tile=tile[ok], root=i[ok], roll=0.28))
 
@@ -991,7 +1043,8 @@ def long_style(gr, *, seed, part_x, part_bend, layers, ylen, rise, wave=None, cl
     own = rng.normal(0, 0.22, (m, 3))
     P = grow(gr.f, gr.fs, gr.p[i], gr.n[i], rng.uniform(0.010, 0.024, m), lambda q, u: v3(way * 1.0, -0.15, -0.35) + own, np.full(m, 0.0016), 0.008, rng.random(m), rng.uniform(0.02, 0.10, m), stiff=0.15, hug=0.5)
     out.append(dict(P=resample(push_out(P, gr.f, gr.fs, 0.0008), k), width=card_width(k, rng.uniform(0.0008, 0.0017, m), root=1, tip=0.6), tile=np.full(m, 6), root=i, roll=0.2))
-    out.append(crown_patch(gr, seed + 9, np.array([part_x * 0.6, 0.40, -0.032]), np.array([0.0, -0.4, -1.0]), 0.075, k, 0.0050, reach=0.014))
+    patch = crown_patch(gr, seed + 9, np.array([part_x * 0.6, 0.406, -0.004]), np.array([0.0, -0.4, -1.0]), 0.095, k, 0.75 * rise, reach=0.024)
+    out.append(patch | dict(P=lay_down(patch['P'])))
     return out
 
 
@@ -1000,9 +1053,9 @@ def style_classicBob(gr):
         # Even line at the jaw, a touch longer in front
         return 0.196 - 0.010 * smoothstep(-0.02, 0.08, p[:, 2]) + rng.normal(0, 0.0022, m) + 0.010 * (rng.random(m) < 0.12) * rng.random(m)
 
-    return long_style(gr, seed=71, part_x=0.022, part_bend=0.0015, ylen=ylen, rise=0.0135, curl_under=0.010, k=12, tip=0.62,
+    return long_style(gr, seed=71, part_x=0.022, part_bend=0.0015, ylen=ylen, rise=0.0190, side=0.50, curl_under=0.010, k=12, tip=0.62,
                       clump_amt=(0.15, 0.55), noise=0.05, clumps=210,
-                      layers=[(1300, 0.0, 0.5, DENSE, (0.0085, 0.0115)), (1500, 0.4, 1.0, MIXED, (0.0055, 0.0085)),
+                      layers=[(1700, 0.0, 0.5, DENSE, (0.0085, 0.0115)), (1500, 0.4, 1.0, MIXED, (0.0055, 0.0085)),
                               (420, 0.7, 1.15, AIRY, (0.0030, 0.0050))])
 
 
@@ -1010,9 +1063,9 @@ def style_mediumWavy(gr):
     def ylen(p, rng, m):
         return 0.142 + 0.030 * rng.random(m) ** 2 + 0.014 * smoothstep(0.03, 0.10, p[:, 2]) * rng.random(m)
 
-    return long_style(gr, seed=81, part_x=0.010, part_bend=0.0030, ylen=ylen, rise=0.0165, wave=(0.0105, 0.078, 0.050), k=20, inward=0.30,
+    return long_style(gr, seed=81, part_x=0.010, part_bend=0.0030, ylen=ylen, rise=0.0230, side=0.45, wave=(0.0105, 0.078, 0.050), k=20, inward=0.30,
                       clumps=95, clump_amt=(0.50, 0.90), layers=[
-                          (1200, 0.0, 0.5, DENSE, (0.0085, 0.0115)), (1500, 0.4, 1.0, MIXED, (0.0055, 0.0085)),
+                          (1600, 0.0, 0.5, DENSE, (0.0085, 0.0115)), (1500, 0.4, 1.0, MIXED, (0.0055, 0.0085)),
                           (480, 0.6, 1.0, AIRY, (0.0028, 0.0048))])
 
 
@@ -1023,9 +1076,9 @@ def style_longLayered(gr):
         base = 0.076 + 0.045 * rng.random(m) ** 2.2
         return lerp(base, 0.082 + 0.085 * rng.random(m) ** 1.4, fr * 0.8)
 
-    return long_style(gr, seed=91, part_x=-0.004, part_bend=0.0020, ylen=ylen, rise=0.0150, wave=(0.0045, 0.120, 0.110), k=18, drape=1.0, inward=0.50,
+    return long_style(gr, seed=91, part_x=-0.004, part_bend=0.0020, ylen=ylen, rise=0.0225, side=0.42, wave=(0.0045, 0.120, 0.110), k=18, drape=1.0, inward=0.50,
                       clumps=150, clump_amt=(0.35, 0.85), tip=0.36, layers=[
-                          (1300, 0.0, 0.5, DENSE, (0.0088, 0.0120)), (1700, 0.4, 1.0, MIXED, (0.0056, 0.0088)),
+                          (1700, 0.0, 0.5, DENSE, (0.0088, 0.0120)), (1700, 0.4, 1.0, MIXED, (0.0056, 0.0088)),
                           (520, 0.6, 1.0, AIRY, (0.0028, 0.0048))])
 
 
