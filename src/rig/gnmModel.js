@@ -752,31 +752,48 @@ export async function loadGnmModel(textures, onProgress) {
   const lipCorner = Array.from(lipOver, (_, c) => smoothstep(0, 3, Math.min(c, LIP_COLS - 1 - c)));
   const lipNear = partMeta.skin.geom.getAttribute('aLipNear');
   for (let i = 0; i < lipNear.count; i++) lipNear.array[i * 2] = 9;   // all other skin is far from that line
+  const lipPoints = Int32Array.from(lipRows.flat(2).flatMap((v) => [v * 3, v * 3 + 1, v * 3 + 2]));
+  const lipWas = new Float32Array(lipPoints.length).fill(NaN);
   const lipDrawn = new Map();
   partMeta.skin.renderToOrig.forEach((o, i) => { if (!lipDrawn.has(o)) lipDrawn.set(o, []); lipDrawn.get(o).push(i); });
 
+  // The triangles of each lip as they are drawn (three points and the columns they span): a quad cut the other
+  // way lies up to a tenth of a millimetre elsewhere
+  const lipTris = lipRows.map((rows) => {
+    const column = new Map();
+    rows.forEach((row) => row.forEach((v, c) => column.set(v, c)));
+    const { indices, renderToOrig } = partMeta.skin;
+    const seen = new Set();
+    const out = [];
+    for (let t = 0; t < indices.length; t += 3) {
+      const v = [renderToOrig[indices[t]], renderToOrig[indices[t + 1]], renderToOrig[indices[t + 2]]];
+      const key = [...v].sort((x, y) => x - y).join();
+      if (!v.every((o) => column.has(o)) || seen.has(key)) continue;
+      seen.add(key);
+      const cols = v.map((o) => column.get(o));
+      out.push(v[0] * 3, v[1] * 3, v[2] * 3, Math.min(...cols), Math.max(...cols));
+    }
+    return Int32Array.from(out);
+  });
+
   /** How far the point at row r, column c of one lip is from the other lip, straight up or down; below 0 inside it. */
   function lipGap(p, lip, r, c) {
-    const rows = lipRows[1 - lip];
+    const tris = lipTris[1 - lip];
     const at = lipRows[lip][r][c] * 3;
     const x = p[at], z = p[at + 2];
     let gap = null;
-    for (let q = 0; q + 1 < rows.length; q++) {
-      for (let k = Math.max(0, c - 4); k < Math.min(LIP_COLS - 1, c + 4); k++) {
-        const quad = [rows[q][k], rows[q][k + 1], rows[q + 1][k + 1], rows[q + 1][k]];
-        for (const [i, j, l] of [[0, 1, 2], [0, 2, 3]]) {
-          const a = quad[i] * 3, b = quad[j] * 3, d = quad[l] * 3;
-          const abx = p[b] - p[a], abz = p[b + 2] - p[a + 2], adx = p[d] - p[a], adz = p[d + 2] - p[a + 2];
-          const area = abx * adz - adx * abz;
-          if (Math.abs(area) < 1e-12) continue;
-          const u = ((x - p[a]) * adz - adx * (z - p[a + 2])) / area;
-          const v = (abx * (z - p[a + 2]) - (x - p[a]) * abz) / area;
-          if (u < 0 || v < 0 || u + v > 1) continue;
-          const y = p[a + 1] + u * (p[b + 1] - p[a + 1]) + v * (p[d + 1] - p[a + 1]);
-          const g = lip === 0 ? p[at + 1] - y : y - p[at + 1];
-          if (gap === null || g < gap) gap = g;
-        }
-      }
+    for (let t = 0; t < tris.length; t += 5) {
+      if (tris[t + 4] < c - 4 || tris[t + 3] > c + 4) continue;
+      const a = tris[t], b = tris[t + 1], d = tris[t + 2];
+      const abx = p[b] - p[a], abz = p[b + 2] - p[a + 2], adx = p[d] - p[a], adz = p[d + 2] - p[a + 2];
+      const area = abx * adz - adx * abz;
+      if (Math.abs(area) < 1e-12) continue;
+      const u = ((x - p[a]) * adz - adx * (z - p[a + 2])) / area;
+      const v = (abx * (z - p[a + 2]) - (x - p[a]) * abz) / area;
+      if (u < 0 || v < 0 || u + v > 1) continue;
+      const y = p[a + 1] + u * (p[b + 1] - p[a + 1]) + v * (p[d + 1] - p[a + 1]);
+      const g = lip === 0 ? p[at + 1] - y : y - p[at + 1];
+      if (gap === null || g < gap) gap = g;
     }
     return gap;
   }
@@ -814,6 +831,13 @@ export async function loadGnmModel(textures, onProgress) {
    */
   function shadeLips() {
     const p = canonicalExpr;
+    // A blink or a look moves no lip
+    let moved = false;
+    for (let i = 0; i < lipPoints.length; i++) {
+      const v = p[lipPoints[i]];
+      if (lipWas[i] !== v) { lipWas[i] = v; moved = true; }
+    }
+    if (!moved) return;
     const gaps = [0, 0, 0, 0, 0], along = [0, 0, 0, 0, 0];
     for (let lip = 0; lip < 2; lip++) {
       const rows = lipRows[lip];
@@ -822,7 +846,10 @@ export async function loadGnmModel(textures, onProgress) {
         for (let r = 0; r < rows.length; r++) {
           gaps[r] = lipGap(p, lip, r, c) ?? 0.004;
           least = Math.min(least, gaps[r]);
-          if (r) along[r] = along[r - 1] + Math.hypot(...[0, 1, 2].map((a) => p[rows[r][c] * 3 + a] - p[rows[r - 1][c] * 3 + a]));
+          if (r) {
+            const a = rows[r][c] * 3, b = rows[r - 1][c] * 3;
+            along[r] = along[r - 1] + Math.hypot(p[a] - p[b], p[a + 1] - p[b + 1], p[a + 2] - p[b + 2]);
+          }
         }
         // The line: coming from outside, where the other lip is first as near as it gets
         const level = Math.max(least, 0) + 0.00015;
@@ -1625,6 +1652,7 @@ export async function loadGnmModel(textures, onProgress) {
       const pm = partMeta[partName];
       const cloneGeom = srcGeom.clone();
       cloneGeom.deleteAttribute('aRestPos');
+      cloneGeom.deleteAttribute('aLipNear');
       tempGeometries.push(cloneGeom);
       if (!pm) return { geom: cloneGeom, dict: null, influences: null };
 

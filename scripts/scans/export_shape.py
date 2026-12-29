@@ -108,6 +108,7 @@ def lip_rows(m, T):
         while (red & ~done).any():
             hit = done[e]
             row = np.unique(np.r_[e[hit[:, 0], 1], e[hit[:, 1], 0]]); row = row[red[row] & ~done[row]]
+            assert len(row), f'the red of the {lip} lip is not in one piece'
             rows[lip].append([int(v) for v in row[np.argsort(T[row, 0])]]); done[row] = True
     assert {len(r) for r in rows['upper'] + rows['lower']} == {29} and len(rows['upper']) == len(rows['lower']) == 5
     return rows
