@@ -1,10 +1,11 @@
 /**
  * Avatar Studio — MCP Tool Runner
- * Executes the 15 MCP tools from src/api/schema.js against the live studio controller
+ * Executes the 16 MCP tools from src/api/schema.js against the live studio controller
  * with strict enum/key validation and compact GLB export metadata by default.
  */
 
 import { TOOLS } from './schema.js';
+import { findProblem } from './validate.js';
 
 const ANGLE_RAD_TO_DEG = 180 / Math.PI;
 // 23 MiB raw base64-encodes to ~30.7 MiB, safely under the 32 MB WS/HTTP relay envelope cap.
@@ -108,20 +109,7 @@ function normalizeStudioArgs(args = {}) {
   return out;
 }
 
-/** The relay does not enforce the schema, so check keys, types, ranges and colours here. */
-function checkAgainstSchema(tool, args) {
-  const { properties } = TOOLS.find((t) => t.name === tool).inputSchema;
-  for (const [key, value] of Object.entries(args)) {
-    const rule = properties[key];
-    if (!rule) return `Unknown ${tool} key "${key}".`;
-    if (rule.type === 'number' && !(Number.isFinite(value) && value >= rule.minimum && value <= rule.maximum)) {
-      return `"${key}" must be a number between ${rule.minimum} and ${rule.maximum}.`;
-    }
-    if (rule.type === 'string' && typeof value !== 'string') return `"${key}" must be a string.`;
-    if (/color$/i.test(key) && !/^#[0-9a-f]{6}$/i.test(value)) return `"${key}" must be a hex color like "#8a6a3a".`;
-  }
-  return null;
-}
+const schemaOf = (tool) => TOOLS.find((t) => t.name === tool).inputSchema;
 
 export function createToolRunner(studio) {
   return async function runTool(name, args = {}) {
@@ -158,6 +146,13 @@ export function createToolRunner(studio) {
           };
         }
 
+        case 'apply_recipe': {
+          const { ready, recipe } = await studio.applyRecipe(args.recipe);
+          if (!ready) return hairMissing();
+          studio.renderNow();
+          return { ok: true, result: { applied: recipe.name || null, recipe: studio.getRecipe() } };
+        }
+
         case 'set_identity': {
           const hasSliders = args.sliders && typeof args.sliders === 'object';
           const hasAsym = args.asymmetry && typeof args.asymmetry === 'object';
@@ -166,20 +161,20 @@ export function createToolRunner(studio) {
           }
           if (hasSliders || args.reset) {
             const defs = studio.getSliderDefs();
-            const validKeys = new Set(defs.map((s) => s.id));
+            const limits = new Map(defs.map((s) => [s.id, s]));
             const map = {};
             if (args.reset) {
               for (const s of defs) map[s.id] = s.default ?? 0;
             }
             for (const [k, v] of Object.entries(args.sliders || {})) {
-              if (!validKeys.has(k)) {
+              if (!limits.has(k)) {
                 return { ok: false, error: `Unknown identity slider "${k}".` };
               }
               const num = Number(v);
               if (!Number.isFinite(num)) {
                 return { ok: false, error: `Invalid numeric value for slider "${k}".` };
               }
-              map[k] = Math.max(-1, Math.min(1, num));
+              map[k] = Math.max(limits.get(k).min, Math.min(limits.get(k).max, num));
             }
             studio.setSemanticSliders(map);
           }
@@ -201,6 +196,10 @@ export function createToolRunner(studio) {
             if (!VALID_APPEARANCE_KEYS.has(k)) {
               return { ok: false, error: `Unknown appearance key "${k}".` };
             }
+          }
+          if (args.skinMarks !== undefined) {
+            const problem = findProblem(schemaOf('set_appearance').properties.skinMarks, args.skinMarks, 'skinMarks');
+            if (problem) return { ok: false, error: problem };
           }
           const normalized = normalizeAppearanceArgs(args);
           if (normalized.birthmark !== undefined && !VALID_BIRTHMARKS.has(normalized.birthmark)) {
@@ -245,12 +244,8 @@ export function createToolRunner(studio) {
         }
 
         case 'set_eyewear': {
-          const problem = checkAgainstSchema('set_eyewear', args);
+          const problem = findProblem(schemaOf('set_eyewear'), args); // the relay does not enforce the schema
           if (problem) return { ok: false, error: problem };
-          const styles = presetsInfo().eyewearStyles;
-          if (args.style !== undefined && !styles.includes(args.style)) {
-            return { ok: false, error: `Unknown eyewear style "${args.style}". Valid: ${styles.join(', ')}` };
-          }
           studio.setEyewear(args);
           studio.renderNow();
           return { ok: true, result: { eyewear: studio.getEyewearState() } };

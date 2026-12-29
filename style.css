@@ -542,7 +542,7 @@ summary:focus-visible {
 .section-subtitle {
   margin: 0;
   font-size: 11px;
-  color: var(--text-dim);
+  color: var(--text-muted);
 }
 
 .group-divider {
@@ -1103,6 +1103,11 @@ input[type="range"].studio-range::-moz-range-thumb {
   gap: 5px;
 }
 
+.saved-list--scroll {
+  max-height: 220px;
+  overflow-y: auto;
+}
+
 .saved-item {
   display: flex;
   align-items: center;
@@ -1542,5 +1547,17 @@ input[type="range"].studio-range::-moz-range-thumb {
 
   .swatch--ramp {
     height: 28px;
+  }
+}
+
+/* Fingers need more room than a pointer */
+@media (pointer: coarse), (max-width: 440px) {
+  .saved-item {
+    gap: 10px;
+  }
+
+  .saved-item .btn {
+    min-height: 36px;
+    padding-inline: 12px;
   }
 }

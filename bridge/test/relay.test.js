@@ -89,8 +89,8 @@ test('tab-relay.cjs has zero fs or child_process usage', () => {
   assert.doesNotMatch(RELAY_SRC, /child_process/);
 });
 
-test('schema defines 15 tools and bridge helpers follow security rules', () => {
-  assert.equal(TOOLS.length, 15);
+test('schema defines 16 tools and bridge helpers follow security rules', () => {
+  assert.equal(TOOLS.length, 16);
   const expectedNames = [
     'get_state',
     'list_presets',
@@ -107,6 +107,7 @@ test('schema defines 15 tools and bridge helpers follow security rules', () => {
     'set_studio',
     'render_image',
     'export_glb',
+    'apply_recipe',
   ];
   assert.deepEqual(
     TOOLS.map((t) => t.name),
@@ -185,15 +186,15 @@ test('avatar_status disconnected, connect, tools/list, JSON & PNG round-trip, di
         },
       });
 
-      // 3. Connected status & tools/list exposes avatar_status + all 15 tools
+      // 3. Connected status & tools/list exposes avatar_status + all 16 tools
       const statusConnected = await mcp.client.callTool({ name: 'avatar_status', arguments: {} });
       const parsedConnected = JSON.parse(statusConnected.content[0].text);
       assert.equal(parsedConnected.connected, true);
-      assert.equal(parsedConnected.tools, 16);
+      assert.equal(parsedConnected.tools, 17);
 
       const listAfter = await mcp.client.listTools();
       const names = listAfter.tools.map((t) => t.name);
-      assert.equal(names.length, 16);
+      assert.equal(names.length, 17);
       assert.equal(names[0], 'avatar_status');
       for (const tool of TOOLS) {
         assert.ok(names.includes(tool.name), `missing tool ${tool.name}`);

@@ -1,6 +1,6 @@
 /**
  * Avatar Studio — MCP Tool Schema
- * Defines the 15 browser-tab tools, read-only annotations, and client instructions
+ * Defines the 16 browser-tab tools, read-only annotations, and client instructions
  * advertised through the Avatar Studio MCP relay (bridge/tab-relay.cjs).
  */
 
@@ -10,6 +10,7 @@ export const INSTRUCTIONS = [
   'Avatar Studio is a photorealistic parametric 3D avatar bust studio running in the user\'s browser tab (Google GNM OpenXR Head v4).',
   'Use list_presets and get_state to inspect the current avatar before editing.',
   'Use apply_preset, set_identity, set_appearance, set_hair, set_eyewear, set_expressions, and set_studio to sculpt and style the bust.',
+  'get_state also gives the whole avatar as a "recipe". Keep it to return to that avatar later, or to start a variant: apply_recipe takes it back in one call.',
   'Use speak_text to preview lip-sync speech animation with bilabial closure.',
   'Face shape and skin are learned from scans of many real people, so every setting stays within how people look. Settings near 0 (or a control\'s usual value) are ordinary. Many extremes at once are not.',
   'To match a person in photos: upload_photos (front plus both sides at about 45 degrees is best), then fit_avatar_from_photos. It solves the head shape and the skin controls and leaves everything adjustable.',
@@ -96,6 +97,8 @@ const LIGHTING_PRESET_IDS = [
   'neutralFlat',
 ];
 
+const COLOR = { type: 'string', pattern: '^#[0-9a-fA-F]{6}$' };
+
 const sliderProps = Object.fromEntries(
   IDENTITY_SLIDERS.map((key) => [
     key,
@@ -114,7 +117,7 @@ export const TOOLS = [
   {
     name: 'get_state',
     description:
-      'Return the complete current Avatar Studio state: active preset, semantic identity sliders, skin/eye appearance, hair/brow/beard settings, active expressions, studio lighting/camera, mesh stats, and photo-fitting status.',
+      'Return the complete current Avatar Studio state: active preset, semantic identity sliders, skin/eye appearance, hair/brow/beard settings, active expressions, studio lighting/camera, mesh stats, and photo-fitting status. "recipe" holds the whole avatar in the form apply_recipe takes.',
     inputSchema: {
       type: 'object',
       properties: {},
@@ -286,13 +289,13 @@ export const TOOLS = [
       type: 'object',
       properties: {
         style: { type: 'string', enum: Object.keys(EYEWEAR_STYLES), description: 'Frame style ID; "none" removes the spectacles.' },
-        color: { type: 'string', description: 'Hex frame color (e.g. "#8a6a3a" for old gold, "#1c1a19" for black acetate).' },
+        color: { ...COLOR, description: 'Hex frame color (e.g. "#8a6a3a" for old gold, "#1c1a19" for black acetate).' },
         metalness: { type: 'number', minimum: 0, maximum: 1, description: '1 for metal wire, 0 for acetate.' },
         size: { type: 'number', minimum: 0.7, maximum: 1.3, description: 'Lens size multiplier.' },
         lensHeight: { type: 'number', minimum: 0.6, maximum: 1.5, description: 'Lens height multiplier; higher makes an oval rounder.' },
         thickness: { type: 'number', minimum: 0.5, maximum: 2.5, description: 'Frame thickness multiplier.' },
         height: { type: 'number', minimum: -1, maximum: 1, description: 'Moves the frame up or down the nose, in centimetres.' },
-        lensColor: { type: 'string', description: 'Hex lens tint.' },
+        lensColor: { ...COLOR, description: 'Hex lens tint.' },
         lensOpacity: { type: 'number', minimum: 0, maximum: 0.95, description: 'Lens tint strength; 0.06 is clear glass.' },
       },
       additionalProperties: false,
@@ -585,3 +588,97 @@ export const TOOLS = [
     },
   },
 ];
+
+export const RECIPE_FORMAT = 'avatar-studio-recipe';
+export const RECIPE_VERSION = 1;
+
+/** Longest name of an avatar. */
+export const RECIPE_NAME = 60;
+
+const NUMBER = (minimum, maximum) => ({ type: 'number', minimum, maximum });
+const SETTINGS = (properties) => ({ type: 'object', properties, additionalProperties: false });
+const LIST = (length, items) => ({ type: 'array', minItems: length, maxItems: length, items });
+
+/** The settings of a tool, without the explanations they have there and without second names for the same thing. */
+function settingsOf(tool, { skip = [], add = {} } = {}) {
+  const plain = (rule) => {
+    const { description, ...out } = rule;
+    if (out.items) out.items = plain(out.items);
+    if (out.properties) out.properties = named(out.properties);
+    return out;
+  };
+  const named = (props) => Object.fromEntries(Object.entries(props).map(([key, rule]) => [key, /color$/i.test(key) ? COLOR : plain(rule)]));
+  const props = { ...tool, ...add };
+  for (const key of skip) delete props[key];
+  return SETTINGS(named(props));
+}
+
+const toolProps = (name) => TOOLS.find((t) => t.name === name).inputSchema.properties;
+
+const RECIPE_PARTS = {
+  identity: settingsOf(toolProps('set_identity').sliders.properties),
+  identityDetail: LIST(64, NUMBER(-4, 4)),
+  asymmetry: settingsOf(toolProps('set_identity').asymmetry.properties),
+  appearance: settingsOf(toolProps('set_appearance'), {
+    skip: ['roughness', 'lipStrength', 'makeupEye', 'pedestalColor', 'browColor', 'eyeHue', 'irisDetail'],
+    add: {
+      skinRoughness: NUMBER(0, 1),
+      limbalRing: NUMBER(0, 1),
+      lipOpacity: NUMBER(0, 1),
+      blushColor: COLOR,
+      eyeshadow: NUMBER(0, 1),
+      eyeshadowColor: COLOR,
+      eyeliner: NUMBER(0, 1),
+      stubbleColor: COLOR,
+      collarColor: COLOR,
+    },
+  }),
+  hair: settingsOf(toolProps('set_hair'), { add: { browLine: LIST(8, LIST(3, NUMBER(-400, 400))) } }),
+  eyewear: settingsOf(toolProps('set_eyewear')),
+  studio: SETTINGS({
+    lightingPreset: { type: 'string', enum: LIGHTING_PRESET_IDS },
+    keyAzimuth: NUMBER(-180, 180),
+    keyElevation: NUMBER(-90, 90),
+    keyIntensity: NUMBER(0, 10),
+    fillIntensity: NUMBER(0, 10),
+    rimIntensity: NUMBER(0, 10),
+    envIntensity: NUMBER(0, 5),
+    exposure: NUMBER(0.25, 2.5),
+    backdropColor: COLOR,
+    backdropAccent: COLOR,
+  }),
+  headPose: SETTINGS({ yaw: NUMBER(-1, 1), pitch: NUMBER(-1, 1), roll: NUMBER(-1, 1) }),
+  gaze: SETTINGS({ x: NUMBER(-1, 1), y: NUMBER(-1, 1) }),
+};
+
+/** A whole avatar. The names of the expressions come from the head model. */
+export function recipeSchema(expressionNames) {
+  const weights = SETTINGS(Object.fromEntries(expressionNames.map((name) => [name, NUMBER(0, 1)])));
+  return {
+    ...SETTINGS({
+      format: { type: 'string', enum: [RECIPE_FORMAT] },
+      version: { type: 'integer', minimum: 1, maximum: RECIPE_VERSION },
+      name: { type: 'string', maxLength: RECIPE_NAME },
+      ...RECIPE_PARTS,
+      restingFace: weights,
+      expressions: weights,
+    }),
+    required: ['format', 'version'],
+  };
+}
+
+const WEIGHTS = { type: 'object', additionalProperties: NUMBER(0, 1) };
+TOOLS.push({
+  name: 'apply_recipe',
+  description:
+    'Load a whole avatar in one call: face, skin, hair, beard, glasses, light and expression. Takes the "recipe" from get_state, or the content of a file from Export JSON. It replaces the present avatar, and whatever the recipe leaves out gets its usual value. A recipe with any unknown or impossible setting is refused and changes nothing. The settings mean the same as in the set_ tools; angles of the light are in degrees, of the head in radians.',
+  inputSchema: {
+    ...SETTINGS({
+      recipe: {
+        ...recipeSchema([]),
+        properties: { ...recipeSchema([]).properties, restingFace: WEIGHTS, expressions: WEIGHTS },
+      },
+    }),
+    required: ['recipe'],
+  },
+});

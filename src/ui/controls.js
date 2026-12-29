@@ -3,6 +3,8 @@
  * Clean MetaHuman Creator / CoreCAD style controls with live sync.
  */
 
+import { RECIPE_NAME } from '../api/schema.js';
+
 const FITZPATRICK_TONES = [
   { id: 'I', label: 'I', name: 'Fair Porcelain', value: 0.10, hex: '#f2d3be', undertone: 'cool' },
   { id: 'II', label: 'II', name: 'Light Ivory', value: 0.24, hex: '#e7c1a5', undertone: 'neutral' },
@@ -339,6 +341,7 @@ export function createStudioUI({
   eyewearStyles = {},
   lightingPresets = [],
   expressionStore,
+  recipeStore,
   initialState,
   callbacks,
 }) {
@@ -1606,9 +1609,112 @@ export function createStudioUI({
   // =========================================================================
   // TAB 6: STUDIO
   // =========================================================================
+  function buildRecipeSection(panel) {
+    const nameInput = el('input', { type: 'text', class: 'text-input', placeholder: 'Avatar name…', maxlength: RECIPE_NAME, 'aria-label': 'Avatar name' });
+    const list = el('div', { class: 'saved-list saved-list--scroll' });
+    const button = (label, onClick, cls = '') => el('button', { type: 'button', class: `btn btn--sm ${cls}`, onClick }, label);
+    const named = (action) => () => {
+      const name = nameInput.value.trim();
+      if (name) return action(name);
+      toast('Enter a name first', 'warn');
+      nameInput.focus();
+    };
+    // Whatever goes wrong is shown, and the avatar stays as it was
+    const guarded = (what, action) => async (...args) => {
+      try {
+        await action(...args);
+      } catch (err) {
+        toast(`${what} failed: ${err.message}`, 'error');
+      }
+    };
+    // What cannot be undone takes two taps: the first turns the button into a question
+    const askFirst = (btn, question, action) => {
+      if (btn.dataset.label) {
+        reset(btn);
+        action();
+        return;
+      }
+      btn.dataset.label = btn.textContent;
+      btn.textContent = question;
+      btn.classList.add('btn--danger');
+      window.setTimeout(reset, 3000, btn);
+    };
+    const reset = (btn) => {
+      if (!btn.dataset.label) return;
+      btn.textContent = btn.dataset.label;
+      delete btn.dataset.label;
+      btn.classList.remove('btn--danger');
+    };
+    const setName = (name) => {
+      nameInput.value = name;
+      reset(saveBtn); // the question was about the old name
+    };
+    const load = guarded('Load', async (recipe) => {
+      reset(saveBtn); // the avatar changes at once, the name when its hair is here
+      await callbacks.onLoadRecipe(recipe);
+      setName(recipe.name);
+    });
+
+    function render() {
+      const recipes = recipeStore.list();
+      list.replaceChildren(...recipes.map((recipe) => {
+        const remove = button('Delete', guarded('Delete', () => askFirst(remove, 'Sure?', () => {
+          recipeStore.remove(recipe.name);
+          render();
+        })), 'btn--ghost');
+        remove.setAttribute('aria-label', `Delete ${recipe.name}`);
+        return el('div', { class: 'saved-item' },
+          el('button', { type: 'button', class: 'saved-item-name', title: `Load ${recipe.name}`, onClick: () => load(recipe) }, recipe.name),
+          button('Load', () => load(recipe)),
+          remove);
+      }));
+      if (!recipes.length) list.append(el('div', { class: 'section-subtitle' }, 'No saved avatars yet.'));
+    }
+
+    const saveBtn = button('Save', guarded('Save', named((name) => {
+      const save = () => {
+        callbacks.onSaveRecipe(name);
+        render();
+      };
+      if (recipeStore.get(name)) askFirst(saveBtn, 'Replace?', save);
+      else save();
+    })), 'btn--primary');
+    nameInput.addEventListener('input', () => reset(saveBtn));
+    nameInput.addEventListener('keydown', (e) => {
+      if (e.key === 'Enter' && !e.repeat) saveBtn.click();
+    });
+    window.addEventListener('storage', render); // saved in another tab
+
+    const fileInput = el('input', { type: 'file', accept: 'application/json,.json', hidden: true, 'aria-label': 'Avatar recipe file' });
+    fileInput.addEventListener('change', guarded('Import', async () => {
+      const file = fileInput.files[0];
+      if (!file) return;
+      reset(saveBtn);
+      const text = await file.text();
+      fileInput.value = '';
+      await callbacks.onLoadRecipe(text);
+      setName(JSON.parse(text).name || file.name.replace(/\.json$/i, '').slice(0, RECIPE_NAME));
+    }));
+
+    const section = createSection('Avatar Recipes', null,
+      el('div', { class: 'inline-form' }, nameInput, saveBtn),
+      list,
+      el('div', { class: 'btn-row' },
+        button('Export JSON', guarded('Export', named(callbacks.onExportRecipe))),
+        button('Import JSON', () => fileInput.click()),
+        fileInput),
+      el('p', { class: 'section-subtitle' }, 'Save keeps the avatar in this browser. A recipe holds settings only: face, skin, hair, glasses, light and expression. Photos, and skin taken from them, are never in it, but the settings of a face fitted to photos still describe that face.'));
+    section.addEventListener('keydown', (e) => {
+      if (e.key === 'Enter' && e.repeat) e.preventDefault(); // a held key must not answer a question
+    });
+    panel.appendChild(section);
+    render();
+  }
+
   function buildStudioPanel() {
     const panel = panels.studio;
     const st = initialState?.studio || {};
+    buildRecipeSection(panel);
 
     // Lighting Presets
     const lPresets = normalizeEntries(lightingPresets);

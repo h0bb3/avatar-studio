@@ -64,7 +64,8 @@ avatar-studio/
 │   │   ├── hairSystem.js     # Beards, brows, lashes; owns groomHair
 │   │   ├── sparseMorphs.js   # Writes the expressions of a GLB without their zeros
 │   │   ├── eyewear.js
-│   │   └── presets.js
+│   │   ├── presets.js
+│   │   └── recipeStore.js    # A whole avatar as JSON: capture, check, keep in the browser
 │   ├── anim/                 # Expression map, live performance, lip-sync, store
 │   │   ├── blendshapeMap.js
 │   │   ├── personal.js       # How this person makes a smile, a laugh ...
@@ -80,8 +81,9 @@ avatar-studio/
 │   │   ├── skinReader.js     # The skin controls, solved with the light
 │   │   ├── detailReader.js   # Pores, wrinkles, freckles, spots, stubble by comparing with drawn avatars
 │   │   └── albedoProjector.js
-│   ├── api/                  # M3: MCP tool schema, WS tab bridge, 15-tool runner
-│   │   ├── schema.js
+│   ├── api/                  # M3: MCP tool schema, WS tab bridge, 16-tool runner
+│   │   ├── schema.js         # Tools and limits of every setting; also the recipe format
+│   │   ├── validate.js       # Checks a value against those limits
 │   │   ├── bridge.js
 │   │   └── runner.js
 │   └── ui/                   # 6-tab inspector UI (Identity, Appearance, Hair, Expr, Photo, Studio)
@@ -94,6 +96,7 @@ avatar-studio/
     ├── likeness.mjs          # Fits photos and draws the avatar beside each photo
     ├── face-shots.mjs        # Large portraits of the presets
     ├── hair-shots.mjs        # Contact sheets of the hairstyles (views, colour, sliders, --magenta)
+    ├── check-recipes.mjs     # The recipe checks verify.mjs runs
     ├── verify.mjs            # M1 headless Chromium WebGL2 verifier (20 assertions; --gpu: seconds, not minutes)
     └── verify-m2-m3.mjs      # M2+M3 synthetic 5-view + real MCP SDK end-to-end verifier
 ```
@@ -177,7 +180,7 @@ avatar-studio/
 ## M3 MCP Relay & Browser Bridge Facts (2026-12-25)
 
 - **Architecture (BoardLab Pattern):**
-  - `src/api/schema.js` & `src/api/runner.js`: 15 MCP tools with strict enum/key validation (rejects unknown presets, sliders, hair/brow/beard styles, cameras, expressions). `export_glb` returns compact metadata + triggers download by default; `includeBase64: true` is opt-in (**capped at 23 MiB raw before `btoa()`**); `includeMorphs: false` genuinely omits all 68 morph targets. `upload_photos` accepts optional `landmarks2D`/`yawEst`/`viewHint`.
+  - `src/api/schema.js` & `src/api/runner.js`: 16 MCP tools with strict enum/key validation (rejects unknown presets, sliders, hair/brow/beard styles, cameras, expressions). `export_glb` returns compact metadata + triggers download by default; `includeBase64: true` is opt-in (**capped at 23 MiB raw before `btoa()`**); `includeMorphs: false` genuinely omits all 68 morph targets. `upload_photos` accepts optional `landmarks2D`/`yawEst`/`viewHint`.
   - `src/api/bridge.js`: Connects to `wss://vibedit.app/AvatarStudio/ws` (localhost auto-detect + `?bridge=` localhost-only override), `HOME_URL = 'https://h0bb3.github.io/avatar-studio/'`, 144-bit random room code (never persisted on `*.github.io`).
   - `bridge/tab-relay.cjs` & `bridge/server.js`: Zero `fs`/`child_process` inside `tab-relay.cjs`; `Origin` check enforced on both WS upgrade and `handleMcp` POST when header is present; 32 MB limits; timeout/disconnect cleanup. **Live relay deployed & verified at `https://vibedit.app/AvatarStudio/health` (`t1157`, Done).**
 - **Verification Results (2026-12-25):**
@@ -254,10 +257,20 @@ avatar-studio/
 - **Before photo skin:** Put on the glasses and choose the hairstyle. The frame is then left out of the skin, and a bald avatar has no hairline seam. The frame must be updated on the new face before it is masked. Hair in the photo is kept off a bald scalp by its darkness, so light hair can still slip through.
 - **Lips (`src/anim/lipsync.js`):** `puckered` (oo, u, w) is mostly pucker, because the funnel shapes bare the teeth. Rounding starts up to 95 ms before the sound, and vowels open towards their middle instead of holding still.
 - **Resting expressions:** A fit may leave a small `restingFace`. Setting an expression replaces it, so explicit weights stay absolute.
-- **Eyewear (`src/rig/eyewear.js`, `set_eyewear`, 15 tools):** Frames are built from the fitted face, never from a fixed size. `lensHeight` makes an oval rounder. Match the frame in the photo before choosing photo skin, or its rim stays on the cheek. Only thick frames cast a shadow, since a thin wire left broken dark lines under the shadow's `normalBias`.
+- **Eyewear (`src/rig/eyewear.js`, `set_eyewear`):** Frames are built from the fitted face, never from a fixed size. `lensHeight` makes an oval rounder. Match the frame in the photo before choosing photo skin, or its rim stays on the cheek. Only thick frames cast a shadow, since a thin wire left broken dark lines under the shadow's `normalBias`.
 - **Shadows:** three.js ignores `shadow.radius` for `PCFSoftShadowMap`. `scene.js` replaces the lookup with a softbox, where `radius` is the light's size as seen from the face, times 100.
 - **Skin normals:** Derivatives of UV and position are around 1e-4, so guards on their squares must be near 1e-24. The old 1e-10 switched the pores off in ordinary views.
 - **Checks:** `tools/verify-shape-fit.mjs 8` (unknown random heads, root mean square after alignment: average 3.50 mm, sliders 3.27, both stages 2.95-3.01) and `tools/verify-appearance.mjs` (measured 2026-12-28: tone error 0.08, eye colour 28 of 441, brow height 2.1 mm and ends 5.0 mm, a line read in 15 of 15). `tools/align.mjs` compares heads after the best translation, turn and scale, since people carry their heads differently. Verifiers must start from the average head (`meanPos`), not the template, and with `faceVariation` 0.
+
+## Avatar Recipes (`t1470`, 2026-12-29)
+
+- **One format:** a recipe is a preset with a `format`, a `version` and a name. `applyAvatar` in `main.js` puts on both, and what is left out gets its usual value. The Studio tab, the JSON files, `get_state` (`recipe`) and `apply_recipe` all use it.
+- **One list of settings:** `recipeSchema` in `schema.js` is built from the settings of the `set_` tools, without second names such as `lipStrength`. A new setting that the UI has but no tool must be added there, or recipes lose it. `check-recipes.mjs` changes something in every part, so extend its `CHANGES` too.
+- **Strict in, forgiving out:** reading refuses any unknown key or value outside its limits before anything changes. Capturing clamps instead, since some tools let odd values through, so a saved recipe can always be read.
+- **When a setting is removed or changes meaning,** raise `RECIPE_VERSION` and convert old recipes in `readRecipe`. People have them in files.
+- **Never in a recipe:** photos, skin taken from photos, addresses, camera. A face fitted to photos is still described by its numbers (`identityDetail`, `skinDetail`, `browLine`), and the panel says so. Such a recipe of Tobias never goes into this repo.
+- **Saving throws** when the browser keeps nothing, unlike the expression store, so that nobody believes a lost avatar is safe.
+- **The backdrop's lighter spot** follows the backdrop's own color unless it is the one of the lighting preset. Before, it depended on the order in which light and color were set.
 
 ## Hard Rules
 

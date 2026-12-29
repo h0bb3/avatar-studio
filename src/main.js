@@ -19,6 +19,7 @@ import {
   BEARD_STYLES,
 } from './rig/hairSystem.js';
 import { AVATAR_PRESETS } from './rig/presets.js';
+import { captureRecipe, createRecipeStore, readRecipe, recipeFileName } from './rig/recipeStore.js';
 import {
   EXPRESSION_CATEGORIES,
   EXPRESSION_LABELS,
@@ -352,32 +353,9 @@ function normalizePresetAppearance(ap = {}, hair = {}) {
 }
 
 function normalizePresetStudio(st = {}) {
-  const lpId = normalizeLightingPresetId(st.lightingPreset);
-  const lp = lookupLightingPreset(lpId) || {};
-  const out = {
-    ...defaultStudioState(),
-    ...lp,
-    lightingPreset: lpId,
-  };
-  if (typeof st.keyIntensity === 'number') out.keyIntensity = st.keyIntensity;
-  if (typeof st.rimIntensity === 'number') out.rimIntensity = st.rimIntensity;
-  if (typeof st.fillIntensity === 'number') out.fillIntensity = st.fillIntensity;
-  if (typeof st.exposure === 'number') out.exposure = st.exposure;
-  if (typeof st.keyAzimuth === 'number') out.keyAzimuth = st.keyAzimuth;
-  else if (typeof st.keyAngle === 'number') {
-    out.keyAzimuth = Math.abs(st.keyAngle) <= Math.PI * 2
-      ? THREE.MathUtils.radToDeg(st.keyAngle)
-      : st.keyAngle;
-  }
-  if (typeof st.keyElevation === 'number') {
-    out.keyElevation = Math.abs(st.keyElevation) <= Math.PI
-      ? THREE.MathUtils.radToDeg(st.keyElevation)
-      : st.keyElevation;
-  }
-  if (st.backdropColor || st.backdrop || st.bgColor) {
-    out.backdropColor = st.backdropColor || st.backdrop || st.bgColor;
-    out.backdropAccent = st.backdropAccent;
-  }
+  const lightingPreset = normalizeLightingPresetId(st.lightingPreset);
+  const out = { ...defaultStudioState(), ...lookupLightingPreset(lightingPreset), ...st, lightingPreset };
+  if (st.backdropColor) out.backdropAccent = st.backdropAccent;
   return out;
 }
 
@@ -439,6 +417,7 @@ async function init() {
 
   const state = {
     presetId: null,
+    name: 'Avatar',
     identity: {},
     asymmetry: defaultAsymmetryState(),
     appearance: defaultAppearanceState(),
@@ -473,6 +452,7 @@ async function init() {
 
   const lipSync = createLipSyncEngine();
   const expressionStore = createExpressionStore();
+  const recipeStore = createRecipeStore();
 
   let latestLipSyncInfo = { active: false, mode: 'idle', viseme: 'REST' };
   lipSync.onStateChange?.((info) => {
@@ -733,47 +713,29 @@ async function init() {
     return true;
   }
 
-  function applyPreset(id) {
-    const preset = getPresetById(id);
-    if (!preset) return false;
-    state.presetId = preset.id;
+  /** Puts on a whole avatar: a preset or a recipe. What it leaves out gets the usual value. */
+  function applyAvatar(avatar, presetId = null) {
+    state.presetId = presetId;
 
-    // Clear any projected photo albedo so the previous subject's face never sticks onto a preset
+    // Clear any projected photo albedo so the previous subject's face never sticks onto another avatar
     photoSkinSource = null;
     clearPhotoAlbedo();
 
-    // Reset identity sliders & asymmetry so presets are deterministic
     avatarRevision++;
-    gnmModel.setIdentityDetail(null);
-    state.restingFace = {};
-    const resetId = {};
-    for (const s of gnmModel.sliders || []) resetId[s.id] = s.default ?? 0;
-    state.identity = { ...resetId, ...(preset.identity || {}) };
+    gnmModel.setIdentityDetail(avatar.identityDetail ?? null);
+    state.restingFace = { ...avatar.restingFace };
+    const usual = Object.fromEntries((gnmModel.sliders || []).map((s) => [s.id, s.default ?? 0]));
+    state.identity = { ...usual, ...avatar.identity };
     gnmModel.setSemanticSliders(state.identity);
-    state.asymmetry = { ...defaultAsymmetryState(), ...(preset.asymmetry || {}) };
+    state.asymmetry = { ...defaultAsymmetryState(), ...avatar.asymmetry };
     gnmModel.setAsymmetry?.(state.asymmetry);
 
-    // Reset hair to defaults + preset override
-    state.hair = { ...defaultHairState(), ...(preset.hair || {}) };
-    if (!preset.hair?.browColor && preset.appearance?.browColor) {
-      state.hair.browColor = preset.appearance.browColor;
-    }
-
-    applyEyewearState({ ...defaultEyewearState(), ...(preset.eyewear || {}) });
-
-    // Reset appearance to defaults + normalized preset override
-    state.appearance = normalizePresetAppearance(preset.appearance || {}, state.hair);
-
-    // Studio overrides
-    if (preset.studio) {
-      state.studio = normalizePresetStudio(preset.studio);
-      studioScene.applyLighting(state.studio);
-      if (state.studio.backdropColor) {
-        studioScene.setBackdrop?.(state.studio.backdropColor, state.studio.backdropAccent);
-      }
-      if (state.studio.exposure !== undefined) studioScene.setExposure?.(state.studio.exposure);
-      syncKeyLightDir();
-    }
+    state.hair = { ...defaultHairState(), ...avatar.hair };
+    applyEyewearState({ ...defaultEyewearState(), ...avatar.eyewear });
+    state.appearance = normalizePresetAppearance(avatar.appearance, state.hair);
+    state.studio = normalizePresetStudio(avatar.studio);
+    studioScene.applyLighting(state.studio);
+    syncKeyLightDir();
 
     ui?.syncIdentity(state.identity, state.presetId);
     ui?.syncAsymmetry?.(state.asymmetry);
@@ -783,7 +745,37 @@ async function init() {
 
     // Push immediate model + hair update
     updateRig(0.016);
+  }
+
+  function applyPreset(id) {
+    const preset = getPresetById(id);
+    if (!preset) return false;
+    state.name = preset.name;
+    applyAvatar(preset, preset.id);
     return true;
+  }
+
+  /** The avatar as it is now, as a recipe (rig/recipeStore.js). Skin taken from photos is never part of it. */
+  function getRecipe(name = state.name) {
+    return captureRecipe(
+      name,
+      { ...state, identityDetail: gnmModel.getIdentityDetail(), headPose: exprHeadPose, gaze: exprGaze },
+      gnmModel.expressionNames,
+      (color) => `#${new THREE.Color(color).getHexString()}`,
+    );
+  }
+
+  /** Throws, with the avatar untouched, when the recipe is wrong. `ready` is false when its hair could not be loaded. */
+  async function applyRecipe(input) {
+    const recipe = readRecipe(input, gnmModel.expressionNames);
+    state.name = recipe.name || 'Avatar';
+    resetExpressions(recipe.expressions ? null : 'neutral');
+    Object.assign(state.expressions, recipe.expressions);
+    Object.assign(exprHeadPose, recipe.headPose);
+    Object.assign(exprGaze, recipe.gaze);
+    applyAvatar(recipe);
+    ui?.syncExpressions(state.expressions, state.expressionPresetId);
+    return { recipe, ready: (await hairSystem.waitForReady()) !== false };
   }
 
   function setCameraPreset(presetName, instant = false) {
@@ -1502,7 +1494,7 @@ async function init() {
     };
   }
 
-  // M3: MCP bridge client + 14-tool runner
+  // M3: MCP bridge client + 16-tool runner
   const mcpStudioController = {
     getFullState: () => ({
       presetId: state.presetId,
@@ -1521,7 +1513,10 @@ async function init() {
         ...getMeshStats(),
         fps: Number(lastFps.toFixed(1)),
       },
+      recipe: getRecipe(),
     }),
+    getRecipe,
+    applyRecipe,
     listPresets: () => ({
       avatars: (AVATAR_PRESETS || []).map((p) => ({ id: p.id, name: p.name, tagline: p.tagline })),
       expressions: (Array.isArray(EXPRESSION_PRESETS) ? EXPRESSION_PRESETS : Object.values(EXPRESSION_PRESETS || {})).map(
@@ -1631,6 +1626,7 @@ async function init() {
     beardStyles: BEARD_STYLES,
     lightingPresets: LIGHTING_PRESETS,
     expressionStore,
+    recipeStore,
     initialState: {
       ...state,
       cameraState: getCameraState(),
@@ -1754,6 +1750,21 @@ async function init() {
           studioCam.setOrthographic?.(flag);
         }
         ui.syncStudio(state.studio, getCameraState());
+      },
+      onSaveRecipe: (name) => {
+        const replaced = recipeStore.save(getRecipe(name));
+        state.name = name;
+        ui.toast(`${replaced ? 'Updated' : 'Saved'} "${name}"${photoState.hasAlbedo ? ' without the skin from photos' : ''}`);
+      },
+      onLoadRecipe: async (input) => {
+        const { recipe, ready } = await applyRecipe(input);
+        if (ready) ui.toast(`Loaded "${recipe.name || 'avatar'}"`);
+        else ui.toast('Loaded, but its hair could not be fetched. Try again in a few seconds.', 'warn');
+      },
+      onExportRecipe: (name) => {
+        const json = JSON.stringify(getRecipe(name), null, 2);
+        downloadBlob(new Blob([json], { type: 'application/json' }), recipeFileName(name));
+        ui.toast(`Exported "${name}"${photoState.hasAlbedo ? ' without the skin from photos' : ''}`);
       },
       onSnapshotPNG: async () => {
         try {
@@ -1966,6 +1977,12 @@ async function init() {
     getHairState: () => ({ ...state.hair }),
     waitForHairReady: () => hairSystem?.waitForReady?.(),
     getAppearanceState: () => ({ ...state.appearance }),
+    getRecipe,
+    applyRecipe: async (input) => {
+      const { ready } = await applyRecipe(input);
+      renderFrameNow(0);
+      return ready;
+    },
     uploadPhotos: (entries, opts) => uploadPhotos(entries, opts),
     fitAvatarFromPhotos: (opts) => fitAvatarFromPhotos(opts),
     setPhotoAlbedoStrength: (val) => setPhotoAlbedoStrength(val),

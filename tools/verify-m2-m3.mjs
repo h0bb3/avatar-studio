@@ -230,6 +230,23 @@ async function run() {
       'mcp_set_hair_bald_none',
     );
 
+    // A whole avatar in one call, and the same avatar back
+    const call = (name, args = {}) => mcpClient.callTool({ name, arguments: args });
+    await call('set_identity', { sliders: { lipFullness: -1.5, noseLength: 0.6 }, asymmetry: { faceSeed: 9, faceVariation: 0.8 } });
+    await call('set_eyewear', { style: 'round', color: '#336699' });
+    const { recipe } = parseToolJson(await call('get_state'));
+    assert(recipe.identity.lipFullness === -1.5 && recipe.eyewear.style === 'round', 'mcp_get_state_gives_recipe', `${JSON.stringify(recipe).length} B`);
+    await call('apply_preset', { id: 'warmEditorial' });
+    const back = parseToolJson(await call('apply_recipe', { recipe }));
+    assert(JSON.stringify(back.recipe) === JSON.stringify(recipe), 'mcp_apply_recipe_round_trip');
+    for (const [label, bad] of [
+      ['unknown_key', { ...recipe, photo: 'data:image/png;base64,AA' }],
+      ['out_of_range', { ...recipe, identity: { noseLength: 5 } }],
+      ['no_format', { identity: {} }],
+      ['nothing', undefined],
+    ]) assert((await call('apply_recipe', { recipe: bad })).isError === true, `mcp_refuses_recipe_${label}`);
+    assert(JSON.stringify(parseToolJson(await call('get_state')).recipe) === JSON.stringify(recipe), 'mcp_refused_recipe_changes_nothing');
+
     // Valid render_image
     const renderBuf = Buffer.from(
       extractPngBase64(await mcpClient.callTool({ name: 'render_image', arguments: { camera: 'threeQuarterL', width: 512, height: 512 } })),

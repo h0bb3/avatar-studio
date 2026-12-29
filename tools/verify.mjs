@@ -12,6 +12,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import puppeteer from 'puppeteer-core';
+import { checkRecipes } from './check-recipes.mjs';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -989,6 +990,8 @@ async function main() {
       nordicSkinTextureLuma: glbNordic.skinTextureLuma,
       afroSkinTextureLuma: glbAfro.skinTextureLuma,
     });
+
+    await checkRecipes(page, { assertCheck, snap, outDir: OUT_DIR });
 
     // 8. Mobile 390x844 (bust)
     await page.setViewport({ width: 390, height: 844, deviceScaleFactor: 2 });

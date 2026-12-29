@@ -26,7 +26,7 @@ export const DEFAULT_IDENTITY = {
   earProtrusion: 0.0,
 };
 
-const LIGHT = { lightingPreset: 'softbox', bgColor: '#23262b' };
+const LIGHT = { lightingPreset: 'studioSoft', backdropColor: '#23262b' };
 
 // Ordinary people, made with the same controls that everybody has. Nobody wears make-up.
 export const AVATAR_PRESETS = [

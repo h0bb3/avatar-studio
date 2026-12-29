@@ -409,7 +409,8 @@ export function createStudioScene(canvas, opts = {}) {
     const envInt = studioState.envIntensity ?? base.envIntensity;
     const exposure = studioState.exposure ?? base.exposure;
     const bgHex = studioState.backdropColor ?? studioState.backdrop ?? base.backdropColor;
-    const bgAccent = studioState.backdropAccent ?? base.backdropAccent;
+    // The accent of a lighting preset belongs to its own backdrop; any other gets one from its color
+    const bgAccent = studioState.backdropAccent ?? (bgHex === base.backdropColor ? base.backdropAccent : null);
 
     // Position key light on unit-ish studio rig (distance = 1.6 m)
     sphericalDir(keyAz, keyEl, keyDir);
