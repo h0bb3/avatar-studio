@@ -149,6 +149,16 @@ def notch(m, mean, rows):
     return np.float32(d)
 
 
+def under_hair():
+    """The way from the average head to the skull under its hair. No camera sees a scalp through hair, and the
+    registration lays the mesh a little way into it: 3 mm at the temples and on the sides of the head above the ears,
+    1 mm on top, measured on the few bald men (hair_lift.py). Nearly everybody has hair, so the average head carries
+    it and the modes hardly any: every head was 6 mm too wide above the ears, most of all under long hair."""
+    move = np.load(ava.CACHE / 'hair_lift.npz')['move']
+    print(f'under the hair: the average head goes in by up to {np.linalg.norm(move, axis=1).max() * 1000:.1f} mm')
+    return move
+
+
 def lip_height(V):
     return (V[UPPER[0], 1] - V[LOWER[-1], 1]) * 1000
 
@@ -264,6 +274,7 @@ def main():
     offset = offset + unpress(m, T + offset)
     rows = lip_rows(m, T)
     offset = offset + notch(m, T + offset, rows)
+    offset = offset + under_hair()
     X, _, ids = people(m)
     X = np.array([x for x, i in zip(X, ids) if i not in HELD_OUT]); ids = [i for i in ids if i not in HELD_OUT]
     X = (X + X[:, m['mirror_indices']] * [-1, 1, 1]) / 2
