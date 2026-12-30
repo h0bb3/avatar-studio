@@ -132,10 +132,10 @@
    "kind": "groom",
    "label": "Low Bun",
    "bin": "lowBun.bin",
-   "numCards": 8157,
+   "numCards": 8101,
    "pointsPerCard": 12,
-   "numTris": 179454,
-   "binBytes": 1688539,
+   "numTris": 178222,
+   "binBytes": 1676947,
    "inHeadPct": 0.0,
    "author": "Avatar Studio",
    "license": "Apache-2.0",
@@ -228,7 +228,7 @@
    "source": "scripts/build_hair_grooms.py"
   }
  ],
- "totalBytes": 24665675,
+ "totalBytes": 24654083,
  "cage": [
   12398,
   12358,

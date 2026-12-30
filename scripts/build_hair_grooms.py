@@ -1427,7 +1427,7 @@ def style_lowBun(gr):
         return unit(lerp(to, unit(down), (front * above)[:, None])) + noise3(q, 12, 134) * 0.07
 
     def off(q):
-        return ((np.abs(q[:, 0] - line(q)) > 0.0008 * smoothstep(-0.030, 0.0, q[:, 2])) | (q[:, 1] < 0.355)) * 1.0
+        return ((np.abs(q[:, 0] - line(q)) > 0.0005 * smoothstep(-0.030, 0.0, q[:, 2])) | (q[:, 1] < 0.355)) * 1.0
 
     def length(p):
         d = np.linalg.norm(p - at, axis=1)
@@ -1436,14 +1436,15 @@ def style_lowBun(gr):
     for seed, cnt, lay_lo, lay_hi, probs, wid, where in [
         (131, 1900, 0.0, 0.5, DENSE, (0.0066, 0.0092), off), (132, 1900, 0.35, 1.0, MIXED, (0.0042, 0.0070), off),
         (133, 1300, 0.0, 0.5, MIXED, (0.0026, 0.0042), lambda q: off(q) * np.maximum(np.exp(-np.abs(q[:, 0] - line(q)) / 0.004) * (q[:, 1] > 0.355), smoothstep(0.014, 0.006, inside(q, gr.hairline)))),
-        (134, 1500, 0.0, 0.3, [1, 1, 1, 0, 0, 0, 0, 0], (0.0026, 0.0042), lambda q: off(q) * np.exp(-np.abs(q[:, 0] - line(q)) / 0.0022) * (q[:, 1] > 0.355) * smoothstep(-0.050, -0.020, q[:, 2]))]:
+        (134, 2200, 0.0, 0.3, [1, 1, 1, 0, 0, 0, 0, 0], (0.0026, 0.0042), lambda q: off(q) * np.exp(-np.abs(q[:, 0] - line(q)) / 0.0014) * (q[:, 1] > 0.355) * smoothstep(-0.050, -0.020, q[:, 2]))]:
         i, rng = gr.roots(cnt, seed, where=where, edge=0.009, edge_min=0.12)
         p, n, m = gr.p[i], gr.n[i], len(i)
         P = grow(gr.f, gr.fs, p, n, length(p) * rng.uniform(0.94, 1.0, m), comb, np.full(m, 0.0098), 0.024, rng.uniform(lay_lo, lay_hi, m), rng.uniform(0.06, 0.22, m), stiff=0.2, hug=0.7, body=body)
         # The ends run into the knot
         u = np.linspace(0, 1, P.shape[1])[None, :, None]
         P = P + (at + rng.normal(0, 0.007, (m, 1, 3)) - P[:, -1:]) * smoothstep(0.72, 1.0, u) * 0.9
-        P, _ = clump(P, p, 200, rng.uniform(0.15, 0.55, m), 1.4, rng)
+        # Locks at the parting keep apart: gathered in tufts they open it into a row of teeth
+        P, _ = clump(P, p, 200, rng.uniform(0.15, 0.55, m) * (1 if seed < 133 else 0) * smoothstep(0.002, 0.014, np.abs(p[:, 0] - line(p)) + (p[:, 1] < 0.355)), 1.4, rng)
         s = arclen(P)
         P = P + unit(np.cross(unit(np.gradient(P, axis=1)), gr.fs.grad(P))) * (0.0016 * np.sin(s * 2 * np.pi / 0.055 + 5 * noise3(p, 14, seed)[:, :1]) * smoothstep(0.01, 0.05, s))[..., None]
         # Tucked behind the ear: it passes over the top of it and goes down behind
