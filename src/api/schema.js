@@ -77,9 +77,12 @@ const HAIR_STYLE_IDS = [
   'classicBob',
   'longLayered',
   'highBun',
+  'softWaves',
+  'lowBun',
+  'curls',
 ];
 
-const BROW_STYLE_IDS = ['natural', 'arched', 'thick', 'thin'];
+const BROW_STYLE_IDS = ['natural', 'arched', 'soft', 'thick', 'thin'];
 
 const BEARD_STYLE_IDS = [
   'none',

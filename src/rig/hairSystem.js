@@ -19,6 +19,9 @@ export const HAIR_STYLES = [
   { id: 'classicBob', label: 'Classic Bob' },
   { id: 'longLayered', label: 'Long Layered' },
   { id: 'highBun', label: 'High Bun' },
+  { id: 'softWaves', label: 'Soft Waves' },
+  { id: 'lowBun', label: 'Low Bun' },
+  { id: 'curls', label: 'Natural Curls' },
 ];
 
 export const HAIR_COLORS = [
@@ -35,6 +38,7 @@ export const HAIR_COLORS = [
 export const BROW_STYLES = [
   { id: 'natural', label: 'Natural' },
   { id: 'arched', label: 'Arched' },
+  { id: 'soft', label: 'Soft Arch' },
   { id: 'thick', label: 'Thick' },
   { id: 'thin', label: 'Thin' },
 ];
@@ -566,6 +570,7 @@ export function createHairSystem(argA, argB) {
 
     const styleHeight = style === 'thick' ? 1.38 : style === 'thin' ? 0.58 : style === 'arched' ? 0.96 : 1.0;
     const thickMul = clamp(thickness ?? 1.0, 0.5, 1.6) * styleHeight;
+    const soft = style === 'soft';
     const geom = browMesh.geometry;
     const posArr = geom.attributes.position.array;
     const ctrArr = geom.attributes.aCenter.array;
@@ -584,8 +589,11 @@ export function createHairSystem(argA, argB) {
       const k = line ? Math.min(line.length - 2, Math.floor(u * (line.length - 1))) : 0;
       const halfBand = thickMul * (line
         ? 0.00085 * mixNum(line[k][2], line[k + 1][2], u * (line.length - 1) - k)
+        // Soft: full from a feathered start to the arch, then narrowing to a fine tail
+        : soft ? 0.0037 * mixNum(0.72, 1, smoothstep(0, 0.2, u)) * (1 - 0.74 * smoothstep(0.5, 1.0, u))
         : 0.0036 * Math.max(0.42, bandEnv));
-      const archLift = style === 'arched' ? Math.sin(u * Math.PI) * 0.0034 * smoothstep(0.10, 0.88, u) : 0.0;
+      const archLift = style === 'arched' ? Math.sin(u * Math.PI) * 0.0034 * smoothstep(0.10, 0.88, u)
+        : soft ? 0.0017 * smoothstep(0.05, 0.60, u) * (1 - 0.7 * smoothstep(0.60, 1.0, u)) - 0.0008 * (1 - smoothstep(0, 0.35, u)) : 0.0;
 
       tmpA.crossVectors(nRoot, arcTan);
       if (tmpA.lengthSq() < 1e-6) tmpA.copy(upDir); else tmpA.normalize();
@@ -612,7 +620,9 @@ export function createHairSystem(argA, argB) {
         pCur.addScaledVector(nRoot, Math.sin(t * Math.PI) * 0.00028);
         side.crossVectors(tangent, nRoot);
         if (side.lengthSq() < 1e-6) side.copy(upDir); else side.normalize();
-        const fullW = st.width * mixNum(0.95, 0.20, Math.pow(t, 0.9));
+        // The first hairs of a soft brow are sparse and fine, so it has no blunt inner edge
+        const start = soft ? mixNum(st.rand < 0.45 ? 0 : 0.45, 1, smoothstep(0, 0.17, u + (st.rand - 0.5) * 0.05)) : 1;
+        const fullW = start * st.width * mixNum(0.95, 0.20, Math.pow(t, 0.9));
         writeVertexPair(posArr, ctrArr, normArr, tanArr, widArr, vBase + s * 2, pCur, side, fullW * 0.5, fullW, nRoot, tangent);
       }
     }

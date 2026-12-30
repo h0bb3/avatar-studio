@@ -45,7 +45,7 @@ import { createToolRunner } from './api/runner.js';
 import { INSTRUCTIONS, TOOLS } from './api/schema.js';
 
 // Hair worn long grows from a hairline of its own (`_HL_ROUND` in scripts/build_hair_grooms.py): the scalp is tinted to match
-const LONG_HAIR = new Set(['classicBob', 'mediumWavy', 'longLayered']);
+const LONG_HAIR = new Set(['classicBob', 'mediumWavy', 'longLayered', 'softWaves', 'lowBun', 'curls']);
 
 const TEXTURE_MANIFEST = [
   { key: 'skinMasks', file: 'skin_masks.png', repeat: false },
@@ -638,7 +638,8 @@ async function init() {
         : (state.appearance.stubble ?? 0),
       cardBeard: isCardBeard,
       // The painted brow of the head model has a fixed place, so a brow with its own line goes without
-      browTint: hs.browLine ? 0 : state.appearance.browTint,
+      // The painted brow has the natural shape
+      browTint: hs.browLine ? 0 : state.appearance.browTint ?? (hs.browStyle === 'soft' ? 0.18 : 0.52),
       browShape: hs.browShape,
       browLine: hs.browLine?.map((knot) => knot.map((v) => v * 0.001)) ?? gnmModel.getUsualBrowLine(),
       browThickness: Math.min(1.6, hs.browThickness ?? 1) * ({ thick: 1.38, thin: 0.58 }[hs.browStyle] ?? 1),
