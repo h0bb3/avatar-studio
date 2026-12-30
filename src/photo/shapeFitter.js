@@ -9,7 +9,7 @@
  * face follows from the numbers. Expressions are solved per photo, so that a raised
  * brow or a lowered lid is not mistaken for the shape of the skull.
  */
-import { moveLips } from '../rig/sliders.js';
+import { lipSteps, moveLips } from '../rig/sliders.js';
 import { HEAD_PIVOT, buildRotationYXZ } from './landmarkMap.js';
 import { solveLinearSystem, solveWeakPerspectivePose } from './photoFitter.js';
 
@@ -215,8 +215,10 @@ export function fitShape(photos, gnm, table, options = {}) {
 /** Split a PCA shape into slider values (within their range) and the rest. */
 export function splitIdentity(identity, { sliderDefs, sliderVectors, lips }) {
   const K = identity.length;
-  const S = sliderDefs.length;
-  const V = sliderDefs.map((s) => sliderVectors[s.id] || []);
+  // The lips are read off the head itself: how full they are, in steps of the slider
+  const defs = sliderDefs.filter((s) => s.id !== 'lipFullness');
+  const S = defs.length;
+  const V = defs.map((s) => sliderVectors[s.id] || []);
   const dot = (a, b) => {
     let s = 0;
     for (let k = 0; k < K; k++) s += (a[k] || 0) * (b[k] || 0);
@@ -230,12 +232,12 @@ export function splitIdentity(identity, { sliderDefs, sliderVectors, lips }) {
     A[i * S + i] += 2.5; // keep overlapping sliders from pulling against each other
   }
   const values = solveLinearSystem(A, rhs, S);
+  const within = (s, v) => Number(Math.max(s.min ?? -1, Math.min(s.max ?? 1, v)).toFixed(4));
   const detail = Array.from(identity);
   const sliders = {};
-  sliderDefs.forEach((s, i) => { sliders[s.id] = Number(Math.max(s.min ?? -1, Math.min(s.max ?? 1, values[i])).toFixed(4)); });
+  for (const s of sliderDefs) sliders[s.id] = s.id === 'lipFullness' ? within(s, lipSteps(identity, lips)) : within(s, values[defs.indexOf(s)]);
   moveLips(detail, -sliders.lipFullness, sliderVectors, lips); // first off, since the rig puts it on last
-  sliderDefs.forEach((s, i) => {
-    if (s.id === 'lipFullness') return;
+  defs.forEach((s, i) => {
     const v = sliders[s.id];
     for (let k = 0; k < K; k++) detail[k] -= v * (V[i][k] || 0);
   });

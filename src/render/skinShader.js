@@ -98,6 +98,7 @@ export function createSkinMaterial(textures = {}, opts = {}) {
     uBrowShape: { value: new THREE.Vector3() },
     uBrowColor: { value: new THREE.Color('#34251d') },
     uHairlineTint: { value: 0.0 },
+    uHairlineLong: { value: 0.0 },
     uDebugScalpMagenta: { value: 0.0 },
     uHairColor: { value: new THREE.Color('#2d221a') },
     uHairGray: { value: 0.0 },
@@ -217,6 +218,7 @@ export function createSkinMaterial(textures = {}, opts = {}) {
         uniform vec3 uBrowShape;
         uniform vec3 uBrowColor;
         uniform float uHairlineTint;
+        uniform float uHairlineLong;
         uniform float uDebugScalpMagenta;
         uniform vec3 uHairColor;
         uniform float uHairGray;
@@ -383,9 +385,9 @@ export function createSkinMaterial(textures = {}, opts = {}) {
           -0.23,  0.29,  0.93
         );
 
-        // Hair roots showing through: tint of the scalp inside the hairline (hairline_mask.r)
+        // Hair roots showing through: tint of the scalp inside the hairline (hairline_mask.r, or .g under hair worn long)
         float evalScalpUnder(vec4 hMaskIn, vec3 restPos, float mouthMask, float tint) {
-          float m = hMaskIn.r * (1.0 - mouthMask);
+          float m = mix(hMaskIn.r, hMaskIn.g, uHairlineLong) * (1.0 - mouthMask);
           m += (follicle3D(restPos, 620.0, 0.32, 0.24) - 0.5) * 0.30 * m * (1.0 - m) * 4.0;
           return smoothstep(0.05, 0.95, m) * clamp(tint, 0.0, 1.0);
         }
@@ -559,7 +561,7 @@ export function createSkinMaterial(textures = {}, opts = {}) {
           float uNoise = 0.84 + 0.28 * follicle3D(vSkinRestPos, 560.0, 0.34, 0.16);
           vec3 rootCol = mix(baseCol * vec3(0.48, 0.53, 0.56), effHairCol * 0.45, 0.74) * uNoise;
           // Test view: scalp well inside the hairline (the hairline itself is meant to be thin)
-          if (uDebugScalpMagenta > 0.5 && hMask.g > 0.98) {
+          if (uDebugScalpMagenta > 0.5 && mix(hMask.r, hMask.g, uHairlineLong) > 0.93) {
             rootCol = vec3(1.0, 0.0, 1.0);
           }
           baseCol = mix(baseCol, rootCol, scalpUnder);
@@ -665,8 +667,10 @@ export function createSkinMaterial(textures = {}, opts = {}) {
         float nostrilR = smoothstep(0.06, 0.55, hMaskR.b);
         roughnessFactor = mix(roughnessFactor, 0.98, nostrilR);
 
-        // Smooth wet lower/upper lips driven by uLipGloss
-        float targetLipRough = mix(0.47, 0.12, uLipGloss);
+        // Dry lips shine a little less than the cheeks: on 121 scanned people the lips give 0.7 of the cheek's shine
+        // (half of them between 0.6 and 0.8). They look glossier only because they are darker. At 0.47 the highlight
+        // lay over the whole lower lip and took its colour; at 0.72 they were flat as paint. uLipGloss makes them wet.
+        float targetLipRough = mix(0.64, 0.12, uLipGloss);
         roughnessFactor = mix(roughnessFactor, targetLipRough, lipR);
 
         // Moist inner mouth cavity
@@ -766,7 +770,7 @@ export function createSkinMaterial(textures = {}, opts = {}) {
           float open = mix(texture2D(uShineMap, vSkinUv).g, 1.0, mouthS);
           reflectedLight.indirectDiffuse *= open / (1.0 - min(diffuseColor.rgb * 1.25, vec3(0.9)) * (1.0 - open));
           reflectedLight.indirectSpecular *= open * open;
-          if (uDebugScalpMagenta > 0.5 && hMaskS.g > 0.98) {
+          if (uDebugScalpMagenta > 0.5 && mix(hMaskS.r, hMaskS.g, uHairlineLong) > 0.93) {
             diffuseColor.rgb = vec3(1.0, 0.0, 1.0);
             reflectedLight.directDiffuse = vec3(1.0, 0.0, 1.0);
             reflectedLight.indirectDiffuse = vec3(0.0);
@@ -859,6 +863,9 @@ export function createSkinMaterial(textures = {}, opts = {}) {
     }
     if (appearanceState.hairlineTint !== undefined) {
       uniforms.uHairlineTint.value = THREE.MathUtils.clamp(appearanceState.hairlineTint, 0, 1);
+    }
+    if (appearanceState.hairlineLong !== undefined) {
+      uniforms.uHairlineLong.value = appearanceState.hairlineLong ? 1.0 : 0.0;
     }
     if (appearanceState.debugScalpMagenta !== undefined) {
       uniforms.uDebugScalpMagenta.value = appearanceState.debugScalpMagenta ? 1.0 : 0.0;

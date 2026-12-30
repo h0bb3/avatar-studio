@@ -443,7 +443,7 @@ export function projectPhotosToBuffer(photos, poses, gnmData, options = {}) {
         const mouthFade = 1 - smoothstep(0.05, 0.25, ms);
         const nostrilFade = 1 - smoothstep(0.06, 0.45, hlSample[2]);
         const hairline = hairlineMaskData
-          ? 1 - smoothstep(0.18, 0.72, Math.max(hlSample[0], hlSample[1] * 0.9))
+          ? 1 - smoothstep(0.18, 0.72, hlSample[0])
           : 1 - smoothstep(0.352, 0.376, rpy);
         const hairlineFade = options.bald ? 1 - smoothstep(0.38, 0.41, rpy) : hairline;
         if (options.bald) texScalp[ti] = 1 - hairline;

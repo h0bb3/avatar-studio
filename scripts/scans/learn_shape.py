@@ -34,12 +34,11 @@ def relax(V, m, G):
     return V + np.clip(a, -.15, .15) * toward + .06 * (lid_l + lid_r)
 
 
-def main():
-    m = shape.load_model()
+def people(m):
+    """Everybody's resting head with lips and lids relaxed, laid on each other where the rig's head sits: heads, joints, ids."""
     T, mir = m['template_vertex_positions'].astype(float), m['mirror_indices']
     names = list(m['vertex_group_names']); G = lambda n: m['vertex_groups'][names.index(n)] > .5
-    ext = G('skin_exterior')
-    face = ext & (T[:, 2] > .03) & (T[:, 1] > .19)
+    face = G('skin_exterior') & (T[:, 2] > .03) & (T[:, 1] > .19)
     X, J, ids = [], [], []
     for f in sorted((ava.CACHE / 'people').glob('*.npz')):
         z = np.load(f)
@@ -57,6 +56,16 @@ def main():
         ref = X.mean(0); ref = (ref + ref[mir] * [-1, 1, 1]) / 2
         # keep the whole set where the rig's head sits
         R, t = skull_align(ref, T, idx, np.ones(len(idx))); ref = ref @ R.T + t
+    return X, J, ids
+
+
+def main():
+    m = shape.load_model()
+    T, mir = m['template_vertex_positions'].astype(float), m['mirror_indices']
+    names = list(m['vertex_group_names']); G = lambda n: m['vertex_groups'][names.index(n)] > .5
+    ext = G('skin_exterior')
+    face = ext & (T[:, 2] > .03) & (T[:, 1] > .19)
+    X, J, ids = people(m)
     train = np.array([i not in HELD_OUT for i in ids])
     flipJ = lambda j: j[:, [0, 1, 3, 2]] * [-1, 1, 1]
     A = np.concatenate([X[train], X[train][:, mir] * [-1, 1, 1]]); AJ = np.concatenate([J[train], flipJ(J[train])])

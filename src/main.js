@@ -44,6 +44,9 @@ import { createBridge } from './api/bridge.js';
 import { createToolRunner } from './api/runner.js';
 import { INSTRUCTIONS, TOOLS } from './api/schema.js';
 
+// Hair worn long grows from a hairline of its own (`_HL_ROUND` in scripts/build_hair_grooms.py): the scalp is tinted to match
+const LONG_HAIR = new Set(['classicBob', 'mediumWavy', 'longLayered']);
+
 const TEXTURE_MANIFEST = [
   { key: 'skinMasks', file: 'skin_masks.png', repeat: false },
   { key: 'beardMasks', file: 'beard_masks.png', repeat: false },
@@ -647,6 +650,7 @@ async function init() {
       hairColor: hs.color,
       hairGray: hs.gray ?? 0,
       hairlineTint: hs.style === 'bald' ? 0.0 : (hs.style === 'buzz' ? 0.85 : 0.62) * Math.min(1, 0.25 + 0.75 * (hs.density ?? 1)), // thin hair shows the scalp
+      hairlineLong: LONG_HAIR.has(hs.style),
     };
   }
 

@@ -204,7 +204,6 @@ export async function loadGnmModel(textures, onProgress) {
 
   const { meta, sliders: sliderData, anchors, meshBuf, identityBuf, exprBuf } = loaded;
   const numOrig = meta.canonical.numVerts;
-  const numModes = meta.numIdentityModes;
 
   // Canonical rest arrays
   const basePos = readTypedSlice(meshBuf, meta.canonical.positions);
@@ -213,13 +212,12 @@ export async function loadGnmModel(textures, onProgress) {
 
   // Learned head shapes (scripts/scans/export_shape.py): <uint32 K, uint32 N>, Float32[K] scales, Float32[K*4*3] joint
   // basis, Float32[4*3] joints and Float32 scale + Int16[N*3] way from the template to the average person, Int16[K*N*3].
+  // The last two modes are the lips' own (`lips.modes`): only the Lip Fullness slider and a photo fit use them.
   // Masks and anchors live on the template (basePos); faces start from the average person (meanPos).
   const idDv = new DataView(identityBuf);
   const idK = idDv.getUint32(0, true);
   const idN = idDv.getUint32(4, true);
-  if (idK !== numModes || idN !== numOrig) {
-    throw new Error(`Identity buffer mismatch: got K=${idK}, N=${idN}, expected K=${numModes}, N=${numOrig}`);
-  }
+  if (idN !== numOrig) throw new Error(`Identity buffer mismatch: got N=${idN}, expected N=${numOrig}`);
   const scalesOffset = 8;
   const jointBasisOffset = scalesOffset + idK * 4;
   const meanJointsOffset = jointBasisOffset + idK * 4 * 3 * 4;
@@ -528,9 +526,12 @@ export async function loadGnmModel(textures, onProgress) {
         t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
         return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
       };
-      for (let k = 0; k < idK; k++) {
-        rawIdentity[k] += faceVariation * Math.sqrt(-2 * Math.log(1 - rnd())) * Math.cos(2 * Math.PI * rnd());
-      }
+      const draw = Float64Array.from({ length: lips.modes[0] }, () => faceVariation * Math.sqrt(-2 * Math.log(1 - rnd())) * Math.cos(2 * Math.PI * rnd()));
+      // A random face keeps its sex: along the gender slider, people of one sex differ less than everybody does
+      const gender = sliderVectors.gender;
+      const dot = (a, b) => a.reduce((s, v, k) => s + v * b[k], 0);
+      const less = ((1 - (sliderData.sameSex ?? 1)) * dot(draw, gender)) / dot(gender, gender);
+      draw.forEach((v, k) => { rawIdentity[k] += v - less * gender[k]; });
     }
     addSliders(rawIdentity, semanticValues, { sliderDefs, sliderVectors, lips });
   }
@@ -1213,6 +1214,13 @@ export async function loadGnmModel(textures, onProgress) {
   /** The painter of the skin map (render/skinComposer.js). */
   function setSkinComposer(composer) {
     skinComposer = composer;
+    // Where the red of the lips ends in the skin map: the outer row of the upper lip, and back along the lower one.
+    // A point on a seam of the map is drawn more than once; the one that lies with the others counts.
+    const uv = partMeta.skin.geom.getAttribute('uv');
+    const rim = [...lips.upper[lips.upper.length - 1], ...[...lips.lower[lips.lower.length - 1]].reverse()];
+    const all = rim.map((o) => lipDrawn.get(o).map((i) => [uv.getX(i), uv.getY(i)]));
+    const mid = [0, 1].map((a) => all.flat().map((q) => q[a]).sort((x, y) => x - y)[Math.floor(all.flat().length / 2)]);
+    composer.setLipEdge(all.map((qs) => qs.reduce((best, q) => (Math.hypot(q[0] - mid[0], q[1] - mid[1]) < Math.hypot(best[0] - mid[0], best[1] - mid[1]) ? q : best))));
     skinMatCtrl.setSkinMaps(composer.texture, composer.shine);
   }
 

@@ -1,9 +1,11 @@
 /**
  * From named sliders to identity modes, the same way for the rig and for the photo fit.
  *
- * Every slider is one direction, except the lips. Mouths of thin-lipped, ordinary and full-lipped people lie on a
- * curve: thin lips are narrow but as far out as ordinary ones, and only full ones come forward. The slider moves a
- * head along that curve from where it is, in steps that shrink towards the thinnest and fullest lips people have.
+ * Every slider is one direction, except the lips. The slider moves a head along a curve from where it is, in steps
+ * that shrink towards the thinnest and fullest lips people have. The curve lives in two modes of the lips' own, after
+ * the learned ones: thin lips stay as far out as ordinary ones and keep a round lower lip, and only full ones come
+ * forward. The learned modes cannot do that, since the thin-lipped people among the scanned are older and their whole
+ * mouth lies further back, so thin lips looked sucked in.
  */
 
 /** Height of the lips in mm, less that of the average head. */
@@ -11,6 +13,13 @@ export function lipHeight(raw, lips) {
   let h = 0;
   for (let k = 0; k < lips.height.length; k++) h += lips.height[k] * (raw[k] || 0);
   return h;
+}
+
+/** How many steps of the slider the lips of `raw` are from ordinary ones. */
+export function lipSteps(raw, lips) {
+  const h = lipHeight(raw, lips);
+  const r = lips.reach[h < 0 ? 0 : 1];
+  return (r * Math.sinh(h / r)) / lips.step;
 }
 
 /** Moves `raw` in place; moving back by `-steps` returns to the same head. */

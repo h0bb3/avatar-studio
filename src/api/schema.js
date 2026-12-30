@@ -590,7 +590,7 @@ export const TOOLS = [
 ];
 
 export const RECIPE_FORMAT = 'avatar-studio-recipe';
-export const RECIPE_VERSION = 1;
+export const RECIPE_VERSION = 2;
 
 /** Longest name of an avatar. */
 export const RECIPE_NAME = 60;
@@ -617,7 +617,7 @@ const toolProps = (name) => TOOLS.find((t) => t.name === name).inputSchema.prope
 
 const RECIPE_PARTS = {
   identity: settingsOf(toolProps('set_identity').sliders.properties),
-  identityDetail: LIST(64, NUMBER(-4, 4)),
+  identityDetail: LIST(66, NUMBER(-4, 4)),
   asymmetry: settingsOf(toolProps('set_identity').asymmetry.properties),
   appearance: settingsOf(toolProps('set_appearance'), {
     skip: ['roughness', 'lipStrength', 'makeupEye', 'pedestalColor', 'browColor', 'eyeHue', 'irisDetail'],

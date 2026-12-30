@@ -106,6 +106,14 @@ export async function checkRecipes(page, { assertCheck, snap, outDir }) {
   }
   assertCheck('recipe_bad_files_refused', Object.values(said).every(Boolean) && (await recipe()) === before, { said });
 
+  // A recipe of version 1 still loads: two more numbers of detail, and the gender slider on today's scale
+  fs.writeFileSync(path.join(dir, 'old.json'), JSON.stringify({ format: good.format, version: 1, name: 'Old', identity: { gender: -0.3 }, identityDetail: Array(64).fill(0.1) }));
+  await upload('old.json');
+  await toast('Loaded "Old"');
+  const old = JSON.parse(await recipe());
+  assertCheck('recipe_of_version_1_loads', old.version === 2 && old.identity.gender === -0.6 && old.identityDetail?.length === 66 && old.identityDetail[65] === 0,
+    { version: old.version, gender: old.identity.gender, detail: old.identityDetail?.length });
+
   // A file without a name takes that of the file, which may be too long for one
   const { name: _, ...unnamed } = good;
   fs.writeFileSync(path.join(dir, `${'a'.repeat(80)}.json`), JSON.stringify(unnamed));

@@ -5,11 +5,24 @@
  * Two passes, run only when a control changes:
  *   1. colour: mean + a map per control + maps of how people otherwise differ, in log space (512 px)
  *   2. skin:   colour x fine layers (pores, wrinkles, freckles, stubble) (2048 px, relief in alpha)
+ *
+ * The colour maps have a texel per millimetre, so the red of the lips ended in a blur three millimetres wide: lips
+ * without an edge, and thin lips without any red, which look sucked in. The mesh knows where the red ends (the scans
+ * are registered to it within a third of a millimetre), so the second pass draws that edge anew: skin colour from
+ * outside the blur on one side, lip colour from inside it on the other. As soft as on people: clearest at the bow of
+ * the upper lip, softer under the lower lip, fading out at the corners. Half a texel all round looked painted on.
  */
 import * as THREE from 'three';
 
 const DIR = './assets/skin';
 const COLOR_SIZE = 512;
+const LIP_POINTS = 58;                 // round the red of both lips
+// Measured across the lip edge on 120 scanned people's own maps (four texels a millimetre): about half of the change
+// in colour lies within a millimetre at the edge, the rest comes gradually over the next three. So the lip colour is
+// taken from close inside the edge, and the red keeps deepening inwards as the map has it. Taken from 2.5 texels in,
+// the whole change sat in the edge: lipstick.
+const LIP_BLUR = 1.5 / COLOR_SIZE;     // how far the blurred edge reaches to either side, in the map
+const LIP_SOFT = { upper: 0.6, lower: 1.0, corner: 1.5 };   // and how soft the drawn one is, in texels to either side
 
 const QUAD_VERT = /* glsl */ `
   varying vec2 vUv;
@@ -54,7 +67,31 @@ const SKIN_FRAG = /* glsl */ `
   uniform float uBlemishes;
   uniform float uStubble;
   uniform vec3 uStubbleColor;
+  uniform vec2 uLipEdge[${LIP_POINTS}];   // where the red of the lips ends, round both lips
+  uniform vec4 uLipBox;                   // the part of the map that lies near it
   varying vec2 vUv;
+
+  // How far inside the red of the lips a point lies (negative outside), the way further in, and how soft the edge is there
+  vec4 lipEdge(vec2 p) {
+    float best = 1e9, at = 0.0;
+    vec2 from = vec2(0.0);
+    bool inside = false;
+    for (int i = 0; i < ${LIP_POINTS}; i++) {
+      vec2 a = uLipEdge[i];
+      vec2 ab = uLipEdge[i + 1 == ${LIP_POINTS} ? 0 : i + 1] - a;
+      float t = clamp(dot(p - a, ab) / max(dot(ab, ab), 1e-12), 0.0, 1.0);
+      vec2 q = p - a - ab * t;
+      if (dot(q, q) < best) { best = dot(q, q); from = q; at = float(i) + t; }
+      if ((a.y > p.y) != (a.y + ab.y > p.y) && p.x < a.x + ab.x * (p.y - a.y) / ab.y) inside = !inside;
+    }
+    float d = sqrt(best);
+    vec2 way = from / max(d, 1e-7);
+    // The points run along the upper lip from corner to corner and back along the lower one
+    float last = ${(LIP_POINTS / 2 - 1).toFixed(1)};
+    float along = clamp((at > last + 0.5 ? at - last - 1.0 : at) / last, 0.0, 1.0);
+    float soft = mix(at > last + 0.5 ? ${LIP_SOFT.lower.toFixed(2)} : ${LIP_SOFT.upper.toFixed(2)}, ${LIP_SOFT.corner.toFixed(2)}, smoothstep(0.5, 1.0, abs(2.0 * along - 1.0))) / ${COLOR_SIZE.toFixed(1)};
+    return inside ? vec4(d, way, soft) : vec4(-d, -way, soft);
+  }
 
   vec3 toSRGB(vec3 c) {
     c = clamp(c, 0.0, 1.0);
@@ -76,6 +113,14 @@ const SKIN_FRAG = /* glsl */ `
 
     vec3 spots = texture2D(uSpots, at).rgb;
     vec3 logCol = texture2D(uColor, vUv).rgb;
+    if (all(greaterThan(vUv, uLipBox.xy)) && all(lessThan(vUv, uLipBox.zw))) {
+      vec4 edge = lipEdge(vUv);
+      if (abs(edge.x) < ${LIP_BLUR.toFixed(6)}) {
+        vec3 skin = texture2D(uColor, vUv - edge.yz * (edge.x + ${LIP_BLUR.toFixed(6)})).rgb;
+        vec3 lip = texture2D(uColor, vUv + edge.yz * (${LIP_BLUR.toFixed(6)} - edge.x)).rgb;
+        logCol = mix(skin, lip, smoothstep(-edge.w, edge.w, edge.x));
+      }
+    }
     vec3 uneven = texture2D(uUneven, at).rgb - 0.5;
     logCol += mix(vec3(dot(uneven, vec3(0.3, 0.6, 0.1))), uneven, 0.6) * 0.75 * uMottling;
     logCol += vec3(0.80, 1.10, 1.22) * relief;
@@ -207,6 +252,7 @@ export async function createSkinComposer(renderer, size = 2048) {
       uStubbleMap: { value: stubble }, uZones: { value: zones }, uUneven: { value: uneven }, uMottling: { value: 1 }, uFlip: { value: 0 },
       uPores: { value: 0.3 }, uWrinkles: { value: 0 }, uFreckles: { value: 0 }, uAgeSpots: { value: 0 },
       uBlemishes: { value: 0 }, uStubble: { value: 0 }, uStubbleColor: { value: new THREE.Color('#2d221a') },
+      uLipEdge: { value: Array.from({ length: LIP_POINTS }, () => new THREE.Vector2()) }, uLipBox: { value: new THREE.Vector4() },
     },
   });
   const quad = new THREE.Mesh(new THREE.PlaneGeometry(2, 2), colorMat);
@@ -235,6 +281,16 @@ export async function createSkinComposer(renderer, size = 2048) {
 
   let lastKey = '';
   renderer.domElement.addEventListener('webglcontextrestored', () => { lastKey = ''; });
+
+  /** Where the red of the lips ends in the map: points round both lips, as [u, v]. */
+  function setLipEdge(points) {
+    if (points.length !== LIP_POINTS) throw new Error(`The edge of the lips has ${points.length} points, not ${LIP_POINTS}`);
+    const { uLipEdge, uLipBox } = skinMat.uniforms;
+    points.forEach(([u, v], i) => uLipEdge.value[i].set(u, v));
+    const [us, vs] = [0, 1].map((a) => points.map((q) => q[a]));
+    uLipBox.value.set(Math.min(...us) - LIP_BLUR, Math.min(...vs) - LIP_BLUR, Math.max(...us) + LIP_BLUR, Math.max(...vs) + LIP_BLUR);
+    lastKey = '';
+  }
 
   /** Repaints when something changed. fine: {pores, wrinkles, freckles, ageSpots, blemishes, stubble, stubbleColor} */
   function render({ controls = {}, seed = 1, variation = 0, detail = null, ...f }) {
@@ -327,5 +383,5 @@ export async function createSkinComposer(renderer, size = 2048) {
     return out;
   }
 
-  return { texture: target.texture, shine, sampleModel, meta, render, bake };
+  return { texture: target.texture, shine, sampleModel, meta, render, bake, setLipEdge };
 }

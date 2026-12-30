@@ -73,7 +73,9 @@ def main():
     faces = {m[1]: {k: float(v) for k, v in re.findall(r'(\w+): ([\d.]+)', m[2])}
              for m in re.finditer(r"id: '(\w+)',\s*label: '[^']*',\s*expressions: \{([^}]*)\}", source)}
     rng = np.random.default_rng(3)
-    raws = [np.zeros(len(modes))] + [rng.normal(0, .9, len(modes)) for _ in range(HEADS)]
+    # Random heads differ in the learned modes; the last two are the lips' own and belong to the slider
+    learned = json.loads((ASSETS / 'semantic_sliders.json').read_text())['lips'].get('modes', [len(modes)])[0]
+    raws = [np.zeros(len(modes))] + [np.r_[rng.normal(0, .9, learned), np.zeros(len(modes) - learned)] for _ in range(HEADS)]
     heads = [mean + (r @ modes).reshape(-1, 3) for r in raws]
     heads += [mean + (move_lips(r, v) @ modes).reshape(-1, 3) for r in raws[:HEADS // 2] for v in (-2, 2)]     # the slider's ends
     parts = {n: np.unique(ids(n)) for n in ('upper_teeth', 'lower_teeth', 'tongue')}
