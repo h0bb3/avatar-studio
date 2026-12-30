@@ -1,4 +1,4 @@
-import { addSliders, lipHeight } from './sliders.js';
+import { addSliders, keepLips, lipHeight } from './sliders.js';
 import { bindFrontPoint } from './skinPoint.js';
 import * as THREE from 'three';
 import { GLTFExporter } from 'three/examples/jsm/exporters/GLTFExporter.js';
@@ -212,7 +212,8 @@ export async function loadGnmModel(textures, onProgress) {
 
   // Learned head shapes (scripts/scans/export_shape.py): <uint32 K, uint32 N>, Float32[K] scales, Float32[K*4*3] joint
   // basis, Float32[4*3] joints and Float32 scale + Int16[N*3] way from the template to the average person, Int16[K*N*3].
-  // The last two modes are the lips' own (`lips.modes`): only the Lip Fullness slider and a photo fit use them.
+  // The last modes are the lips' own (`lips.modes`): the Lip Fullness slider and a photo fit use them, and a head
+  // keeps its mouth with them (`keepLips`).
   // Masks and anchors live on the template (basePos); faces start from the average person (meanPos).
   const idDv = new DataView(identityBuf);
   const idK = idDv.getUint32(0, true);
@@ -531,7 +532,7 @@ export async function loadGnmModel(textures, onProgress) {
       const gender = sliderVectors.gender;
       const dot = (a, b) => a.reduce((s, v, k) => s + v * b[k], 0);
       const less = ((1 - (sliderData.sameSex ?? 1)) * dot(draw, gender)) / dot(gender, gender);
-      draw.forEach((v, k) => { rawIdentity[k] += v - less * gender[k]; });
+      keepLips(rawIdentity, draw.map((v, k) => v - less * gender[k]), lips);
     }
     addSliders(rawIdentity, semanticValues, { sliderDefs, sliderVectors, lips });
   }
@@ -1385,14 +1386,14 @@ export async function loadGnmModel(textures, onProgress) {
     };
   }
 
-  function update(appearanceState, keyLightDir) {
+  function update(appearanceState, keyLightDir, keyLightPower = null) {
     const status = evaluateMesh();
     const state = appearanceState || {};
     lastAppearanceState = { ...state };
     const blinkL = clamp(exprDict.eyes_closed_l || 0, 0, 1);
     const blinkR = clamp(exprDict.eyes_closed_r || 0, 0, 1);
 
-    skinMatCtrl.update(state, exprDict, keyLightDir);
+    skinMatCtrl.update(state, exprDict, keyLightDir, null, keyLightPower);
     bustMatCtrl.update(state.pedestalColor ?? state.bustColor ?? '#1b1f27');
     eyeLeftInnerCtrl.update(state, blinkL, keyLightDir);
     eyeRightInnerCtrl.update(state, blinkR, keyLightDir);

@@ -2,10 +2,15 @@
  * From named sliders to identity modes, the same way for the rig and for the photo fit.
  *
  * Every slider is one direction, except the lips. The slider moves a head along a curve from where it is, in steps
- * that shrink towards the thinnest and fullest lips people have. The curve lives in two modes of the lips' own, after
- * the learned ones: thin lips stay as far out as ordinary ones and keep a round lower lip, and only full ones come
- * forward. The learned modes cannot do that, since the thin-lipped people among the scanned are older and their whole
- * mouth lies further back, so thin lips looked sucked in.
+ * that shrink towards the thinnest and fullest lips people have. The curve lives in four modes of the lips' own, after
+ * the learned ones: the height of the lips and three measures of the mouth from the side, one mm each. Thin lips stay
+ * as far out as ordinary ones and keep a round lower lip, and only full ones come forward. The learned modes cannot
+ * do that, since the thin-lipped people among the scanned are older and their whole mouth lies further back, so thin
+ * lips looked sucked in.
+ *
+ * A head keeps its mouth (`keepLips`): a random face and every slider but the lips and the sex leave the lips as
+ * high and as far out as they were. Left to chance and to the age slider, half of the start avatars had a mouth
+ * further in than most people's, and the same Lip Fullness meant other lips on every face.
  */
 
 /** Height of the lips in mm, less that of the average head. */
@@ -34,13 +39,34 @@ export function moveLips(raw, steps, sliderVectors, lips) {
   for (let k = 0; k < rise.length; k++) raw[k] += (rise[k] / lips.step) * (b - a) + lips.bend[k] * (b * b - a * a);
 }
 
-/** Adds the sliders to `raw`. The lips come last, since they start from the head the others make. */
-export function addSliders(raw, values, { sliderDefs, sliderVectors, lips }) {
+/** Adds `change`, in the learned modes, to `raw` and takes back what it does to the lips (`lips.keep`, mm a mode). */
+export function keepLips(raw, change, lips) {
+  for (let k = 0; k < change.length; k++) raw[k] += change[k];
+  lips.keep.forEach((row, i) => {
+    let mm = 0;
+    for (let k = 0; k < row.length; k++) mm += row[k] * (change[k] || 0);
+    raw[lips.modes[i]] += mm;
+  });
+}
+
+/** What the sliders but the lips add to a head. Women and men differ in their lips, so the sex is not taken back. */
+export function plainSliders(values, { sliderDefs, sliderVectors, lips }) {
+  const out = new Float64Array(lips.height.length);
+  const change = new Float64Array(lips.modes[0]);
   for (const { id } of sliderDefs) {
     const v = Number(values[id]) || 0;
     const vec = sliderVectors[id];
     if (!v || !vec || id === 'lipFullness') continue;
-    for (let k = 0; k < Math.min(raw.length, vec.length); k++) raw[k] += v * vec[k];
+    const to = id === 'gender' ? out : change;
+    for (let k = 0; k < Math.min(to.length, vec.length); k++) to[k] += v * vec[k];
   }
-  moveLips(raw, Number(values.lipFullness) || 0, sliderVectors, lips);
+  keepLips(out, change, lips);
+  return out;
+}
+
+/** Adds the sliders to `raw`. The lips come last, since they start from the head the others make. */
+export function addSliders(raw, values, data) {
+  const plain = plainSliders(values, data);
+  for (let k = 0; k < Math.min(raw.length, plain.length); k++) raw[k] += plain[k];
+  moveLips(raw, Number(values.lipFullness) || 0, data.sliderVectors, data.lips);
 }

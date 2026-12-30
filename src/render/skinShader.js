@@ -50,6 +50,8 @@ const BIRTHMARK_TYPES = {
 };
 
 const MAX_SKIN_MARKS = 8;
+// How far light that falls on a lip reaches round it: 0 lights only what faces the lamp, 1 all but the far side
+const LIP_WRAP = 0.8;
 
 function resolveBirthmarkType(val) {
   if (typeof val === 'number' && Number.isFinite(val)) {
@@ -115,6 +117,7 @@ export function createSkinMaterial(textures = {}, opts = {}) {
     uJawOpen: { value: 0.0 },
     uKeyLightDir: { value: new THREE.Vector3(0.45, 0.35, 0.82).normalize() },
     uKeyLightColor: { value: new THREE.Color('#fff4e6') },
+    uKeyLightPower: { value: 2.38 },
   };
 
   // Self-load hairline_mask.png if caller did not pass it via textures
@@ -234,6 +237,7 @@ export function createSkinMaterial(textures = {}, opts = {}) {
         uniform float uJawOpen;
         uniform vec3 uKeyLightDir;
         uniform vec3 uKeyLightColor;
+        uniform float uKeyLightPower;
 
         varying vec2 vSkinUv;
         varying vec2 vLid;
@@ -751,8 +755,15 @@ export function createSkinMaterial(textures = {}, opts = {}) {
           float sssScale = uSSS * (1.0 - mouthS) * headSssGate * (1.0 - nostrilS) * (1.0 - scalpUnderS);
           reflectedLight.directSpecular *= (1.0 - nostrilS) * (1.0 - scalpUnderS * 0.90);
           reflectedLight.indirectSpecular *= (1.0 - nostrilS) * (1.0 - scalpUnderS * 0.90);
+          // A lip is thin and full of blood: light that falls on it comes out all over it, so the part of a lip that
+          // faces away from the lamp is not dark as a fold is. Without this the upper lip, which faces down, was a
+          // brown band a fifth as bright as the skin above it and twice as red as on people (in even light theirs
+          // is 0.45 of that skin from the front and 0.7 from the side), and a dark band reads as a lip drawn in.
+          float lipLit = dot(geometryNormal, normalize((viewMatrix * vec4(uKeyLightDir, 0.0)).xyz));
+          reflectedLight.directDiffuse += diffuseColor.rgb * RECIPROCAL_PI * uKeyLightColor * uKeyLightPower * sMaskS.r * (1.0 - mouthS)
+            * (clamp((lipLit + ${LIP_WRAP.toFixed(2)}) / ${(1 + LIP_WRAP).toFixed(2)}, 0.0, 1.0) - max(lipLit, 0.0));
           // Where the lips lie against each other hardly any light gets in
-          float lipShade = 1.0 - vLipNear.y * (0.55 * (1.0 - smoothstep(-0.2, 1.2, vLipNear.x)) + 0.40 * (1.0 - smoothstep(-0.2, 5.0, vLipNear.x)));
+          float lipShade = 1.0 - vLipNear.y * (0.55 * (1.0 - smoothstep(-0.2, 1.2, vLipNear.x)) + 0.10 * (1.0 - smoothstep(-0.2, 3.0, vLipNear.x)));
           reflectedLight.directDiffuse *= lipShade;
           reflectedLight.indirectDiffuse *= lipShade;
           reflectedLight.directSpecular *= lipShade * lipShade;
@@ -808,7 +819,8 @@ export function createSkinMaterial(textures = {}, opts = {}) {
   };
 
   let creased = 0.3; // `wrinkles` of the person
-  function update(appearanceState = {}, exprState = null, keyLightDir = null, keyLightColor = null) {
+  function update(appearanceState = {}, exprState = null, keyLightDir = null, keyLightColor = null, keyLightPower = null) {
+    if (keyLightPower !== null) uniforms.uKeyLightPower.value = keyLightPower;
     if (appearanceState.skinTone !== undefined) {
       uniforms.uSkinTone.value = THREE.MathUtils.clamp(appearanceState.skinTone, 0, 1);
     }

@@ -9,7 +9,7 @@
  * face follows from the numbers. Expressions are solved per photo, so that a raised
  * brow or a lowered lid is not mistaken for the shape of the skull.
  */
-import { lipSteps, moveLips } from '../rig/sliders.js';
+import { lipSteps, moveLips, plainSliders } from '../rig/sliders.js';
 import { HEAD_PIVOT, buildRotationYXZ } from './landmarkMap.js';
 import { solveLinearSystem, solveWeakPerspectivePose } from './photoFitter.js';
 
@@ -237,9 +237,7 @@ export function splitIdentity(identity, { sliderDefs, sliderVectors, lips }) {
   const sliders = {};
   for (const s of sliderDefs) sliders[s.id] = s.id === 'lipFullness' ? within(s, lipSteps(identity, lips)) : within(s, values[defs.indexOf(s)]);
   moveLips(detail, -sliders.lipFullness, sliderVectors, lips); // first off, since the rig puts it on last
-  defs.forEach((s, i) => {
-    const v = sliders[s.id];
-    for (let k = 0; k < K; k++) detail[k] -= v * (V[i][k] || 0);
-  });
+  const plain = plainSliders(sliders, { sliderDefs, sliderVectors, lips }); // as the rig adds them, the mouth kept
+  for (let k = 0; k < detail.length; k++) detail[k] -= plain[k] || 0;
   return { sliders, detail };
 }

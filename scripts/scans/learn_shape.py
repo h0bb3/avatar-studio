@@ -21,16 +21,20 @@ def skull_align(X, ref, idx, w):
     return R, cb - R @ ca
 
 
+def lip_gap(V, G):
+    """How far the lips are apart, in m, as their points stand; below 0 they cut into each other."""
+    near = [abs(V[:, 0] - x) < .002 for x in (-.012, -.006, 0, .006, .012)]
+    return np.mean([V[n & G('upper_lip'), 1].min() - V[n & G('lower_lip'), 1].max() for n in near])
+
+
 def relax(V, m, G):
-    """Resting lips touch (the registrations leave a slit of a millimetre) and the lids rest on the iris."""
-    def gap(V):
-        near = [abs(V[:, 0] - x) < .002 for x in (-.012, -.006, 0, .006, .012)]
-        return np.mean([V[n & G('upper_lip'), 1].min() - V[n & G('lower_lip'), 1].max() for n in near])
+    """Resting lips are closed (the registrations leave a slit of a millimetre) and the lids rest on the iris.
+    The lips are pressed as far into each other as the template's: export_shape.py takes that back (`unpress`)."""
     names = [str(s) for s in m['expression_names']]; toward, lid_l, lid_r = (m['expression_basis'][names.index(k)] for k in ('lips_toward', 'eyes_closed_l', 'eyes_closed_r'))
-    target = gap(m['template_vertex_positions'])
+    target = lip_gap(m['template_vertex_positions'], G)
     a = 0.
     for _ in range(4):
-        g = gap(V + a * toward); a += (g - target) / 30e-3
+        g = lip_gap(V + a * toward, G); a += (g - target) / 30e-3
     return V + np.clip(a, -.15, .15) * toward + .06 * (lid_l + lid_r)
 
 

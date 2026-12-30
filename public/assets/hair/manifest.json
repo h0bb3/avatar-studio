@@ -66,7 +66,7 @@
    "pointsPerCard": 20,
    "numTris": 284848,
    "binBytes": 2571168,
-   "inHeadPct": 0.004,
+   "inHeadPct": 0.001,
    "author": "Avatar Studio",
    "license": "Apache-2.0",
    "source": "scripts/build_hair_grooms.py"
@@ -76,10 +76,10 @@
    "kind": "groom",
    "label": "Classic Bob",
    "bin": "classicBob.bin",
-   "numCards": 7486,
+   "numCards": 7487,
    "pointsPerCard": 12,
-   "numTris": 164692,
-   "binBytes": 1549642,
+   "numTris": 164714,
+   "binBytes": 1549849,
    "inHeadPct": 0.0,
    "author": "Avatar Studio",
    "license": "Apache-2.0",
@@ -94,7 +94,7 @@
    "pointsPerCard": 18,
    "numTris": 267580,
    "binBytes": 2431870,
-   "inHeadPct": 0.037,
+   "inHeadPct": 0.016,
    "author": "Avatar Studio",
    "license": "Apache-2.0",
    "source": "scripts/build_hair_grooms.py"
@@ -186,7 +186,7 @@
    "source": "scripts/build_hair_grooms.py"
   }
  ],
- "totalBytes": 16165374,
+ "totalBytes": 16165581,
  "cage": [
   12398,
   12358,

@@ -111,7 +111,7 @@ export async function checkRecipes(page, { assertCheck, snap, outDir }) {
   await upload('old.json');
   await toast('Loaded "Old"');
   const old = JSON.parse(await recipe());
-  assertCheck('recipe_of_version_1_loads', old.version === 2 && old.identity.gender === -0.6 && old.identityDetail?.length === 66 && old.identityDetail[65] === 0,
+  assertCheck('recipe_of_version_1_loads', old.version === 2 && old.identity.gender === -0.6 && old.identityDetail?.length === 68 && old.identityDetail[67] === 0,
     { version: old.version, gender: old.identity.gender, detail: old.identityDetail?.length });
 
   // A file without a name takes that of the file, which may be too long for one

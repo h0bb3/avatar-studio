@@ -250,7 +250,7 @@ def noise3(p, freq, seed):
 STEPS = 64
 
 
-def grow(f, fs, root, nrm, length, comb, rise, lam, lay, lift, stiff=0.35, hug=0.5, gravity=None, face_guard=0.0, free_y=None, h0=0.0008, body=None, cushion=None, front=None):
+def grow(f, fs, root, nrm, length, comb, rise, lam, lay, lift, stiff=0.35, hug=0.5, gravity=None, face_guard=0.0, free_y=None, h0=0.0008, body=None, cushion=None, front=None, lie=None):
     """
     Integrate strands from the scalp.
       comb(p, u)  desired direction (need not be tangent)
@@ -261,6 +261,7 @@ def grow(f, fs, root, nrm, length, comb, rise, lam, lay, lift, stiff=0.35, hug=0
       free_y      below this height nothing pulls inwards: the hair hangs
       body(p)     how thick the hair is at a place, times rise
       cushion(p)  metres that the hair stands off the scalp at a place, from the roots on
+      lie(p)      0..1: how firmly hair that stands off its place there is laid back on the head
     """
     n = len(root)
     p = root + nrm * h0
@@ -290,6 +291,11 @@ def grow(f, fs, root, nrm, length, comb, rise, lam, lay, lift, stiff=0.35, hug=0
         into = np.minimum((want * g).sum(-1, keepdims=True), 0)
         near = smoothstep(0.012, 0.0, d - target)[:, None]
         want = unit(want - g * into * near)
+        held = 0 if lie is None else lie(p) * smoothstep(0.0, 0.006, d - target)
+        if lie is not None:
+            # Hair lies on the head above the ears. A lock that left the top sideways kept its way while the skull
+            # curved off under it, and hung three centimetres outside the temples
+            want = unit(want - g * (np.maximum((want * g).sum(-1, keepdims=True), 0) + 0.5) * held[:, None])
         t = unit(t * (1 - stiff) + want * stiff)
         p = p + t * ds
         d = f.val(p)
@@ -298,7 +304,7 @@ def grow(f, fs, root, nrm, length, comb, rise, lam, lay, lift, stiff=0.35, hug=0
         pull = np.maximum(d - target, 0)
         if free_y is not None:
             pull = pull * smoothstep(free_y - 0.012, free_y + 0.02, p[:, 1])
-        p = p + g2 * (push - pull * hug * 0.25)[:, None]
+        p = p + g2 * (push - pull * lerp(hug * 0.25, 0.6, held))[:, None]
         if face_guard > 0:
             p = guard_face(p, 0.22 * face_guard, front)
         path.append(p.copy())
@@ -969,18 +975,22 @@ def style_sidePart(gr):
     return out
 
 
+FRONT = 1.5  # times the loft just behind the hairline in front
+
+
 def long_style(gr, *, seed, part_x, part_bend, layers, ylen, rise, wave=None, clumps=170, k=14, curl_under=0.0,
                sweep=0.80, guard=1.0, tip=0.45, free_y=0.315, clump_amt=(0.35, 0.8), noise=0.10,
-               drape=0.0, split=84, inward=0.22, side=0.5, loft=0.016):
+               drape=0.0, split=84, inward=0.22, crown=0.62, loft=0.011):
     """Hair that is parted, falls over the ears and hangs: bob, wavy, long.
 
-    It is thickest over the crown (rise) and thins to `side` of that at the temples. As thick there as on
-    top, or flat along the parting, it makes the head look square.
-
-    Over the top of the head it stands `loft` off the scalp. Seen from the side the hair of 85 scanned women with
-    their hair down stands 13 to 17 mm over the skull all along the top (most between 5 and 28), ours stood 2 to 8:
-    a head flat on top, which is what looked deformed. More `rise` did not help, since rise is reached centimetres
-    from the roots and the top of the outline is hair near its roots.
+    Hair lies on the head down to the ears and hangs from there. Measured on the outlines of 85 scanned women with
+    their hair down, from the front and from the side, it stands 13 mm over the top of the skull, 13 to 19 mm beside
+    the head from the crown down to the eyes, 27 at the nose and 44 at the mouth (medians, on the hair labels of their photos; the
+    drawn hair is 5 mm wider than the locks, which the numbers here allow for). Ours hung 25 to 40 mm outside the
+    temples in every version, wider than the hair of 85 women in a hundred: a box round the head, which is what made
+    the women look deformed. A lock left the top sideways and kept its way while the skull curved off under it.
+    So `lie` lays it back, `rise` is the thickness beside the ears, `crown` times that over the top, and `loft` is
+    what the hair stands off the scalp from its roots on, half as much again just behind the hairline in front.
 
     Their hair also leans back as it falls: from the side its front edge is 4 mm behind the corner of the eye, 13 at
     the cheek and 25 at the mouth and jaw (those who wear it over the cheek at all). Ours hung straight down from the
@@ -990,8 +1000,11 @@ def long_style(gr, *, seed, part_x, part_bend, layers, ylen, rise, wave=None, cl
     gr = gr.round
 
     def cushion(q):
-        # most a few centimetres behind the hairline, less at the back of the crown, where the hair is thick already
-        return loft * smoothstep(0.350, 0.392, q[:, 1]) * smoothstep(0.0, 0.020, inside(q, gr.hairline)) * lerp(1, 0.25, smoothstep(-0.020, -0.075, q[:, 2]))
+        # most just behind the hairline in front, where hair rises before it is combed aside
+        return loft * smoothstep(0.350, 0.392, q[:, 1]) * smoothstep(0.0, 0.012, inside(q, gr.hairline)) * lerp(1, FRONT, smoothstep(0.035, 0.065, q[:, 2]))
+
+    def lie(q):
+        return smoothstep(0.300, 0.330, q[:, 1])
 
     def front(y):
         return np.interp(y, [0.130, 0.185, 0.212, 0.236, 0.275, 0.300, 0.330], [0.110, 0.060, 0.044, 0.042, 0.055, 0.064, 0.072])
@@ -1033,18 +1046,17 @@ def long_style(gr, *, seed, part_x, part_bend, layers, ylen, rise, wave=None, cl
     layers = layers + [(1700, 0.0, 0.7, [1, 1, 1, 0, 0, 0, 0, 0], (0.0028, 0.0046)), (1700, 0.0, 0.35, [1, 1, 1, 0, 0, 0, 0, 0], (0.0026, 0.0040))]
 
     def body(q):
-        # and thinner at the forehead than over the crown, which then closes the outline behind the parting
-        top = np.clip((q[:, 1] - 0.330) / 0.076, 0, 1) ** 1.8
-        crown = 0.92 + 0.36 * np.exp(-((q[:, 0] / 0.036) ** 2))
+        # `rise` beside the head at the ears, `crown` of that over the top: hair from above lies over what grows below
+        up = np.clip((q[:, 1] - 0.310) / 0.075, 0, 1)
         # Where the parting ends it rises slowly, or a tuft stands there
         off = smoothstep(0.004, 0.030, np.abs(q[:, 0] - line(q)))
         low = np.clip((q[:, 2] - lerp(-0.034, 0.006, off)) / lerp(0.056, 0.052, off), 0, 1)
-        return lerp(side, lerp(crown, lerp(0.16, 0.28, off), low * low * (3 - 2 * low)), top)
+        return lerp(1, lerp(crown, lerp(0.25, 0.40, off), low * low * (3 - 2 * low)), up)
 
     def lay_down(P):
-        # Nothing stands out of the crown
+        # Nothing stands out of the hair above the ears
         q = P.reshape(-1, 3)
-        over = np.maximum(gr.f.val(q) - (0.0010 + np.maximum(cushion(q), 0.92 * rise * body(q))), 0) * smoothstep(0.375, 0.390, q[:, 1])
+        over = np.maximum(gr.f.val(q) - (0.0010 + np.maximum(cushion(q), rise * body(q)) + (0.5 * wave[0] if wave else 0)), 0) * lie(q)
         return smooth_path((q - gr.fs.grad(q) * over[:, None]).reshape(P.shape), 6)
 
     def combing(side0, fore):
@@ -1101,7 +1113,7 @@ def long_style(gr, *, seed, part_x, part_bend, layers, ylen, rise, wave=None, cl
         bare = behind_part(p)
         lift = lift * (1 - 0.8 * bare)
         P = grow(gr.f, gr.fs, p, n, L, comb, np.full(m, rise * (0.4 if short else 1)), lerp(lerp(0.020, 0.012, smoothstep(0.3, 0.8, np.abs(side0))), 0.050, bare), lay, lift, body=body, stiff=0.16, hug=0.55,
-                 gravity=lambda q, s, u: 0.9 * smoothstep(0.34, 0.30, q[:, 1]), face_guard=guard, free_y=free_y, cushion=cushion, front=front)
+                 gravity=lambda q, s, u: 0.9 * smoothstep(0.34, 0.30, q[:, 1]), face_guard=guard, free_y=free_y, cushion=cushion, front=front, lie=lie)
         P = smooth_path(P, 30)
         key = p + side0[:, None] * np.array([0.05, 0, 0])
         P, own = clump(P, key, clumps, rng.uniform(*clump_amt, m) * (0.0 if parting else 1.0), 1.3, rng)
@@ -1178,7 +1190,7 @@ def style_classicBob(gr):
         # Even line at the jaw, a touch longer in front
         return 0.196 - 0.010 * smoothstep(-0.02, 0.08, p[:, 2]) + rng.normal(0, 0.0022, m) + 0.010 * (rng.random(m) < 0.12) * rng.random(m)
 
-    return long_style(gr, seed=71, part_x=0.022, part_bend=0.0015, ylen=ylen, rise=0.0190, side=0.50, curl_under=0.010, k=12, tip=0.62,
+    return long_style(gr, seed=71, part_x=0.022, part_bend=0.0015, ylen=ylen, rise=0.0130, curl_under=0.010, k=12, tip=0.62,
                       clump_amt=(0.15, 0.55), noise=0.05, clumps=210,
                       layers=[(1700, 0.0, 0.5, DENSE, (0.0085, 0.0115)), (1500, 0.4, 1.0, MIXED, (0.0055, 0.0085)),
                               (420, 0.7, 1.15, AIRY, (0.0030, 0.0050))])
@@ -1188,7 +1200,7 @@ def style_mediumWavy(gr):
     def ylen(p, rng, m):
         return 0.142 + 0.030 * rng.random(m) ** 2 + 0.014 * smoothstep(0.03, 0.10, p[:, 2]) * rng.random(m)
 
-    return long_style(gr, seed=81, part_x=0.010, part_bend=0.0030, ylen=ylen, rise=0.0185, side=0.45, wave=(0.0105, 0.078, 0.050), k=20, inward=0.30, loft=0.019,
+    return long_style(gr, seed=81, part_x=0.010, part_bend=0.0030, ylen=ylen, rise=0.0120, wave=(0.0105, 0.078, 0.050), k=20, inward=0.30,
                       clumps=95, clump_amt=(0.50, 0.90), layers=[
                           (1600, 0.0, 0.5, DENSE, (0.0085, 0.0115)), (1500, 0.4, 1.0, MIXED, (0.0055, 0.0085)),
                           (480, 0.6, 1.0, AIRY, (0.0028, 0.0048))])
@@ -1201,7 +1213,7 @@ def style_longLayered(gr):
         base = 0.076 + 0.045 * rng.random(m) ** 2.2
         return lerp(base, 0.082 + 0.085 * rng.random(m) ** 1.4, fr * 0.8)
 
-    return long_style(gr, seed=91, part_x=-0.004, part_bend=0.0020, ylen=ylen, rise=0.0175, side=0.42, wave=(0.0045, 0.120, 0.110), k=18, drape=1.0, inward=0.50, loft=0.019,
+    return long_style(gr, seed=91, part_x=-0.004, part_bend=0.0020, ylen=ylen, rise=0.0130, wave=(0.0045, 0.120, 0.110), k=18, drape=1.0, inward=0.50,
                       clumps=150, clump_amt=(0.35, 0.85), tip=0.36, layers=[
                           (1700, 0.0, 0.5, DENSE, (0.0088, 0.0120)), (1700, 0.4, 1.0, MIXED, (0.0056, 0.0088)),
                           (520, 0.6, 1.0, AIRY, (0.0028, 0.0048))])

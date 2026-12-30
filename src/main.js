@@ -915,7 +915,7 @@ async function init() {
     syncKeyLightDir();
     const shaderAppearance = buildShaderAppearance();
     gnmModel.setTeeth({ crooked: state.appearance.teethCrooked, size: state.appearance.teethSize });
-    gnmModel.update(shaderAppearance, keyLightDir);
+    gnmModel.update(shaderAppearance, keyLightDir, studioScene.keyLight.intensity);
     paintSkin(shaderAppearance, !hairSystem?.group.visible);
     hairSystem?.update?.({ ...state.hair, stubble: state.appearance.stubble, stubbleColor: state.appearance.stubbleColor }, gnmModel, keyLightDir, hairLights());
     eyewear?.update(state.eyewear);

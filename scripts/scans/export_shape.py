@@ -15,7 +15,7 @@ from scipy.sparse.linalg import factorized
 
 import ava
 import shape
-from learn_shape import HELD_OUT, people
+from learn_shape import HELD_OUT, lip_gap, people
 
 sys.path.insert(0, str(ava.ROOT / 'scripts'))
 from build_gnm_assets import NUM_ID_MODES, build_semantic_sliders, compute_vertex_normals  # noqa: E402
@@ -68,15 +68,17 @@ STEP = 7.0      # mm of lip height for one step of the slider on ordinary lips
 REACH = 2.5, 6.5  # mm: so fast the steps shrink towards thin and towards full, or people pass what anybody has
 # Thin lips are not sucked-in lips. Among the scanned, thin-lipped people are older and their whole mouth lies further
 # back, the lower lip flat against the teeth, and a slider that follows them looks toothless. So the slider says how
-# a mouth looks from the side at each lip height: mm more or less than on ordinary lips, at the thin end and the full.
-# The full end is the fullest fifth of people. The thin end is the third of the thinnest fifth whose lower lip stands
-# out most (16 people): their upper lip stands as far out as an ordinary one, their lower lip half a millimetre
-# further (it is 0.5 mm behind the upper one, on ordinary mouths 1.1), and it is nearly as round. With the lower lip
-# only as far out as on ordinary mouths, the thin upper lip stood over it like a beak, and that too looked sucked in.
-ENDS = -6.3, 7.0                    # mm of lip height from ordinary: the thinnest and the fullest fifth of people
-SIDE = {'upper': (-.15, 2.7),       # how far the upper lip stands in front of the line from under the nose to the chin
-        'lower': (.5, 3.3),         # and the lower lip
-        'round': (-.45, 1.1)}       # how far the lower lip bulges over the chord from where the lips meet to the fold above the chin
+# a mouth looks from the side at each lip height: mm more or less than on the average head, at its two ends (-2, +2).
+# The full end is what people with lips that tall have. The thin end is the third of the thinnest fifth whose lower lip
+# stands out most (16 people): their upper lip stands as far out as an ordinary one, their lower lip half a millimetre
+# further (it is 0.5 mm behind the upper one, on ordinary mouths 1.1), and it is as round. With the lower lip only as
+# far out as on ordinary mouths, the thin upper lip stood over it like a beak, and that too looked sucked in.
+ENDS = tuple(sign * r * np.arcsinh(2 * STEP / r) for sign, r in zip((-1, 1), REACH))   # mm of lip height from ordinary
+SIDE = {'upper': (-.13, 3.7),       # how far the upper lip stands in front of the line from under the nose to the chin
+        'lower': (.68, 4.8),        # and the lower lip
+        'round': (0., 2.15)}        # how far the lower lip bulges over the chord from where the lips meet to the fold above the chin
+# The lips' own modes: one mm of lip height, and one mm of each measure of SIDE, each alone
+OWN = ('height', *SIDE)
 
 
 def from_the_side(m, T):
@@ -107,6 +109,46 @@ def from_the_side(m, T):
     return seen
 
 
+def unpress(m, mean):
+    """The way from the average head to one whose lips only touch.
+    Every scan's lips were closed with GNM's `lips_toward` until they cut as far into each other as the template's
+    (`relax` in learn_shape.py), the same for everybody, so the average head carries all of it and the modes none.
+    The rig then lifted the inner rows apart again (`seatLips`), but the whole lip had moved: each lip's bead was
+    squashed, and the notch between the lips, seen from the side, lost a fifth of its depth behind the upper lip and
+    a third behind the lower one. Lips with a shallow notch between flat beads look drawn in."""
+    names = [str(s) for s in m['expression_names']]; toward = m['expression_basis'][names.index('lips_toward')]
+    G = lambda n: group(m, n)
+    a = 0.
+    for _ in range(4):
+        a += lip_gap(mean + a * toward, G) / 30e-3
+    print(f'lips: pressed {-lip_gap(mean, G) * 1000:.2f} mm into each other; taken back with {-a:.3f} of lips_toward')
+    return np.float32(a * toward)
+
+
+# The registered heads fill the notch between the lips: the red of a lip is a bead that turns in to where the lips meet,
+# and the mesh draws it flatter. Measured on the side photos of 253 people against the outline of their own heads as
+# the rig makes them: so many mm too far out, by row of each lip from the inside out, and in the fold above the chin.
+# The modes are differences between people and carry none of it, so the average head takes it all.
+FILLED = {'upper': (.3, .6, .9, .6, .15), 'lower': (.3, .6, 1.25, .55, .05)}
+FOLD = .4
+
+
+def notch(m, mean, rows):
+    """The way from the average head to one with the notch between the lips and the fold above the chin that people
+    have (FILLED, FOLD), fading out towards the corners of the mouth."""
+    d = np.zeros_like(mean); n = len(rows['upper'][0])
+    smooth = lambda t: t * t * (3 - 2 * t)
+    side = smooth(np.clip((1 - np.abs(np.linspace(-1, 1, n))) / .4, 0, 1))
+    for lip, mm in FILLED.items():
+        for r, row in enumerate(rows[lip]):
+            d[row, 2] = -mm[r] / 1000 * side
+    red = np.unique(np.concatenate([np.ravel(rows[lip]) for lip in FILLED]))
+    v = np.setdiff1d(np.flatnonzero(group(m, 'skin_exterior') & (mean[:, 2] > .09)), red)
+    below = (mean[rows['upper'][2][n // 2], 1] - mean[v, 1]) * 1000          # mm under the line between the lips
+    d[v, 2] = -FOLD / 1000 * smooth(np.clip(1 - np.abs(below - 15.7) / 5.5, 0, 1)) * smooth(np.clip((22 - np.abs(mean[v, 0]) * 1000) / 10, 0, 1))
+    return np.float32(d)
+
+
 def lip_height(V):
     return (V[UPPER[0], 1] - V[LOWER[-1], 1]) * 1000
 
@@ -118,25 +160,31 @@ def round_the_mouth(m, T):
     return (near * near * (3 - 2 * near))[:, None], group(m, 'skin_exterior') & (far > .024) & (far < .030)
 
 
-def lip_curve(m, T, X):
-    """How the mouth changes with its lips: `rise` per mm of lip height and `bend` per mm squared, both only round the
-    mouth, and how many mm people's lip heights spread. The scanned people `X` show how heads differ with lip height
-    and with each measure of SIDE. The curve takes the lip height where the slider goes and the measures where SIDE says."""
-    high = np.array([lip_height(x) for x in X])
+def lip_measures(m, T):
+    """A head's lip height and its three measures from the side, in mm, in the order of OWN."""
     seen = from_the_side(m, T)
-    F = np.array([[v[k] for k in SIDE] for v in map(seen, X)])
-    A = np.concatenate([np.ones((len(X), 1)), (high - high.mean())[:, None], F - F.mean(0)], 1)
+
+    def measure(V):
+        side = seen(V)
+        return np.array([lip_height(V)] + [side[k] for k in SIDE])
+    return measure
+
+
+def lip_curve(m, T, X):
+    """How a mouth changes with its lips. The scanned people `X` show how heads differ with one mm of lip height and
+    with one mm of each measure of SIDE, the others held still: four fields, only round the mouth. And the slider's
+    curve: each measure of SIDE as a parabola through ordinary lips and the two ends, `line` per mm of lip height
+    and `curve` per mm squared."""
+    measure = lip_measures(m, T)
+    F = np.array([measure(x) for x in X])
+    A = np.concatenate([np.ones((len(X), 1)), F - F.mean(0)], 1)
     per = np.linalg.lstsq(A, X.reshape(len(X), -1), rcond=None)[0][1:].reshape(A.shape[1] - 1, -1, 3)
-    # Each measure as a parabola through ordinary lips and its two ends
     ends = np.array([[d, d * d] for d in ENDS])
     line, curve = np.linalg.solve(ends, np.array([SIDE[k] for k in SIDE]).T)
-    rise, bend = per[0] + np.tensordot(line, per[1:], 1), np.tensordot(curve, per[1:], 1)
     # What the whole lower face does along with it belongs to other sliders
     near, ring = round_the_mouth(m, T)
-    print(f'lips: height {high.mean():.1f} mm, 2 to 98 %: {np.percentile(high, [2, 98]).round(1)}; from the side', {k: round(float(v), 2) for k, v in zip(SIDE, F.mean(0))})
-    for name, sel in (('thinnest fifth', high < np.percentile(high, 20)), ('fullest fifth', high > np.percentile(high, 80))):
-        print(f'  {name}: height {high[sel].mean():.1f}', {k: round(float(v), 2) for k, v in zip(SIDE, F[sel].mean(0))})
-    return np.float32(near * (rise - rise[ring].mean(0))), np.float32(near * (bend - bend[ring].mean(0))), float(high.std())
+    print(f'lips: 2 to 98 % of heights {np.percentile(F[:, 0], [2, 98]).round(1)}; people', {k: round(float(v), 2) for k, v in zip(OWN, F.mean(0))})
+    return [np.float32(near * (p - p[ring].mean(0))) for p in per], line, curve
 
 
 def lip_rows(m, T):
@@ -213,13 +261,15 @@ def main():
     T = m['template_vertex_positions'].astype(np.float32); K = min(NUM_ID_MODES, len(z['basis']))
     basis, jbasis = z['basis'][:K], z['jbasis'][:K]
     offset, basis = z['mean'] - T, basis.copy()
+    offset = offset + unpress(m, T + offset)
     rows = lip_rows(m, T)
+    offset = offset + notch(m, T + offset, rows)
     X, _, ids = people(m)
     X = np.array([x for x, i in zip(X, ids) if i not in HELD_OUT]); ids = [i for i in ids if i not in HELD_OUT]
     X = (X + X[:, m['mirror_indices']] * [-1, 1, 1]) / 2
-    rise, bend, spread = lip_curve(m, T, X)
+    own, line, curve = lip_curve(m, T, X)
     gender, same_sex = sexes(m, basis, z['mean'], X, ids)
-    fields = [offset, *basis, rise, bend]
+    fields = [offset, *basis, *own]
     mend_midline(rows, fields)
     hidden = group(m, 'skin') & ~group(m, 'skin_exterior') & (T[:, 2] > .03)
     # No camera sees into a nostril, and the registration pinches it shut
@@ -232,17 +282,29 @@ def main():
     normals = compute_vertex_normals(T, m['triangles'].astype(np.int32))
     meta, vectors = build_semantic_sliders(T, normals, basis, m['mirror_indices'].astype(np.int32), groups)
     vectors['gender'] = [round(float(c), 6) for c in gender]
-    # The lips get two modes of their own after the learned ones: the learned ones cannot thin the lips without drawing
-    # the mouth back, since that is what thin-lipped people have. One unit is as much as people's lip heights differ.
-    rise[mouth] *= ALONG; bend[mouth] *= ALONG
-    rise /= lip_height(rise); bend -= rise * lip_height(bend)
-    basis = np.concatenate([basis, [rise * spread, bend * spread ** 2]]); jbasis = np.concatenate([jbasis, np.zeros_like(jbasis[:2])])
+    # The lips get modes of their own after the learned ones: the learned ones cannot thin the lips without drawing the
+    # mouth back, since that is what thin-lipped people have. Each of the four changes one measure of OWN by one mm on
+    # the average head and leaves the other three alone.
+    mean = T + offset
+    measure = lip_measures(m, T)
+    for f in own: f[mouth] *= ALONG
+    each = np.array([measure(mean + f) - measure(mean) for f in own]).T          # mm of every measure, per field
+    pure = np.tensordot(np.linalg.inv(each).T, np.array(own), 1).astype(np.float32)
+    print('lips: the four modes, mm of', OWN, [np.round(measure(mean + f) - measure(mean), 2).tolist() for f in pure])
+    # A head keeps its mouth: what the learned modes do to the four measures is taken back in the lips' own modes, for
+    # a random face and for every slider but the lips and the sex (`keepLips` in sliders.js). Without it three of the
+    # six start avatars got a mouth further in than most people's by chance and by age: thin lips that look sucked in.
+    keep = -np.array([(measure(mean + b) - measure(mean - b)) / 2 for b in basis]).T
+    print('lips: a learned mode moves them by up to', np.abs(keep).max(1).round(2), 'mm a standard deviation; all 64 together', np.linalg.norm(keep, axis=1).round(2))
+    # One unit of a lip mode is as much as heads made by the learned modes differ in that measure, like the others'
+    unit = np.linalg.norm(keep, axis=1)
+    basis = np.concatenate([basis, pure * unit[:, None, None]]); jbasis = np.concatenate([jbasis, np.zeros_like(jbasis[:len(pure)])])
     mir = m['mirror_indices']
     height = [lip_height((b + b[mir] * [-1, 1, 1]) / 2) for b in basis]
-    vectors['lipFullness'] = [0.] * K + [round(STEP / spread, 6), 0.]
-    mean = T + offset
-    lips = {'mean': round(float(lip_height(mean)), 3), 'step': STEP, 'reach': REACH, 'modes': [K, K + 1],
-            'height': [round(float(c), 6) for c in height], 'bend': [0.] * (K + 1) + [round(1 / spread ** 2, 7)], **rows}
+    vectors['lipFullness'] = [0.] * K + [round(float(STEP * v / u), 6) for v, u in zip([1, *line], unit)]
+    lips = {'mean': round(float(lip_height(mean)), 3), 'step': STEP, 'reach': REACH, 'modes': list(range(K, K + len(pure))),
+            'height': [round(float(c), 6) for c in height], 'bend': [0.] * (K + 1) + [round(float(v / u), 7) for v, u in zip(curve, unit[1:])],
+            'keep': [[round(float(c), 5) for c in row] for row in keep / unit[:, None]], **rows}
     K = len(basis)
     q = lambda x, s: np.clip(np.round(x / s * 32767), -32767, 32767).astype(np.int16)
     scales = np.abs(basis).max((1, 2)).astype(np.float32); ms = np.float32(np.abs(offset).max())

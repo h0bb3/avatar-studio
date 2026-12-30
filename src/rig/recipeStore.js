@@ -75,13 +75,13 @@ export function readRecipe(input, expressionNames) {
 
 /**
  * A recipe of an earlier version, said as today's.
- * Version 1 had 64 numbers of detail: the lips now have two modes of their own after them. Its gender slider was
+ * Version 1 had 64 numbers of detail: the lips now have four modes of their own after them. Its gender slider was
  * drawn by hand and reached a third of the way to the average woman or man; today's is learned and reaches it at 1.
  * The faces it made are not kept exactly: lips and sex were what was wrong with them.
  */
 function asToday(recipe) {
   if (recipe.version === 1) {
-    if (Array.isArray(recipe.identityDetail) && recipe.identityDetail.length === 64) recipe.identityDetail.push(0, 0);
+    if (Array.isArray(recipe.identityDetail) && recipe.identityDetail.length === 64) recipe.identityDetail.push(0, 0, 0, 0);
     const gender = recipe.identity?.gender;
     if (typeof gender === 'number') recipe.identity.gender = Math.max(-1, Math.min(1, 2 * gender));
     recipe.version = 2;
