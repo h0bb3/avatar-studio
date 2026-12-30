@@ -4,34 +4,10 @@ import * as THREE from 'three';
 import { GLTFExporter } from 'three/examples/jsm/exporters/GLTFExporter.js';
 import { sparseMorphs } from './sparseMorphs.js';
 import { createTeeth } from './teeth.js';
+import { BARE_ROWS, createLids, LID_ROWS } from './lids.js';
 import { createSkinMaterial, createBustPedestalMaterial } from '../render/skinShader.js';
 import { createEyeInnerMaterial, createEyeOuterMaterial, LID_REACH } from '../render/eyeShader.js';
 import { createTeethGumsMaterial, createTongueMaterial } from '../render/mouthShader.js';
-
-/**
- * Per skin vertex: x = the wet rim of the eyelid, between the lashes and the eyeball, y = the red corner by the nose.
- */
-function lidRims(rest, basePos, anchors) {
-  const out = new Float32Array((rest.length / 3) * 2);
-  for (const side of ['left', 'right']) {
-    const eye = anchors.eyeCenters?.[side];
-    const c = eye?.center || eye;
-    const lids = ['upper', 'lower'].map((k) => (anchors.lashes?.[`${k}_${side}`] || []).map((v) => basePos.subarray(v * 3, v * 3 + 3)));
-    if (!c || !lids[0].length) continue;
-    const corner = lids[0][0];
-    const line = lids.flat();
-    for (let i = 0; i < rest.length; i += 3) {
-      const far = (p) => Math.hypot(rest[i] - p[0], rest[i + 1] - p[1], rest[i + 2] - p[2]);
-      const r = far(c);
-      if (r > 0.02) continue;
-      const near = Math.min(...line.map(far));
-      const o = (i / 3) * 2;
-      out[o] = Math.max(out[o], (1 - THREE.MathUtils.smoothstep(r, 0.0150, 0.0161)) * (1 - THREE.MathUtils.smoothstep(near, 0.003, 0.005)));
-      out[o + 1] = Math.max(out[o + 1], 1 - THREE.MathUtils.smoothstep(far(corner), 0.0008, 0.0030));
-    }
-  }
-  return out;
-}
 
 /**
  * Where creases are drawn: the place on the template, without the small slips of the scans' points along the skin.
@@ -74,6 +50,7 @@ const ASSET_FILES = [
   { key: 'meshBuf', url: './assets/gnm_mesh.bin', type: 'buffer', weight: 0.14 },
   { key: 'identityBuf', url: './assets/gnm_identity.bin', type: 'buffer', weight: 0.67 },
   { key: 'exprBuf', url: './assets/gnm_expressions.bin', type: 'buffer', weight: 0.12 },
+  { key: 'lidsBuf', url: './assets/lids.bin', type: 'buffer', weight: 0.01 },
 ];
 
 const DTYPE_CTORS = {
@@ -202,7 +179,7 @@ export async function loadGnmModel(textures, onProgress) {
     })
   );
 
-  const { meta, sliders: sliderData, anchors, meshBuf, identityBuf, exprBuf } = loaded;
+  const { meta, sliders: sliderData, anchors, meshBuf, identityBuf, exprBuf, lidsBuf } = loaded;
   const numOrig = meta.canonical.numVerts;
 
   // Canonical rest arrays
@@ -251,7 +228,11 @@ export async function loadGnmModel(textures, onProgress) {
   }
 
   // Semantic slider state & PCA vector lookup
-  const sliderDefs = sliderData.sliders || [];
+  const sliderDefs = [...(sliderData.sliders || [])];
+  // The fold of the upper eyelid is not among the learned shapes: src/rig/lids.js draws it
+  sliderDefs.splice(sliderDefs.findIndex((s) => s.id === 'eyeDepth') + 1, 0, {
+    id: 'lidFold', label: 'Eyelid Fold', category: 'Brows & Eyes', min: -1, max: 1, default: 0, minLabel: 'None (monolid)', maxLabel: 'Deep',
+  });
   const sliderVectors = sliderData.vectors || {};
   const lips = sliderData.lips;
   const semanticValues = {};
@@ -334,8 +315,8 @@ export async function loadGnmModel(textures, onProgress) {
   const bustMatCtrl = createBustPedestalMaterial();
   const eyeLeftInnerCtrl = createEyeInnerMaterial(textures, 'left');
   const eyeRightInnerCtrl = createEyeInnerMaterial(textures, 'right');
-  const eyeLeftOuterCtrl = createEyeOuterMaterial();
-  const eyeRightOuterCtrl = createEyeOuterMaterial();
+  const eyeLeftOuterCtrl = createEyeOuterMaterial(eyeLeftInnerCtrl.upperLid);
+  const eyeRightOuterCtrl = createEyeOuterMaterial(eyeRightInnerCtrl.upperLid);
   const teethMatCtrl = createTeethGumsMaterial();
   const tongueMatCtrl = createTongueMaterial();
 
@@ -378,20 +359,34 @@ export async function loadGnmModel(textures, onProgress) {
     eye_right_outer: eyeRightOuterCtrl.material,
   };
 
+  const origOf = (name) => readTypedSlice(meshBuf, meta.parts[name].renderToOrig);
+  const lidRing = createLids(lidsBuf, {
+    basePos, renderToOrig: origOf('skin'), indices: readTypedSlice(meshBuf, meta.parts.skin.indices),
+    eyes: Object.fromEntries(['left', 'right'].map((side) => [side, {
+      centre: anchors.eyeCenters[side].center, white: anchors.eyeCenters[side].radius,
+      ball: [...origOf(`eye_${side}_inner`), ...origOf(`eye_${side}_outer`)],
+    }])),
+  });
+
   for (const name of partOrder) {
     const info = meta.parts[name];
     if (!info) continue;
     const renderToOrig = readTypedSlice(meshBuf, info.renderToOrig);
-    const uvs = readTypedSlice(meshBuf, info.uvs);
     const indices = readTypedSlice(meshBuf, info.indices);
-    const positions = new Float32Array(info.numVerts * 3);
-    const normals = new Float32Array(info.numVerts * 3);
+    // The ring of the eyelids comes after the skin's own points and takes its values from the skin round it
+    const total = info.numVerts + (name === 'skin' ? lidRing.count : 0);
+    const withLids = (values, size) => {
+      if (name !== 'skin') return values;
+      const all = new Float32Array(total * size);
+      all.set(values);
+      return lidRing.spread(values, size, all);
+    };
 
     const geom = new THREE.BufferGeometry();
-    geom.setAttribute('position', new THREE.BufferAttribute(positions, 3));
-    geom.setAttribute('normal', new THREE.BufferAttribute(normals, 3));
-    geom.setAttribute('uv', new THREE.BufferAttribute(uvs, 2));
-    geom.setIndex(new THREE.BufferAttribute(indices, 1));
+    geom.setAttribute('position', new THREE.BufferAttribute(new Float32Array(total * 3), 3));
+    geom.setAttribute('normal', new THREE.BufferAttribute(new Float32Array(total * 3), 3));
+    geom.setAttribute('uv', new THREE.BufferAttribute(withLids(readTypedSlice(meshBuf, info.uvs), 2), 2));
+    geom.setIndex(new THREE.BufferAttribute(name === 'skin' ? lidRing.index : indices, 1));
 
     // Attach canonical rest position attribute so skin/mouth shaders anchor
     // freckles, blush, makeup, wrinkles, nostril depth, and molars with zero sliding.
@@ -404,11 +399,12 @@ export async function loadGnmModel(textures, onProgress) {
         restPos[i3 + 1] = basePos[o3 + 1];
         restPos[i3 + 2] = basePos[o3 + 2];
       }
-      geom.setAttribute('aRestPos', new THREE.BufferAttribute(restPos, 3));
+      geom.setAttribute('aRestPos', new THREE.BufferAttribute(withLids(restPos, 3), 3));
       if (name === 'skin') {
-        geom.setAttribute('aLid', new THREE.BufferAttribute(lidRims(restPos, basePos, anchors), 2));
-        geom.setAttribute('aCrease', new THREE.BufferAttribute(creasePositions(basePos, meanPos, indices, renderToOrig), 3));
-        geom.setAttribute('aLipNear', new THREE.BufferAttribute(new Float32Array(info.numVerts * 2), 2));
+        geom.setAttribute('aLid', new THREE.BufferAttribute(lidRing.paint, 3));
+        geom.setAttribute('aLidSkin', new THREE.BufferAttribute(lidRing.skinFrom(geom.attributes.uv.array), 3));
+        geom.setAttribute('aCrease', new THREE.BufferAttribute(withLids(creasePositions(basePos, meanPos, indices, renderToOrig), 3), 3));
+        geom.setAttribute('aLipNear', new THREE.BufferAttribute(new Float32Array(total * 2), 2));
       }
     }
 
@@ -416,7 +412,7 @@ export async function loadGnmModel(textures, onProgress) {
       for (const [attrName, attrInfo] of Object.entries(info.attrs)) {
         const attrData = readTypedSlice(meshBuf, attrInfo);
         const itemSize = Math.round(attrInfo.count / info.numVerts);
-        geom.setAttribute(attrName, new THREE.BufferAttribute(attrData, itemSize));
+        geom.setAttribute(attrName, new THREE.BufferAttribute(withLids(attrData, itemSize), itemSize));
       }
     }
 
@@ -655,13 +651,9 @@ export async function loadGnmModel(textures, onProgress) {
 
   /** Where the lids stand over each eyeball now, as elevation by azimuth: the eyes are shaded along them. */
   function updateLids() {
-    for (const [ctrl, joint, side] of [[eyeLeftInnerCtrl, 2, 'left'], [eyeRightInnerCtrl, 3, 'right']]) {
-      const [cx, cy, cz] = [0, 1, 2].map((a) => jointPos[joint * 3 + a]);
+    for (const [ctrl, joint] of [[eyeLeftInnerCtrl, 2], [eyeRightInnerCtrl, 3]]) {
       for (const [key, upper] of [['upper', 1], ['lower', -1]]) {
-        const line = (anchors.lashes?.[`${key}_${side}`] || []).map((v) => {
-          const x = canonicalExpr[v * 3] - cx, y = canonicalExpr[v * 3 + 1] - cy, z = canonicalExpr[v * 3 + 2] - cz;
-          return [Math.atan2(x, z), Math.atan2(y, Math.hypot(x, z))];
-        });
+        const line = lidRing.sides[joint - 2].line[key];
         const out = ctrl.lids[key];
         const ends = line.reduce(([lo, hi], p) => [p[0] < lo[0] ? p : lo, p[0] > hi[0] ? p : hi], [line[0], line[0]]);
         for (let k = 0; k < out.length; k++) {
@@ -679,6 +671,45 @@ export async function loadGnmModel(textures, onProgress) {
       }
       ctrl.setGaze(eyeGazeQuat);
     }
+  }
+
+  const lidPos = new Float32Array((partMeta.skin.numVerts + lidRing.count) * 3);
+  let lidsMoved = true;      // the head, its expression or the gaze is new since the lids were shaped
+  let lidsRestMoved = true;
+
+  const shapeLids = (now, out, shut) => lidRing.shape({
+    now, out, shut, rest: canonicalRest, joints: jointPos, gaze: eyeGazeQuat, fold: semanticValues.lidFold, restChanged: lidsRestMoved,
+  });
+  /** Shapes the eyelids on the head as it is now, and lays them into the drawn skin after its own points. */
+  function placeLids() {
+    if (lidsMoved) {
+      shapeLids(canonicalExpr, lidPos, ['l', 'r'].map((side) => clamp(exprDict[`eyes_closed_${side}`] || 0, 0, 1)));
+      lidsMoved = lidsRestMoved = false;
+      partMeta.skin.geom.attributes.aLid.needsUpdate = true;
+    }
+    const { geom } = partMeta.skin;
+    const start = partMeta.skin.numVerts, end = start + lidRing.count;
+    const p = geom.attributes.position.array, n = geom.attributes.normal.array, m = headMat.elements;
+    for (let i = start * 3; i < end * 3; i += 3) {
+      const x = lidPos[i], y = lidPos[i + 1], z = lidPos[i + 2];
+      p[i] = m[0] * x + m[4] * y + m[8] * z + m[12];
+      p[i + 1] = m[1] * x + m[5] * y + m[9] * z + m[13];
+      p[i + 2] = m[2] * x + m[6] * y + m[10] * z + m[14];
+      n[i] = n[i + 1] = n[i + 2] = 0;
+    }
+    for (const tris of lidRing.own) for (let t = 0; t < tris.length; t += 3) {
+      const a = tris[t] * 3, b = tris[t + 1] * 3, c = tris[t + 2] * 3;
+      const ux = p[b] - p[a], uy = p[b + 1] - p[a + 1], uz = p[b + 2] - p[a + 2];
+      const vx = p[c] - p[a], vy = p[c + 1] - p[a + 1], vz = p[c + 2] - p[a + 2];
+      const nx = uy * vz - uz * vy, ny = uz * vx - ux * vz, nz = ux * vy - uy * vx;
+      for (const v of [a, b, c]) if (v >= start * 3) { n[v] += nx; n[v + 1] += ny; n[v + 2] += nz; }
+    }
+    for (let i = start * 3; i < end * 3; i += 3) {
+      const len = Math.hypot(n[i], n[i + 1], n[i + 2]) || 1;
+      n[i] /= len; n[i + 1] /= len; n[i + 2] /= len;
+    }
+    lidRing.blendNormals(n, deformedNormals);
+    geom.attributes.position.needsUpdate = geom.attributes.normal.needsUpdate = true;
   }
 
   function updateEyeTransforms() {
@@ -1023,6 +1054,7 @@ export async function loadGnmModel(textures, onProgress) {
       shapeTeeth(canonicalRest, { ...teethState, seed: asymmetryState.faceSeed });
 
       identityVersion++;
+      lidsMoved = lidsRestMoved = true;
 
       // Rebuild centered eye geometries in local eye space
       updateEyePartGeometry('eye_left_inner', 2);
@@ -1056,6 +1088,7 @@ export async function loadGnmModel(textures, onProgress) {
       const thinner = 0.45 * Math.max(0, lipsNow) * clamp(mean('lip_corner_puller') + 0.6 * mean('lip_stretcher') + 1.2 * mean('lip_pucker'), 0, 1.2);
       if (thinner > 1e-4) for (let i = 0; i < lipField.length; i++) canonicalExpr[i] -= thinner * lipField[i];
       shadeLips();
+      lidsMoved = true;
       poseDirty = true;
       exprDirty = false;
     }
@@ -1144,11 +1177,13 @@ export async function loadGnmModel(textures, onProgress) {
         }
         posAttr.needsUpdate = true;
         normAttr.needsUpdate = true;
-        geom.computeBoundingSphere();
+        if (geom !== partMeta.skin.geom) geom.computeBoundingSphere(); // that one waits for its lids
       }
 
       updateBustCap();
       updateEyeTransforms();
+      placeLids();
+      partMeta.skin.geom.computeBoundingSphere();
       updateLids();
 
       poseDirty = false;
@@ -1364,10 +1399,13 @@ export async function loadGnmModel(textures, onProgress) {
     if (Math.abs(gx - eyeGaze.x) > 1e-6 || Math.abs(gy - eyeGaze.y) > 1e-6) {
       eyeGaze.x = gx;
       eyeGaze.y = gy;
+      lidsMoved = true;
       // Fast eye-only rigid transform update; doesn't need full vertex LBS!
       if (!identityDirty && !exprDirty && !poseDirty) {
         updateEyeTransforms();
+        placeLids();
         updateLids();
+        deformVersion++;
       } else {
         poseDirty = true;
       }
@@ -1659,20 +1697,34 @@ export async function loadGnmModel(textures, onProgress) {
     const buildExportGeometryWithMorphs = (partName, srcGeom) => {
       const pm = partMeta[partName];
       const cloneGeom = srcGeom.clone();
-      cloneGeom.deleteAttribute('aRestPos');
-      cloneGeom.deleteAttribute('aLipNear');
       tempGeometries.push(cloneGeom);
-      if (!pm) return { geom: cloneGeom, dict: null, influences: null };
+      if (partName === 'skin') {
+        // The baked picture of the skin has no room for the red corner by the nose and the film of tears
+        const { paint, count } = lidRing, colors = new Uint8Array((pm.numVerts + count) * 4).fill(255);
+        for (let i = pm.numVerts; i < pm.numVerts + count; i++) if ((i - pm.numVerts) % LID_ROWS < BARE_ROWS) {
+          [0.62, 0.36, 0.36].forEach((c, a) => { colors[i * 4 + a] = 255 * (1 - (1 - c) * paint[i * 3 + 1]); });
+        }
+        cloneGeom.setAttribute('color', new THREE.BufferAttribute(colors, 4, true));
+      }
+      // Without the expressions in the file the face is written as it looks now
+      if (!pm || !includeMorphs) return { geom: cloneGeom, dict: null, influences: null };
 
       const { renderToOrig, numVerts } = pm;
+      const total = cloneGeom.attributes.position.count; // the skin has the ring of the eyelids after its own points
+      const lids = partName === 'skin' ? { rest: new Float32Array(total * 3), now: new Float32Array(total * 3), head: new Float32Array(numOrig * 3) } : null;
       // Set base position to posed rest (zero expression) so morphTargetInfluences apply cleanly
-      const basePosArr = new Float32Array(numVerts * 3);
+      const basePosArr = new Float32Array(total * 3);
       for (let i = 0; i < numVerts; i++) {
         const o3 = renderToOrig[i] * 3;
         const i3 = i * 3;
         basePosArr[i3] = deformedRest[o3];
         basePosArr[i3 + 1] = deformedRest[o3 + 1];
         basePosArr[i3 + 2] = deformedRest[o3 + 2];
+      }
+      if (lids) {
+        shapeLids(canonicalRest, lids.rest, [0, 0]);
+        const at = new THREE.Vector3();
+        for (let i = numVerts; i < total; i++) at.fromArray(lids.rest, i * 3).applyMatrix4(headMat).toArray(basePosArr, i * 3);
       }
       cloneGeom.setAttribute('position', new THREE.BufferAttribute(basePosArr, 3));
 
@@ -1691,13 +1743,11 @@ export async function loadGnmModel(textures, onProgress) {
       const morphPosAttrs = [];
       const dict = {};
       const influences = [];
-      if (!includeMorphs) {
-        return { geom: cloneGeom, dict: null, influences: null };
-      }
       for (let e = 0; e < numExpr; e++) {
         const info = expressions[e];
-        const deltaArr = new Float32Array(numVerts * 3);
+        const deltaArr = new Float32Array(total * 3);
         const s = info.scale / 32767;
+        lids?.head.set(canonicalRest);
         const end = info.offset + info.count;
         for (let k = info.offset; k < end; k++) {
           const orig = exprIndices[k];
@@ -1708,6 +1758,7 @@ export async function loadGnmModel(textures, onProgress) {
           const lx = exprDeltas[d3] * s;
           const ly = exprDeltas[d3 + 1] * s;
           const lz = exprDeltas[d3 + 2] * s;
+          if (lids) { lids.head[orig * 3] += lx; lids.head[orig * 3 + 1] += ly; lids.head[orig * 3 + 2] += lz; }
           // Rotate delta vector by head orientation (pure 3x3 upper-left)
           const wx = hm[0] * lx + hm[4] * ly + hm[8] * lz;
           const wy = hm[1] * lx + hm[5] * ly + hm[9] * lz;
@@ -1720,12 +1771,27 @@ export async function loadGnmModel(textures, onProgress) {
             deltaArr[rv3 + 2] = wz;
           }
         }
+        if (lids) {
+          shapeLids(lids.head, lids.now, ['l', 'r'].map((side) => (info.name === `eyes_closed_${side}` ? 1 : 0)));
+          for (let i = numVerts * 3; i < total * 3; i += 3) {
+            const [x, y, z] = [0, 1, 2].map((a) => { const d = lids.now[i + a] - lids.rest[i + a]; return Math.abs(d) < 3e-5 ? 0 : d; }); // less is not seen, and costs a megabyte
+            for (let a = 0; a < 3; a++) deltaArr[i + a] = hm[a] * x + hm[4 + a] * y + hm[8 + a] * z;
+          }
+        }
         const attr = new THREE.BufferAttribute(deltaArr, 3);
         attr.name = info.name;
         morphPosAttrs.push(attr);
         dict[info.name] = e;
-        influences.push(Number.isFinite(exprWeights[e]) ? exprWeights[e] : 0);
+        influences.push(worn[e]);
       }
+      // In the file the expressions are only added up, so a squint may have left less for a closed eye to close
+      if (lids) lidRing.sides.forEach((side, k) => {
+        const [up, low] = ['upper', 'lower'].map((lid) => side.edge[lid][side.edge[lid].length >> 1].point * 3 + 1);
+        const closed = dict[`eyes_closed_${k ? 'r' : 'l'}`], open = (a) => a[up] - a[low];
+        let left = open(basePosArr);
+        morphPosAttrs.forEach((m, e) => { if (e !== closed) left += influences[e] * open(m.array); });
+        influences[closed] = clamp(influences[closed], 0, Math.max(0, left / -open(morphPosAttrs[closed].array)));
+      });
       cloneGeom.morphAttributes.position = morphPosAttrs;
       cloneGeom.morphTargetsRelative = true;
       return { geom: cloneGeom, dict, influences };
@@ -1781,6 +1847,7 @@ export async function loadGnmModel(textures, onProgress) {
         mat = new THREE.MeshStandardMaterial({
           name: 'Skin',
           map: bakedSkinTex,
+          vertexColors: true,
           roughness: 0.56,
           metalness: 0.0,
         });
@@ -1902,7 +1969,12 @@ export async function loadGnmModel(textures, onProgress) {
           geom = hair.geometry;
           tempGeometries.push(geom);
         }
-        const clone = new THREE.Mesh(geom, toStandardMaterial(obj, hair?.atlas));
+        // Only what other programs read: our shaders' own values took a megabyte
+        const plain = new THREE.BufferGeometry().setIndex(geom.index);
+        for (const name of ['position', 'normal', 'uv', 'color']) if (geom.attributes[name]) plain.setAttribute(name, geom.attributes[name]);
+        Object.assign(plain, { morphAttributes: geom.morphAttributes, morphTargetsRelative: geom.morphTargetsRelative });
+        tempGeometries.push(plain);
+        const clone = new THREE.Mesh(plain, toStandardMaterial(obj, hair?.atlas));
         clone.name = obj.name;
         if (obj.userData?.isSculptedHairCard || n.startsWith('eyewear')) {
           obj.updateWorldMatrix(true, false);
@@ -1921,12 +1993,24 @@ export async function loadGnmModel(textures, onProgress) {
       });
     };
 
-    cloneHierarchy(group, exportRoot);
-    if (extraGroup) cloneHierarchy(extraGroup, exportRoot);
-    if (exportOptions?.eyewear?.visible) cloneHierarchy(exportOptions.eyewear, exportRoot);
-
     const exporter = new GLTFExporter();
+    // The expression worn now. The face is written at rest, with this as the weights of its morphs
+    const worn = Array.from(exprWeights, (w, e) => w * lidsLeft(expressionNames[e]));
+    const put = Array.from(exprWeights);
+    const wear = (weights) => {
+      expressionNames.forEach((name, e) => { exprWeights[e] = exprDict[name] = weights[e]; });
+      exprDirty = true;
+      evaluateMesh();
+    };
     try {
+      try {
+        if (includeMorphs) wear(put.map(() => 0));
+        cloneHierarchy(group, exportRoot);
+      } finally {
+        if (includeMorphs) wear(put); // the lids went through every expression for the file
+      }
+      if (extraGroup) cloneHierarchy(extraGroup, exportRoot);
+      if (exportOptions?.eyewear?.visible) cloneHierarchy(exportOptions.eyewear, exportRoot);
       const result = await new Promise((resolve, reject) => {
         exporter.parse(
           exportRoot,
@@ -1955,7 +2039,7 @@ export async function loadGnmModel(textures, onProgress) {
       meanPos,
       idQ,
       idScales,
-      sliderDefs,
+      sliderDefs: sliderDefs.filter((s) => sliderVectors[s.id]),
       sliderVectors,
       lips,
       mirrorIndices,
@@ -2018,6 +2102,8 @@ export async function loadGnmModel(textures, onProgress) {
     getDeformedOrigVertices,
     getDeformedOrigNormals,
     getBaseOrigVertices: () => basePos,
+    /** The lines the lashes grow from: per eye and lid the points from nose to temple, with the way out (e) and away from the eye (u) in the head's axes. */
+    getLashLines: () => ({ eyes: lidRing.sides.map((side) => side.edge), points: partMeta.skin.geom.attributes.position.array }),
     getLandmarksWorld,
     getHeadMatrix,
     getDeformVersion: () => deformVersion,

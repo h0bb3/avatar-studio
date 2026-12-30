@@ -56,16 +56,10 @@ const BROW_SEGMENTS = 3;
 const BROW_VERTS = (BROW_SEGMENTS + 1) * 2;
 const BROW_COUNT_PER_SIDE = 520;
 
-const LASH_SEGMENTS = 4;
+const LASH_SEGMENTS = 7;
 const LASH_VERTS = (LASH_SEGMENTS + 1) * 2;
 const UPPER_LASH_COUNT = 165;
 const LOWER_LASH_COUNT = 112;
-
-const FALLBACK_EYE_LEFT = new THREE.Vector3(0.03085, 0.30314, 0.1055);
-const FALLBACK_EYE_RIGHT = new THREE.Vector3(-0.03085, 0.30314, 0.1055);
-const FALLBACK_EYE_RADIUS = 0.0132;
-const LIVE_EYE_CLAMP_BASE_RADIUS = 0.0142;
-const EYE_CLEARANCE_PAD = 0.0020;
 
 const _vpSize = new THREE.Vector2();
 
@@ -441,18 +435,10 @@ export function createHairSystem(argA, argB) {
   const flowDir = new THREE.Vector3();
   const headQuat = new THREE.Quaternion();
   const upVec = new THREE.Vector3(0, 1, 0);
-  const fwdVec = new THREE.Vector3(0, 0, 1);
-  const rightVec = new THREE.Vector3(1, 0, 0);
   const upDir = new THREE.Vector3();
-  const fwdDir = new THREE.Vector3();
-  const rightDir = new THREE.Vector3();
   const tmpA = new THREE.Vector3();
   const tmpKeyDir = new THREE.Vector3();
   const tmpLashBase = new THREE.Color('#080707');
-  const tmpEyeL1 = new THREE.Vector3();
-  const tmpEyeR1 = new THREE.Vector3();
-  const tmpEyeL2 = new THREE.Vector3();
-  const tmpEyeR2 = new THREE.Vector3();
 
   const readyPromise = (async () => {
     try {
@@ -637,49 +623,37 @@ export function createHairSystem(argA, argB) {
   }
 
   // ---------------------------------------------------------------------------
-  // Kept: Approved 276 zero-penetration eyelash strands
+  // Eyelashes: they grow out of the front corner of each lid (rig/lids.js) and stand in its axes, so they follow it
+  // in a blink, on every head
   // ---------------------------------------------------------------------------
   const lashMeshRef = { mesh: null };
   const lashStrokes = [];
-  const lashLoops = [
-    { key: 'upper_left', upper: true, signX: 1, count: UPPER_LASH_COUNT },
-    { key: 'lower_left', upper: false, signX: 1, count: LOWER_LASH_COUNT },
-    { key: 'upper_right', upper: true, signX: -1, count: UPPER_LASH_COUNT },
-    { key: 'lower_right', upper: false, signX: -1, count: LOWER_LASH_COUNT },
-  ].map((g) => {
-    const verts = dedupeSequential(anchors?.lashes?.[g.key] || []);
-    return { ...g, verts, pts: verts.map(() => new THREE.Vector3()), norms: verts.map(() => new THREE.Vector3()) };
-  });
 
   function initLashes() {
     const rng = mulberry32(9011);
-    for (let gi = 0; gi < lashLoops.length; gi++) {
-      const g = lashLoops[gi];
-      if (g.verts.length < 2) continue;
-      const numClumps = g.upper ? 14 : 9;
-      for (let i = 0; i < g.count; i++) {
-        const uStart = g.upper ? 0.15 : 0.19;
-        const uEnd = g.upper ? 0.95 : 0.93;
-        const uBase = uStart + (i / Math.max(1, g.count - 1)) * (uEnd - uStart);
-        const u = clamp(uBase + (rng() - 0.5) * (g.upper ? 0.014 : 0.030), uStart - 0.01, uEnd + 0.01);
-        const clumpPos = u * numClumps;
-        const clumpBias = (Math.floor(clumpPos) + 0.5 - clumpPos) * 0.22;
+    for (const eye of [0, 1]) for (const lid of ['upper', 'lower']) {
+      const upper = lid === 'upper';
+      const count = upper ? UPPER_LASH_COUNT : LOWER_LASH_COUNT, clumps = upper ? 26 : 17;
+      const tufts = Array.from({ length: 32 }, () => rng());
+      const [from, to] = upper ? [0.13, 0.97] : [0.20, 0.95];
+      for (let i = 0; i < count; i++) {
+        let s = clamp(from + ((i + rng() - 0.5) / (count - 1)) * (to - from), from, to);
+        // They grow in uneven tufts, most of all on the lower lid: neighbours stand closer and lean together at their tips
+        const clump = s * clumps + 0.8 * Math.sin(s * 23 + eye * 2), middle = (Math.floor(clump) + 0.5 - clump) / clumps, tuft = tufts[Math.floor(clump) & 31];
+        s = clamp(s + middle * (upper ? 0.25 : 0.5), from, to);
+        const lean = middle * (upper ? 1 : 0.7);
         lashStrokes.push({
-          gi, u, upper: g.upper, signX: g.signX,
-          rLen: (g.upper ? 0.62 : 0.40) + rng() * (g.upper ? 0.5 : 0.75),
-          rSweep: (rng() - 0.5) * 0.34 + clumpBias * 2.0,
-          rCurl: 0.84 + rng() * 0.34,
-          width: g.upper ? mixNum(0.00007, 0.00012, rng()) : mixNum(0.00005, 0.00010, rng()),
-          rand: rng(),
-          tipAO: mixNum(0.88, 1.0, rng()),
+          eye, lid, upper, s, lean,
+          row: rng() * 1.6 - 1,                       // they stand in two or three uneven rows
+          long: upper ? 0.62 + 0.30 * rng() + 0.18 * tuft : 0.28 + 0.42 * rng() + 0.30 * tuft,
+          sweep: (rng() - 0.5) * 0.30 + (tuft - 0.5) * (upper ? 0.2 : 0.5), curl: 0.75 + 0.4 * rng() + 0.2 * tuft, start: (rng() - 0.5) * 0.30,
+          width: upper ? mixNum(0.00010, 0.00016, rng()) : mixNum(0.00004, 0.00009, rng() * tuft),
+          rand: rng(), tipAO: mixNum(0.88, 1.0, rng()),
         });
       }
     }
-    if (lashStrokes.length === 0) return;
     const geom = createStrandGeometry(lashStrokes.length, LASH_SEGMENTS);
-    for (let i = 0; i < lashStrokes.length; i++) {
-      setStrandMeta(geom, i, LASH_SEGMENTS, lashStrokes[i].rand, lashStrokes[i].tipAO);
-    }
+    lashStrokes.forEach((ls, i) => setStrandMeta(geom, i, LASH_SEGMENTS, ls.rand, ls.tipAO));
     const mesh = new THREE.Mesh(geom, lashMat);
     mesh.name = 'eyelashes';
     mesh.castShadow = false;
@@ -690,114 +664,49 @@ export function createHairSystem(argA, argB) {
   }
   initLashes();
 
-  function clampPointOutsideSphere(p, center, minRadius) {
-    const dx = p.x - center.x, dy = p.y - center.y, dz = p.z - center.z;
-    const dSq = dx * dx + dy * dy + dz * dz;
-    if (dSq < minRadius * minRadius && dSq > 1e-10) {
-      const s = minRadius / Math.sqrt(dSq);
-      p.set(center.x + dx * s, center.y + dy * s, center.z + dz * s);
-    }
-  }
+  const lashE = new THREE.Vector3(), lashU = new THREE.Vector3(), lashL = new THREE.Vector3(), lashNext = new THREE.Vector3();
 
-  function updateLashes(origPos, origNorm, headMatrix, exprDict, gnmModel, length = 1) {
-    const lashMesh = lashMeshRef.mesh;
-    if (!lashMesh || lashStrokes.length === 0) return;
-    headQuat.setFromRotationMatrix(headMatrix);
-    fwdDir.copy(fwdVec).applyQuaternion(headQuat).normalize();
-    upDir.copy(upVec).applyQuaternion(headQuat).normalize();
-    rightDir.copy(rightVec).applyQuaternion(headQuat).normalize();
-
-    const blinkL = clamp(exprDict?.eyes_closed_l || 0, 0, 1);
-    const blinkR = clamp(exprDict?.eyes_closed_r || 0, 0, 1);
-
-    let hasAnchorSphere = false;
-    let anchorMinR = FALLBACK_EYE_RADIUS + EYE_CLEARANCE_PAD;
-    if (anchors?.eyeCenters?.left && anchors?.eyeCenters?.right) {
-      hasAnchorSphere = true;
-      const al = anchors.eyeCenters.left, ar = anchors.eyeCenters.right;
-      const lc = al.center || al, rc = ar.center || ar;
-      tmpEyeL1.set(lc[0], lc[1], lc[2]).applyMatrix4(headMatrix);
-      tmpEyeR1.set(rc[0], rc[1], rc[2]).applyMatrix4(headMatrix);
-      const lr = Number.isFinite(al.radius) ? al.radius : (anchors.eyeCenters.radius ?? FALLBACK_EYE_RADIUS);
-      anchorMinR = lr + EYE_CLEARANCE_PAD;
-    }
-
-    let hasLiveSphere = false;
-    const liveMinR = LIVE_EYE_CLAMP_BASE_RADIUS + EYE_CLEARANCE_PAD;
-    if (gnmModel?.group) {
-      const eL = gnmModel.group.getObjectByName('eye_left_inner');
-      const eR = gnmModel.group.getObjectByName('eye_right_inner');
-      if (eL && eR) {
-        hasLiveSphere = true;
-        tmpEyeL2.copy(eL.position).applyMatrix4(gnmModel.group.matrixWorld);
-        tmpEyeR2.copy(eR.position).applyMatrix4(gnmModel.group.matrixWorld);
-      }
-    }
-    if (!hasAnchorSphere && !hasLiveSphere) {
-      hasAnchorSphere = true;
-      tmpEyeL1.copy(FALLBACK_EYE_LEFT).applyMatrix4(headMatrix);
-      tmpEyeR1.copy(FALLBACK_EYE_RIGHT).applyMatrix4(headMatrix);
-    }
-
-    for (const g of lashLoops) {
-      for (let i = 0; i < g.verts.length; i++) {
-        const o3 = g.verts[i] * 3;
-        g.pts[i].set(origPos[o3], origPos[o3 + 1], origPos[o3 + 2]);
-        g.norms[i].set(origNorm[o3], origNorm[o3 + 1], origNorm[o3 + 2]).normalize();
-      }
-      for (let i = 1; i < g.pts.length - 1; i++) {
-        g.pts[i].set(
-          0.2 * g.pts[i - 1].x + 0.6 * g.pts[i].x + 0.2 * g.pts[i + 1].x,
-          0.2 * g.pts[i - 1].y + 0.6 * g.pts[i].y + 0.2 * g.pts[i + 1].y,
-          0.2 * g.pts[i - 1].z + 0.6 * g.pts[i].z + 0.2 * g.pts[i + 1].z
-        );
-      }
-    }
-
-    const geom = lashMesh.geometry;
+  function updateLashes(headMatrix, gnmModel, length = 1) {
+    const { eyes, points } = gnmModel.getLashLines();
+    const geom = lashMeshRef.mesh.geometry;
     const posArr = geom.attributes.position.array;
     const ctrArr = geom.attributes.aCenter.array;
     const normArr = geom.attributes.normal.array;
     const tanArr = geom.attributes.aTangent.array;
     const widArr = geom.attributes.aWidth.array;
+    headQuat.setFromRotationMatrix(headMatrix);
 
-    for (let c = 0; c < lashStrokes.length; c++) {
-      const ls = lashStrokes[c];
-      const g = lashLoops[ls.gi];
-      const isLeft = ls.signX > 0;
-      sampleSplinePolyline(g.pts, g.norms, ls.u, pRoot, nRoot, arcTan);
+    lashStrokes.forEach((ls, n) => {
+      const line = eyes[ls.eye][ls.lid];
+      let i = 1;
+      while (i < line.length - 1 && line[i].s < ls.s) i++;
+      const a = line[i - 1], b = line[i], f = clamp((ls.s - a.s) / (b.s - a.s), 0, 1);
+      const at = (k, row, out) => out.fromArray(points, (k.point + row) * 3);
+      const row = Math.floor(ls.row), share = ls.row - row;
+      const root = (k, out) => at(k, row, out).lerp(at(k, row + 1, tmpA), share);
+      root(a, pCur).lerp(root(b, lashNext), f);
+      root(b, lashL).sub(root(a, lashNext)).normalize();
+      lashE.fromArray(a.e).lerp(tmpA.fromArray(b.e), f).applyQuaternion(headQuat).normalize();
+      lashU.fromArray(a.u).lerp(tmpA.fromArray(b.u), f).applyQuaternion(headQuat).normalize();
 
-      const blink = isLeft ? blinkL : blinkR;
-      const lenShape = ls.upper
-        ? 0.0050 + Math.sin(ls.u * Math.PI * 0.90) * 0.0028 + ls.u * 0.0020
-        : 0.0038 + Math.sin(ls.u * Math.PI) * 0.0020 + ls.u * 0.0014;
-      const stepLen = (length * lenShape * ls.rLen) / LASH_SEGMENTS;
-      const outSweep = ls.signX * (mixNum(-0.16, 0.72, ls.u) + ls.rSweep);
-      const vBase = c * LASH_VERTS;
-
-      tmpA.copy(fwdDir).lerp(nRoot, 0.35).normalize();
-      pCur.copy(pRoot).addScaledVector(tmpA, ls.upper ? 0.0015 : 0.0006);
-      pCur.addScaledVector(upDir, ls.upper ? 0.0005 : 0.0013 + 0.0004 * ls.rand);
-
+      const mid = Math.sin(Math.PI * ls.s);
+      const long = length * ls.long * (ls.upper ? 0.0046 + 0.0036 * mid + 0.0024 * ls.s : 0.0030 + 0.0020 * mid + 0.0012 * ls.s);
+      const step = long / LASH_SEGMENTS;
+      const sweep = mixNum(-0.42, 0.62, ls.s) + ls.sweep;
       for (let s = 0; s <= LASH_SEGMENTS; s++) {
         const t = s / LASH_SEGMENTS;
-        if (s > 0) {
-          const baseUp = ls.upper ? mixNum(0.28, -0.52, blink) : -0.34;
-          const curlUp = ls.upper ? (1.0 - blink) * (t * t * 0.92 * ls.rCurl) : 0.10 - t * 0.55 + t * t * 0.75;
-          tangent.copy(fwdDir).addScaledVector(upDir, baseUp + curlUp).addScaledVector(rightDir, outSweep * (0.62 + 0.38 * t)).normalize();
-          pCur.addScaledVector(tangent, stepLen);
-        } else {
-          tangent.copy(fwdDir).addScaledVector(upDir, ls.upper ? mixNum(0.28, -0.52, blink) : -0.34).addScaledVector(rightDir, outSweep * 0.62).normalize();
-        }
-        if (hasAnchorSphere) clampPointOutsideSphere(pCur, isLeft ? tmpEyeL1 : tmpEyeR1, anchorMinR);
-        if (hasLiveSphere) clampPointOutsideSphere(pCur, isLeft ? tmpEyeL2 : tmpEyeR2, liveMinR);
-        side.crossVectors(tangent, upDir);
-        if (side.lengthSq() < 1e-6) side.copy(rightDir); else side.normalize();
+        // From the edge of the lid: first out and a little towards the eye's opening, then in a bow away from it
+        const turn = ls.upper ? -0.42 + ls.start + 1.12 * ls.curl * t ** 1.25 : 0.62 + ls.start + 0.35 * t - 0.75 * ls.curl * t * t;
+        tangent.copy(lashE).multiplyScalar(Math.cos(turn)).addScaledVector(lashU, Math.sin(turn))
+          .addScaledVector(lashL, sweep * (0.7 + 0.3 * t) + ls.lean * 9 * t).normalize();
+        if (s > 0) pCur.addScaledVector(tangent, step);
+        side.crossVectors(tangent, lashU);
+        if (side.lengthSq() < 1e-6) side.copy(lashL); else side.normalize();
         surfNorm.crossVectors(side, tangent).normalize();
-        const fullW = ls.width * mixNum(1.0, 0.24, Math.pow(t, 0.82));
-        writeVertexPair(posArr, ctrArr, normArr, tanArr, widArr, vBase + s * 2, pCur, side, fullW * 0.5, fullW, surfNorm, tangent);
+        const fullW = ls.width * mixNum(1.0, 0.22, t ** 1.3);
+        writeVertexPair(posArr, ctrArr, normArr, tanArr, widArr, n * LASH_VERTS + s * 2, pCur, side, fullW * 0.5, fullW, surfNorm, tangent);
       }
-    }
+    });
     geom.attributes.position.needsUpdate = true;
     geom.attributes.aCenter.needsUpdate = true;
     geom.attributes.normal.needsUpdate = true;
@@ -846,7 +755,7 @@ export function createHairSystem(argA, argB) {
     browMat.uniforms.uColor.value.set(browColorHex);
     browMat.uniforms.uGray.value = gray * 0.72;
     lashMat.uniforms.uColor.value.set(hairColorHex).lerp(tmpLashBase, 0.6);
-    lashMat.uniforms.uGray.value = 0.0;
+    lashMat.uniforms.uGray.value = gray * 0.4;
     if (hasKey) {
       browMat.uniforms.uKeyDir.value.copy(tmpKeyDir);
       lashMat.uniforms.uKeyDir.value.copy(tmpKeyDir);
@@ -866,7 +775,7 @@ export function createHairSystem(argA, argB) {
     const lashLength = clamp(hairState?.lashLength ?? 1, 0.2, 1.5);
     if (meshDeformed || lashLength !== currentLashLength) {
       currentLashLength = lashLength;
-      updateLashes(origPos, origNorm, headMatrix, gnmModel.getExpressions?.(), gnmModel, lashLength);
+      updateLashes(headMatrix, gnmModel, lashLength);
     }
 
     lastDeformVersion = deformVersion;
@@ -888,6 +797,11 @@ export function createHairSystem(argA, argB) {
     // Resolves when the assets in use can be drawn (await it after changing hairstyle)
     waitForReady: () => readyPromise.then(async () => (await Promise.all([scalpHair.ready(), beardHair.ready()])).every(Boolean)),
     scalpHair,
+    /** Where each lash starts, for the checks. */
+    getLashRoots: () => {
+      const c = lashMeshRef.mesh.geometry.attributes.aCenter.array;
+      return lashStrokes.map((l, n) => ({ eye: l.eye, lid: l.lid, at: [...c.subarray(n * LASH_VERTS * 3, n * LASH_VERTS * 3 + 3)] }));
+    },
     isReady: () => ready,
   };
 }

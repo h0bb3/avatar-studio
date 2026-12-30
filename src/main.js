@@ -1333,7 +1333,7 @@ async function init() {
       ui?.syncAsymmetry?.(state.asymmetry);
       gnmModel.setIdentityDetail(detail);
       state.restingFace = { ...rest }; // expression edits change this copy, not the fit
-      applySemanticSliders(fit.sliders, true);
+      applySemanticSliders({ lidFold: 0, ...fit.sliders }, true); // the fold is not read from photos: not the last avatar's
       photoState.poses = fit.poses;
 
       // Apply calibrated appearance estimates
@@ -1974,6 +1974,12 @@ async function init() {
       renderFrameNow(0);
     },
     getEyeForwardVectors: () => gnmModel.getEyeForwardVectors?.(),
+    /** For the checks: the edges of both eyes' lids from nose to temple, and the roots of the lashes, in metres. */
+    getEyelids: () => {
+      const { eyes, points } = gnmModel.getLashLines();
+      const edge = (line) => line.map((k) => ({ s: k.s, at: [...points.subarray(k.point * 3, k.point * 3 + 3)] }));
+      return { eyes: eyes.map((e) => ({ upper: edge(e.upper), lower: edge(e.lower) })), lashes: hairSystem.getLashRoots() };
+    },
     setDebugScalpMagenta: (enabled) => {
       state.appearance.debugScalpMagenta = Boolean(enabled);
       renderFrameNow(0);

@@ -148,7 +148,7 @@ export function createSkinMaterial(textures = {}, opts = {}) {
     envMapIntensity: 0.66,
   });
 
-  material.customProgramCacheKey = () => 'avatar-studio-skin-v19';
+  material.customProgramCacheKey = () => 'avatar-studio-skin-v20';
   // By default the far sides cast the shadow, and light leaked in where the nose rests on the lip
   material.shadowSide = THREE.FrontSide;
 
@@ -163,12 +163,14 @@ export function createSkinMaterial(textures = {}, opts = {}) {
         #include <common>
         attribute float mouthSock;
         attribute vec3 aRestPos;
-        attribute vec2 aLid;
+        attribute vec3 aLid;
+        attribute vec3 aLidSkin;
         attribute vec3 aCrease;
         attribute vec2 aLipNear;
         varying vec2 vLipNear;
         varying vec3 vCrease;
-        varying vec2 vLid;
+        varying vec3 vLid;
+        varying vec3 vLidSkin;
         varying vec2 vSkinUv;
         varying vec3 vSkinRestPos;
         varying float vMouthSock;
@@ -181,6 +183,7 @@ export function createSkinMaterial(textures = {}, opts = {}) {
         vSkinUv = uv;
         vSkinRestPos = aRestPos;
         vLid = aLid;
+        vLidSkin = aLidSkin;
         vCrease = aCrease;
         vLipNear = aLipNear;
         vMouthSock = mouthSock;
@@ -240,7 +243,8 @@ export function createSkinMaterial(textures = {}, opts = {}) {
         uniform float uKeyLightPower;
 
         varying vec2 vSkinUv;
-        varying vec2 vLid;
+        varying vec3 vLid;
+        varying vec3 vLidSkin;
         varying vec3 vCrease;
         varying vec3 vSkinRestPos;
         varying float vMouthSock;
@@ -473,6 +477,12 @@ export function createSkinMaterial(textures = {}, opts = {}) {
         vec3 painted = texture2D(uSkinMap, vSkinUv).rgb;
         vec3 baseCol = mix(painted / 12.92, pow((painted + 0.055) / 1.055, vec3(2.4)), step(0.04045, painted));
 
+        // The learned map is dark with lashes near the eyes: the lids take the tone of the skin further out, a little redder
+        if (vLidSkin.z > 0.001) {
+          vec3 here = pow(textureLod(uSkinMap, vSkinUv, 4.0).rgb, vec3(2.2)), there = pow(textureLod(uSkinMap, vLidSkin.xy, 4.0).rgb, vec3(2.2));
+          baseCol *= mix(vec3(1.0), there / max(here, vec3(0.004)) * vec3(0.88, 0.84, 0.84), 0.80 * vLidSkin.z);
+        }
+
         // 3d. Asymmetric organic birthmark patch (cafeAuLait, portWine, cheekPatch, foreheadMark)
         if (uBirthmarkType > 0 && uBirthmarkStrength > 0.005) {
           float bmSide = (hash21(vec2(uSkinSeed * 4.3, 19.7)) > 0.5) ? 1.0 : -1.0;
@@ -599,8 +609,8 @@ export function createSkinMaterial(textures = {}, opts = {}) {
         baseCol *= 1.0 - clamp(wrinkleDepth * 0.09, 0.0, 0.13);
 
         // 9b. The wet rim of the eyelids and the red corner by the nose
-        baseCol = mix(baseCol, baseCol * vec3(1.0, 0.74, 0.70), 0.62 * vLid.x);
-        baseCol = mix(baseCol, vec3(0.36, 0.150, 0.125) * mix(0.55, 1.0, smoothstep(0.02, 0.35, baseCol.r)), 0.62 * vLid.y);
+        baseCol = mix(baseCol, baseCol * vec3(0.86, 0.66, 0.63), 0.50 * vLid.x);
+        baseCol = mix(baseCol, vec3(0.25, 0.090, 0.080) * mix(0.5, 1.0, smoothstep(0.02, 0.35, baseCol.r)), 0.85 * vLid.y);
 
         // 10. Whole nostril interior cavity darkness (opaque hairline_mask.b!)
         float nostrilDark = smoothstep(0.06, 0.55, hMask.b);
@@ -680,7 +690,7 @@ export function createSkinMaterial(textures = {}, opts = {}) {
         // Moist inner mouth cavity
         roughnessFactor = mix(roughnessFactor, 0.24, smoothstep(0.15, 0.8, vMouthSock));
 
-        roughnessFactor = mix(roughnessFactor, 0.34, max(vLid.x, vLid.y) * 0.7);
+        roughnessFactor = mix(roughnessFactor, 0.36, smoothstep(0.78, 1.0, max(vLid.x, vLid.y)));
         roughnessFactor = clamp(roughnessFactor, 0.10, 0.98);
         `
       )
@@ -764,8 +774,14 @@ export function createSkinMaterial(textures = {}, opts = {}) {
             * (clamp((lipLit + ${LIP_WRAP.toFixed(2)}) / ${(1 + LIP_WRAP).toFixed(2)}, 0.0, 1.0) - max(lipLit, 0.0));
           // Where the lips lie against each other hardly any light gets in
           float lipShade = 1.0 - vLipNear.y * (0.55 * (1.0 - smoothstep(-0.2, 1.2, vLipNear.x)) + 0.10 * (1.0 - smoothstep(-0.2, 3.0, vLipNear.x)));
+          // Under the hanging skin of the upper eyelid neither
+          lipShade *= 1.0 - 0.6 * vLid.z;
           reflectedLight.directDiffuse *= lipShade;
           reflectedLight.indirectDiffuse *= lipShade;
+          // ... but what does passes on through the thin skin, so the fold is brown and not black
+          reflectedLight.indirectDiffuse += diffuseColor.rgb * vec3(0.42, 0.29, 0.25) * vLid.z;
+          // The thin skin of the lids hardly shines
+          lipShade *= 1.0 - 0.75 * vLidSkin.z * (1.0 - max(vLid.x, vLid.y));
           reflectedLight.directSpecular *= lipShade * lipShade;
           reflectedLight.indirectSpecular *= lipShade * lipShade;
           #ifdef USE_CLEARCOAT

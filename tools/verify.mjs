@@ -904,6 +904,54 @@ async function main() {
       upLidRaiserL: gazeUp.expr?.upper_lid_raiser_l ?? null,
     });
 
+    // 13b2. The eyelids, on every start avatar and at the ends of the sliders: closed ones meet without crossing, the edges
+    // run on from the nose to the temple without turning back, and every lash grows out of the edge of its own lid
+    const lids = await page.evaluate(async () => {
+      const s = window.__avatarStudio;
+      const shut = (v, more = {}) => ({ eyes_closed_l: v, eyes_closed_r: v, cheek_raiser_l: 0, cheek_raiser_r: 0, ...more });
+      const states = { rest: shut(0), half: shut(0.5), shut: shut(1), squint: shut(1, { cheek_raiser_l: 1, cheek_raiser_r: 1 }) };
+      const heads = [{}, ...['lidFold', 'eyeSize', 'eyeTilt', 'eyeDepth', 'browRidge'].flatMap((id) => [{ [id]: -1 }, { [id]: 1 }])];
+      const worst = { gapMm: 0, crossMm: 0, depthMm: 0, rootMm: 0, backMm: 0, states: 0, met: 0, lashes: 0, broken: 0 };
+      const most = (key, v) => { worst[key] = Math.max(worst[key], v); };
+      s.setGaze(0, 0);
+      for (const preset of ['nordicStudio', 'warmEditorial', 'silverSage', 'eastAsianPortrait', 'afroTexturedStudio', 'androgynousMinimal']) for (const sliders of heads) {
+        s.applyPreset(preset);
+        s.setSemanticSliders(sliders);
+        for (const [name, weights] of Object.entries(states)) {
+          s.setExpressions(weights);
+          s.renderFrames(2);
+          worst.states++;
+          const { eyes, lashes } = s.getEyelids();
+          const mm = (edge) => edge.map((k) => ({ s: k.s, at: k.at.map((v) => v * 1000) }));
+          const lines = eyes.map((e) => ({ upper: mm(e.upper), lower: mm(e.lower) }));
+          if (![...lines.flatMap((e) => [...e.upper, ...e.lower]).flatMap((k) => k.at), ...lashes.flatMap((l) => l.at)].every(Number.isFinite)) worst.broken++;
+          lines.forEach((eye, e) => {
+            const out = e ? -1 : 1;
+            for (const edge of [eye.upper, eye.lower]) for (let i = 1; i < edge.length; i++) most('backMm', out * (edge[i - 1].at[0] - edge[i].at[0]));
+            if (name === 'shut' || name === 'squint') for (const k of eye.upper) {
+              if (k.s < 0.2 || k.s > 0.85) continue;
+              const i = eye.lower.findIndex((q, n) => n > 0 && (eye.lower[n - 1].at[0] - k.at[0]) * (q.at[0] - k.at[0]) <= 0);
+              if (i < 1) { worst.broken++; continue; }
+              const [a, b] = [eye.lower[i - 1].at, eye.lower[i].at], f = (k.at[0] - a[0]) / (b[0] - a[0] || 1);
+              const up = k.at[1] - (a[1] + f * (b[1] - a[1]));
+              most('gapMm', up); most('crossMm', -up); most('depthMm', Math.abs(k.at[2] - (a[2] + f * (b[2] - a[2]))));
+              worst.met++;
+            }
+          });
+          for (const l of lashes) {
+            most('rootMm', Math.min(...lines[l.eye][l.lid].map((k) => Math.hypot(...k.at.map((v, a) => v - l.at[a] * 1000)))));
+            worst.lashes++;
+          }
+        }
+      }
+      s.applyPreset('nordicStudio');
+      s.setExpressions(states.rest);
+      s.setExpressionPreset('neutral');
+      return worst;
+    });
+    assertCheck('lids_meet_and_lashes_sit_in_the_edge', !lids.broken && lids.met > 5000 && lids.lashes > 100000
+      && lids.gapMm < 0.5 && lids.crossMm < 0.8 && lids.depthMm < 1.5 && lids.backMm < 0.08 && lids.rootMm < 0.9, lids);
+
     // 13c. Swedish decimal & spaced-thousands expansion assertion
     const svTimeline = await page.evaluate(() =>
       window.__avatarStudio.getLipSyncTimeline?.('Hej 3,14 och 1 000', 1.0, 'sv-SE') || null

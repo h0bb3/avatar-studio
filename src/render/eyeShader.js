@@ -232,7 +232,7 @@ export function createEyeInnerMaterial(textures = {}, side = 'left') {
         float elevation = asin(clamp(headDir.y, -1.0, 1.0));
         float below = mix(uLidUp[k0], uLidUp[k0 + 1], kf) - elevation;
         float above = elevation - mix(uLidLow[k0], uLidLow[k0 + 1], kf);
-        float upperShadow = 1.0 - 0.50 * exp(-max(below, 0.0) / 0.20) - 0.30 * exp(-max(below, 0.0) / 0.075);
+        float upperShadow = 1.0 - 0.50 * exp(-max(below, 0.0) / 0.20) - 0.38 * exp(-max(below, 0.0) / 0.085);
         float lowerShadow = 1.0 - 0.42 * exp(-max(above, 0.0) / 0.055);
         float sideShadow = 1.0 - 0.45 * smoothstep(0.46, 0.88, abs(eyeDir.x));
         // Light spreads inside the white, so even its darkest corner stays warm and never turns charcoal
@@ -317,6 +317,7 @@ export function createEyeInnerMaterial(textures = {}, side = 'left') {
     material,
     update,
     lids: { upper: uniforms.uLidUp.value, lower: uniforms.uLidLow.value },
+    upperLid: { uGaze: uniforms.uGaze, uLidUp: uniforms.uLidUp },
     setGaze: (quat) => uniforms.uGaze.value.setFromMatrix4(gazeMatrix.makeRotationFromQuaternion(quat)),
   };
 }
@@ -326,8 +327,9 @@ export function createEyeInnerMaterial(textures = {}, side = 'left') {
  * Pure black base color so ZERO diffuse veil ever clouds the pupil;
  * Schlick Fresnel alpha + premultiplied-free custom blending keeps straight-on
  * pupil razor jet-black while preserving crisp softbox catchlights and glossy rim.
+ * `upperLid`: where the upper lid lies, from the eyeball inside.
  */
-export function createEyeOuterMaterial() {
+export function createEyeOuterMaterial(upperLid) {
   const material = new THREE.MeshPhysicalMaterial({
     color: 0x000000,
     transparent: true,
@@ -348,14 +350,21 @@ export function createEyeOuterMaterial() {
     envMapIntensity: 0.75,
   });
 
-  material.customProgramCacheKey = () => 'avatar-studio-eye-outer-v8';
+  material.customProgramCacheKey = () => 'avatar-studio-eye-outer-v9';
 
   material.onBeforeCompile = (shader) => {
+    Object.assign(shader.uniforms, upperLid);
+    shader.vertexShader = shader.vertexShader
+      .replace('#include <common>', '#include <common>\nvarying vec3 vEyeLocalPos;')
+      .replace('#include <begin_vertex>', '#include <begin_vertex>\nvEyeLocalPos = transformed;');
     shader.fragmentShader = shader.fragmentShader
       .replace(
         '#include <common>',
         /* glsl */ `
         #include <common>
+        uniform mat3 uGaze;
+        uniform float uLidUp[9];
+        varying vec3 vEyeLocalPos;
         // The studio's lamps are square screens of cloth, brighter in the middle, and the lashes hang into their picture
         float screenIn(vec3 r, vec3 l, vec2 size) {
           vec3 a = normalize(cross(vec3(0.12, 1.0, 0.0), l)), b = cross(l, a);
@@ -382,7 +391,13 @@ export function createEyeOuterMaterial() {
           #endif
           // The pale table below the face: under heavy lids it is all that shines in the eye
           lamps += screenIn(seen, normalize((viewMatrix * vec4(0.10, -0.30, 0.95, 0.0)).xyz), vec2(0.15, 0.045)) * vec3(0.17, 0.162, 0.150);
-          reflectedLight.directSpecular = lamps;
+          // Close under the upper lid its edge and the lashes stand in front of the lamps: cut off by the lid instead,
+          // the reflection was a hard white wedge
+          vec3 headDir = uGaze * normalize(vEyeLocalPos);
+          float knot = clamp((atan(headDir.x, headDir.z) / 1.0 + 1.0) * 4.0, 0.0, 7.999);
+          int k0 = int(knot);
+          float below = mix(uLidUp[k0], uLidUp[k0 + 1], smoothstep(0.0, 1.0, fract(knot))) - asin(clamp(headDir.y, -1.0, 1.0));
+          reflectedLight.directSpecular = lamps * smoothstep(0.03, 0.19, below);
           clearcoatSpecularDirect = vec3(0.0);
           // The same lamps stand in the picture of the room, too coarse to be seen this sharply
           reflectedLight.indirectSpecular = min(reflectedLight.indirectSpecular, vec3(0.05));
