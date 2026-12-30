@@ -590,7 +590,7 @@ export function createHairSystem(argA, argB) {
       const halfBand = thickMul * (line
         ? 0.00085 * mixNum(line[k][2], line[k + 1][2], u * (line.length - 1) - k)
         // Soft: full from a feathered start to the arch, then narrowing to a fine tail
-        : soft ? 0.0037 * mixNum(0.72, 1, smoothstep(0, 0.2, u)) * (1 - 0.74 * smoothstep(0.5, 1.0, u))
+        : soft ? 0.0037 * mixNum(0.72, 1, smoothstep(0, 0.2, u)) * (1 - 0.60 * smoothstep(0.55, 1.0, u))
         : 0.0036 * Math.max(0.42, bandEnv));
       const archLift = style === 'arched' ? Math.sin(u * Math.PI) * 0.0034 * smoothstep(0.10, 0.88, u)
         : soft ? 0.0017 * smoothstep(0.05, 0.60, u) + 0.0012 * smoothstep(0.72, 1.0, u) - 0.0008 * (1 - smoothstep(0, 0.35, u)) : 0.0;

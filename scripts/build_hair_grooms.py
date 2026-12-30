@@ -1141,7 +1141,7 @@ def long_style(gr, *, seed, part_x, part_bend, layers, ylen, rise, wave=None, cl
 
         if frame:
             # The top of the shoulder runs across at z = -0.025. Hair parts there early, or it lands on it and lies down sideways
-            fore = lambda q: drape * np.where(q[:, 2] > -0.025, 1.0, -1.0) * np.exp(-(((q[:, 2] + 0.025) / 0.040) ** 2))
+            fore = lambda q: drape * np.where(q[:, 2] > -0.025, 1.0, -0.55) * np.exp(-(((q[:, 2] + 0.025) / 0.040) ** 2))
         comb = combing(side0, fore)
 
         # Off the parting it stands up within a centimetre; short pieces there stay low
@@ -1288,9 +1288,9 @@ def style_softWaves(gr):
 
     def flare(y):
         # Fullest at the ears
-        return np.interp(y, [0.10, 0.16, 0.20, 0.235, 0.275, 0.310, 0.345], [-0.006, 0.0, 0.004, 0.013, 0.019, 0.013, 0.0])
+        return np.interp(y, [0.10, 0.16, 0.20, 0.235, 0.275, 0.310, 0.345], [-0.012, -0.008, -0.003, 0.010, 0.022, 0.017, 0.002])
 
-    return long_style(gr, seed=121, part_x=0.024, part_bend=0.0020, ylen=ylen, rise=0.0140, wave=(0.0125, 0.092, 0.070), k=22, drape=1.9, inward=0.45, free_y=0.262,
+    return long_style(gr, seed=121, part_x=0.024, part_bend=0.0020, ylen=ylen, rise=0.0140, wave=(0.0110, 0.092, 0.070), k=22, drape=1.9, inward=0.45, free_y=0.262,
                       together=(1.5, 0.75), flare=flare, frame=0.012, clumps=120, clump_amt=(0.45, 0.88), tip=0.20, layers=[
                           (1700, 0.0, 0.5, DENSE, (0.0088, 0.0120)), (1700, 0.4, 1.0, MIXED, (0.0056, 0.0088)),
                           (420, 0.6, 1.0, AIRY, (0.0028, 0.0048))])
@@ -1469,7 +1469,7 @@ def style_lowBun(gr):
     P = grow(gr.f, gr.fs, gr.p[i], gr.n[i], rng.uniform(0.012, 0.028, m), lambda q, u: v3(way * 1.0, -0.2, -0.45) + own, np.full(m, 0.0016), 0.008, rng.random(m), rng.uniform(0.02, 0.10, m), stiff=0.15, hug=0.5)
     out.append(dict(P=resample(push_out(P, gr.f, gr.fs, 0.0008), k), width=card_width(k, rng.uniform(0.0009, 0.0018, m), root=1, tip=0.6), tile=np.full(m, 6), root=i, roll=0.2))
     # Loose: a thin lock from behind the hairline on either side, and short ones at the nape
-    out.append(curtain(gr, 136, line, 420, k, reach=(0.45, 0.90), wide=0.012, clumps=14, wid=(0.0030, 0.0052)))
+    out.append(curtain(gr, 136, line, 700, k, reach=(0.45, 0.90), wide=0.012, clumps=9, wid=(0.0036, 0.0062), tight=(0.55, 0.9)))
     i, rng = gr.roots(90, 137, where=lambda q: (inside(q, gr.hairline) < 0.010) * (q[:, 2] < 0.0) * 1.0, edge=0.003, edge_min=0.6)
     m = len(i)
     P = grow(gr.f, gr.fs, gr.p[i], gr.n[i], rng.uniform(0.014, 0.045, m), lambda q, u: v3(np.sign(q[:, 0]) * 0.1, -1.0, 0.1) + noise3(q, 26, 138) * 0.8, np.full(m, 0.004), 0.012, rng.random(m), rng.uniform(0.1, 0.4, m), stiff=0.12, hug=0.1)
@@ -1529,7 +1529,7 @@ def style_curls(gr):
     def fringe(q, u):
         return v3(np.sign(q[:, 0]) * 0.6, 0.6, -0.7) + noise3(q, 60, 161) * 1.2
 
-    out.append(baby_hair(gr, 160, 2200, fringe, length=(0.008, 0.020), lift=(0.05, 0.35)))
+    out.append(baby_hair(gr, 160, 4200, fringe, length=(0.010, 0.026), lift=(0.03, 0.30)))
     return [l | dict(vi=gr.vi[l['root']]) for l in out]
 
 
