@@ -7,6 +7,7 @@
  */
 import * as THREE from 'three';
 import { createGroomHair } from './groomHair.js';
+import { LASH_ROW, LID_ROWS } from './lids.js';
 
 export const HAIR_STYLES = [
   { id: 'bald', label: 'Bald' },
@@ -60,6 +61,7 @@ const LASH_SEGMENTS = 7;
 const LASH_VERTS = (LASH_SEGMENTS + 1) * 2;
 const UPPER_LASH_COUNT = 165;
 const LOWER_LASH_COUNT = 112;
+const LASH_SHADE = 0.44;            // how dark the shadow of a lower lash is on the skin, times the key light's share of the light
 
 const _vpSize = new THREE.Vector2();
 
@@ -647,7 +649,7 @@ export function createHairSystem(argA, argB) {
           row: rng() * 1.6 - 1,                       // they stand in two or three uneven rows
           long: upper ? 0.62 + 0.30 * rng() + 0.18 * tuft : 0.28 + 0.42 * rng() + 0.30 * tuft,
           sweep: (rng() - 0.5) * 0.30 + (tuft - 0.5) * (upper ? 0.2 : 0.5), curl: 0.75 + 0.4 * rng() + 0.2 * tuft, start: (rng() - 0.5) * 0.30,
-          width: upper ? mixNum(0.00010, 0.00016, rng()) : mixNum(0.00004, 0.00009, rng() * tuft),
+          width: upper ? mixNum(0.00010, 0.00016, rng()) : mixNum(0.00005, 0.00010, rng() * (0.4 + 0.6 * tuft)),
           rand: rng(), tipAO: mixNum(0.88, 1.0, rng()),
         });
       }
@@ -690,13 +692,13 @@ export function createHairSystem(argA, argB) {
       lashU.fromArray(a.u).lerp(tmpA.fromArray(b.u), f).applyQuaternion(headQuat).normalize();
 
       const mid = Math.sin(Math.PI * ls.s);
-      const long = length * ls.long * (ls.upper ? 0.0046 + 0.0036 * mid + 0.0024 * ls.s : 0.0030 + 0.0020 * mid + 0.0012 * ls.s);
+      const long = length * ls.long * (ls.upper ? 1 : 0.45 + 0.55 * smoothstep(0.2, 0.45, ls.s)) * (ls.upper ? 0.0046 + 0.0036 * mid + 0.0024 * ls.s : 0.0036 + 0.0026 * mid + 0.0016 * ls.s);
       const step = long / LASH_SEGMENTS;
       const sweep = mixNum(-0.42, 0.62, ls.s) + ls.sweep;
       for (let s = 0; s <= LASH_SEGMENTS; s++) {
         const t = s / LASH_SEGMENTS;
         // From the edge of the lid: first out and a little towards the eye's opening, then in a bow away from it
-        const turn = ls.upper ? -0.42 + ls.start + 1.12 * ls.curl * t ** 1.25 : 0.62 + ls.start + 0.35 * t - 0.75 * ls.curl * t * t;
+        const turn = ls.upper ? -0.42 + ls.start + 1.12 * ls.curl * t ** 1.25 : -0.42 + 0.46 * smoothstep(0.50, 0.92, ls.s) + 1.5 * ls.start + 0.80 * ls.curl * t ** 1.25;
         tangent.copy(lashE).multiplyScalar(Math.cos(turn)).addScaledVector(lashU, Math.sin(turn))
           .addScaledVector(lashL, sweep * (0.7 + 0.3 * t) + ls.lean * 9 * t).normalize();
         if (s > 0) pCur.addScaledVector(tangent, step);
@@ -713,6 +715,100 @@ export function createHairSystem(argA, argB) {
     geom.attributes.aTangent.needsUpdate = true;
     geom.attributes.aWidth.needsUpdate = true;
     geom.computeBoundingSphere();
+  }
+
+  // The lower lashes stand out over the skin, and the thin shadows they throw on it are what shows that from the front.
+  // The lamps' own shadow maps are far too coarse for a hair, so each lash is followed along the key light down to the
+  // skin (the ring of rig/lids.js) and drawn there as a soft streak, wider and fainter the further it falls.
+  const lashShade = { strokes: lashStrokes.map((l, n) => ({ ...l, n })).filter((l) => !l.upper), key: new THREE.Vector3(), mesh: null };
+  {
+    const points = lashShade.strokes.length * (LASH_SEGMENTS + 1) * 3, index = [];
+    for (let v = 0; v < points; v += 3) if ((v / 3 + 1) % (LASH_SEGMENTS + 1)) for (const k of [0, 1]) index.push(v + k, v + k + 1, v + k + 3, v + k + 1, v + k + 4, v + k + 3);
+    const geom = new THREE.BufferGeometry();
+    geom.setAttribute('position', new THREE.BufferAttribute(new Float32Array(points * 3), 3));
+    geom.setAttribute('color', new THREE.BufferAttribute(new Float32Array(points * 4), 4));
+    geom.setIndex(index);
+    const mesh = lashShade.mesh = new THREE.Mesh(geom, new THREE.MeshBasicMaterial({
+      name: 'lashShadow', vertexColors: true, transparent: true, depthWrite: false, side: THREE.DoubleSide,
+      polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2,
+    }));
+    mesh.name = 'lashShadow';
+    mesh.renderOrder = 3;
+    mesh.frustumCulled = false;
+    mesh.userData.exportSkip = true;
+    group.add(mesh);
+  }
+
+  function shadeUnderLashes(gnmModel, key, share) {
+    const { eyes, points, normals } = gnmModel.getLashLines(), { mesh, strokes } = lashShade;
+    const centres = lashMeshRef.mesh.geometry.attributes.aCenter.array, pos = mesh.geometry.attributes.position.array, col = mesh.geometry.attributes.color.array;
+    const across = lashL.set(0, 1, 0.001).cross(key).normalize(), down = lashU.crossVectors(across, key).normalize();
+    if (down.y > 0) down.negate();
+    const at = tmpA, skin = pRoot, normal = nRoot, before = pCur, along = tangent, ROWS = LID_ROWS - LASH_ROW;
+    // The strip of skin below each lower lid as the light sees it: how far down and how far along the lid each point lies
+    const strips = eyes.map(({ lower: line }) => {
+      const low = new Float32Array(line.length * ROWS), aside = new Float32Array(line.length * ROWS);
+      line.forEach(({ point }, c) => {
+        for (let r = 0; r < ROWS; r++) {
+          const p = (point + r) * 3, x = points[p], y = points[p + 1], z = points[p + 2];
+          low[c * ROWS + r] = x * down.x + y * down.y + z * down.z;
+          aside[c * ROWS + r] = x * across.x + y * across.y + z * across.z;
+        }
+      });
+      return { line, low, aside };
+    });
+    strokes.forEach((ls, m) => {
+      const { line, low, aside } = strips[ls.eye], end = line.length - 1.001;
+      // A place on the strip: `u` along the lid, `row` down from its edge, both with decimals
+      const mix = (u, row, value) => {
+        const c = Math.floor(u), r = Math.floor(row), f = u - c, g = row - r, i = c * ROWS + r;
+        return (value[i] * (1 - f) + value[i + ROWS] * f) * (1 - g) + (value[i + 1] * (1 - f) + value[i + ROWS + 1] * f) * g;
+      };
+      const spot = (u, row, from, out) => {
+        const c = Math.floor(u), r = Math.floor(row), p = (line[c].point + r) * 3, q = (line[c + 1].point + r) * 3, f = u - c, g = row - r;
+        const x = (k) => (from[p + k] * (1 - f) + from[q + k] * f) * (1 - g) + (from[p + 3 + k] * (1 - f) + from[q + 3 + k] * f) * g;
+        return out.set(x(0), x(1), x(2));
+      };
+      let c = 1, r = 2;
+      while (c < line.length - 1 && line[c].s < ls.s) c++;
+      let u = clamp(c - 1 + (ls.s - line[c - 1].s) / (line[c].s - line[c - 1].s), 0, end);
+      for (let s = 0; s <= LASH_SEGMENTS; s++) {
+        at.fromArray(centres, (ls.n * LASH_VERTS + s * 2) * 3);
+        const falling = at.dot(down), beside = at.dot(across);
+        // Down the skin until it passes the ray of light, then along the lid to where the ray meets it
+        let row = r;
+        for (let tries = 0; tries < 4; tries++) {
+          while (r > 2 && mix(u, r - 1, low) >= falling) r--;
+          while (r < ROWS - 2 && mix(u, r, low) < falling) r++;
+          const over = mix(u, r, low), under = mix(u, r - 1, low);
+          row = clamp(r - clamp((over - falling) / (over - under || 1), 0, 1), 0, ROWS - 1.001);
+          const a = Math.max(0, u - 0.5), b = Math.min(end, u + 0.5), way = (mix(b, row, aside) - mix(a, row, aside)) / (b - a);
+          const move = clamp((mix(u, row, aside) - beside) / (Math.abs(way) > 1e-6 ? way : 1), -2, 2);
+          u = clamp(u - move, 0, end);
+          if (Math.abs(move) < 0.02) break;
+        }
+        spot(u, row, points, skin); spot(u, row, normals, normal).normalize();
+        const falls = at.sub(skin).dot(key), t = s / LASH_SEGMENTS, misses = at.addScaledVector(key, -falls).length();
+        skin.addScaledVector(normal, 0.00004);
+        if (s > 0) along.copy(skin).sub(before); else along.copy(down);
+        before.copy(skin);
+        side.crossVectors(along, normal).normalize();
+        const wide = 0.00010 + 0.16 * Math.max(0, falls);
+        // (none where the light only grazes the skin: there it runs far along it or finds no skin to fall on)
+        const lit = smoothstep(0.12, 0.55, key.dot(normal)) * (1 - smoothstep(0.0001, 0.0004, misses)) * smoothstep(0, 4, ROWS - 1 - row);
+        const dark = LASH_SHADE * share * (0.00016 / (wide + 0.00006)) * lit * (1 - 0.7 * t * t) * (falls > -0.0002 ? 1 : 0);
+        const v = m * (LASH_SEGMENTS + 1) * 3 + s * 3;
+        for (let k = 0; k < 3; k++) {
+          const o = (k - 1) * wide;
+          pos[(v + k) * 3] = skin.x + side.x * o; pos[(v + k) * 3 + 1] = skin.y + side.y * o; pos[(v + k) * 3 + 2] = skin.z + side.z * o;
+          col[(v + k) * 4] = 0.050; col[(v + k) * 4 + 1] = 0.016; col[(v + k) * 4 + 2] = 0.010; col[(v + k) * 4 + 3] = k === 1 ? dark : 0;
+        }
+      }
+    });
+    mesh.geometry.attributes.position.needsUpdate = true;
+    mesh.geometry.attributes.color.needsUpdate = true;
+    lashShade.key.copy(key);
+    lashShade.share = share;
   }
 
   // ---------------------------------------------------------------------------
@@ -776,7 +872,10 @@ export function createHairSystem(argA, argB) {
     if (meshDeformed || lashLength !== currentLashLength) {
       currentLashLength = lashLength;
       updateLashes(headMatrix, gnmModel, lashLength);
+      lashShade.key.set(0, 0, 0);
     }
+    const keyPower = lights?.key?.intensity ?? 2.4, share = keyPower / (keyPower + (lights?.fill?.intensity ?? 1) + (lights?.envIntensity ?? 0.85) || 1);
+    if (hasKey && (share !== lashShade.share || lashShade.key.distanceToSquared(tmpKeyDir) > 1e-6)) shadeUnderLashes(gnmModel, tmpKeyDir, share);
 
     lastDeformVersion = deformVersion;
   }
@@ -786,6 +885,8 @@ export function createHairSystem(argA, argB) {
     beardHair.dispose();
     browMeshRef.mesh?.geometry.dispose();
     lashMeshRef.mesh?.geometry.dispose();
+    lashShade.mesh.geometry.dispose();
+    lashShade.mesh.material.dispose();
     browMat.dispose();
     lashMat.dispose();
   }
@@ -797,10 +898,10 @@ export function createHairSystem(argA, argB) {
     // Resolves when the assets in use can be drawn (await it after changing hairstyle)
     waitForReady: () => readyPromise.then(async () => (await Promise.all([scalpHair.ready(), beardHair.ready()])).every(Boolean)),
     scalpHair,
-    /** Where each lash starts, for the checks. */
+    /** Where each lash starts and ends, for the checks. */
     getLashRoots: () => {
       const c = lashMeshRef.mesh.geometry.attributes.aCenter.array;
-      return lashStrokes.map((l, n) => ({ eye: l.eye, lid: l.lid, at: [...c.subarray(n * LASH_VERTS * 3, n * LASH_VERTS * 3 + 3)] }));
+      return lashStrokes.map((l, n) => ({ eye: l.eye, lid: l.lid, s: l.s, at: [...c.subarray(n * LASH_VERTS * 3, n * LASH_VERTS * 3 + 3)], tip: [...c.subarray((n + 1) * LASH_VERTS * 3 - 3, (n + 1) * LASH_VERTS * 3)] }));
     },
     isReady: () => ready,
   };

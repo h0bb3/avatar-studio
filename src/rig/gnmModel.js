@@ -2103,7 +2103,7 @@ export async function loadGnmModel(textures, onProgress) {
     getDeformedOrigNormals,
     getBaseOrigVertices: () => basePos,
     /** The lines the lashes grow from: per eye and lid the points from nose to temple, with the way out (e) and away from the eye (u) in the head's axes. */
-    getLashLines: () => ({ eyes: lidRing.sides.map((side) => side.edge), points: partMeta.skin.geom.attributes.position.array }),
+    getLashLines: () => ({ eyes: lidRing.sides.map((side) => side.edge), points: partMeta.skin.geom.attributes.position.array, normals: partMeta.skin.geom.attributes.normal.array }),
     getLandmarksWorld,
     getHeadMatrix,
     getDeformVersion: () => deformVersion,

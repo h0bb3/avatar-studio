@@ -911,7 +911,7 @@ async function main() {
       const shut = (v, more = {}) => ({ eyes_closed_l: v, eyes_closed_r: v, cheek_raiser_l: 0, cheek_raiser_r: 0, ...more });
       const states = { rest: shut(0), half: shut(0.5), shut: shut(1), squint: shut(1, { cheek_raiser_l: 1, cheek_raiser_r: 1 }) };
       const heads = [{}, ...['lidFold', 'eyeSize', 'eyeTilt', 'eyeDepth', 'browRidge'].flatMap((id) => [{ [id]: -1 }, { [id]: 1 }])];
-      const worst = { gapMm: 0, crossMm: 0, depthMm: 0, rootMm: 0, backMm: 0, states: 0, met: 0, lashes: 0, broken: 0 };
+      const worst = { gapMm: 0, crossMm: 0, depthMm: 0, rootMm: 0, backMm: 0, states: 0, met: 0, lashes: 0, broken: 0, lowerOutMm: 9, lowerSteep: 0 };
       const most = (key, v) => { worst[key] = Math.max(worst[key], v); };
       s.setGaze(0, 0);
       for (const preset of ['nordicStudio', 'warmEditorial', 'silverSage', 'eastAsianPortrait', 'afroTexturedStudio', 'androgynousMinimal']) for (const sliders of heads) {
@@ -938,6 +938,13 @@ async function main() {
               worst.met++;
             }
           });
+          if (name === 'rest') {
+            // The lower lashes stand out from the skin: on people the longest reach 3.3 mm in front of the lid, 10 to 38 degrees below straight ahead
+            const mid = lashes.filter((l) => l.lid === 'lower' && l.s > 0.35 && l.s < 0.65).map((l) => ({ out: (l.tip[2] - l.at[2]) * 1000, down: (l.at[1] - l.tip[1]) * 1000 }));
+            const half = (list) => list.sort((a, b) => a - b)[list.length >> 1];
+            worst.lowerOutMm = Math.min(worst.lowerOutMm, half(mid.map((l) => l.out)));
+            most('lowerSteep', half(mid.map((l) => (Math.atan2(l.down, l.out) * 180) / Math.PI)));
+          }
           for (const l of lashes) {
             most('rootMm', Math.min(...lines[l.eye][l.lid].map((k) => Math.hypot(...k.at.map((v, a) => v - l.at[a] * 1000)))));
             worst.lashes++;
@@ -950,7 +957,8 @@ async function main() {
       return worst;
     });
     assertCheck('lids_meet_and_lashes_sit_in_the_edge', !lids.broken && lids.met > 5000 && lids.lashes > 100000
-      && lids.gapMm < 0.5 && lids.crossMm < 0.8 && lids.depthMm < 1.5 && lids.backMm < 0.08 && lids.rootMm < 0.9, lids);
+      && lids.gapMm < 0.5 && lids.crossMm < 0.8 && lids.depthMm < 1.5 && lids.backMm < 0.08 && lids.rootMm < 0.9
+      && lids.lowerOutMm > 1.7 && lids.lowerSteep < 45, lids);
 
     // 13c. Swedish decimal & spaced-thousands expansion assertion
     const svTimeline = await page.evaluate(() =>

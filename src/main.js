@@ -1974,7 +1974,7 @@ async function init() {
       renderFrameNow(0);
     },
     getEyeForwardVectors: () => gnmModel.getEyeForwardVectors?.(),
-    /** For the checks: the edges of both eyes' lids from nose to temple, and the roots of the lashes, in metres. */
+    /** For the checks: the edges of both eyes' lids from nose to temple, and the roots and tips of the lashes, in metres. */
     getEyelids: () => {
       const { eyes, points } = gnmModel.getLashLines();
       const edge = (line) => line.map((k) => ({ s: k.s, at: [...points.subarray(k.point * 3, k.point * 3 + 3)] }));
