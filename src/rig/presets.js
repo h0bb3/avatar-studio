@@ -104,7 +104,7 @@ export const AVATAR_PRESETS = [
     appearance: { skinTone: 0.3, skinSeed: 3, skinVariation: 0.3, mottling: 0.35, skinRedness: 0.45, underEyeShadow: 0, beardShadow: 0, poreStrength: 0.35, wrinkles: 0.02, teethShade: 0.36, teethCrooked: 0.05, eyeColor: '#6b8276', lipColor: '#a9545a', lipOpacity: 0.35, lipGloss: 0.2, blush: 0.5, eyeliner: 0.8, skinWarmth: 0.3, eyeshadow: 0.12, eyeshadowColor: '#7a5648', skinRoughness: 0.6, sssStrength: 0.35 },
     hair: { style: 'softWaves', color: '#9a6b40', browStyle: 'soft', browColor: '#4d3626', lashLength: 1.4, browThickness: 1.25, browShape: [0.2, 0.9, 0.6], beardStyle: 'none' },
     studio: PORTRAIT,
-    restingFace: { upper_lid_raiser_l: 0.4, upper_lid_raiser_r: 0.4, lip_corner_puller_l: 0.43, lip_corner_puller_r: 0.43 },
+    restingFace: { upper_lid_raiser_l: 0.4, upper_lid_raiser_r: 0.4, lip_corner_puller_l: 0.3, lip_corner_puller_r: 0.3, cheek_raiser_l: 0.05, cheek_raiser_r: 0.05 },
   },
   {
     id: 'leila',
