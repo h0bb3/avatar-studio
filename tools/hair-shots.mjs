@@ -19,7 +19,7 @@ const arg = (name, def) => {
 };
 const DIR = path.resolve(arg('dir', 'dist'));
 const OUT = path.resolve(arg('out', 'tmp/hair'));
-const STYLES = arg('styles', 'bald,buzz,shortTextured,sweptBack,sidePart,mediumWavy,classicBob,longLayered,highBun').split(',');
+const STYLES = arg('styles', 'bald,buzz,shortTextured,sweptBack,sidePart,mediumWavy,classicBob,longLayered,highBun,softWaves,lowBun,curls').split(',');
 const VIEWS = arg('views', 'bust,threeQuarterL,profileL,back').split(',');
 const HAIR = JSON.parse(arg('hair', '{}'));
 const IDENTITY = JSON.parse(arg('identity', '{}'));

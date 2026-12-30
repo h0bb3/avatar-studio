@@ -29,7 +29,11 @@ export const DEFAULT_IDENTITY = {
 
 const LIGHT = { lightingPreset: 'studioSoft', backdropColor: '#23262b' };
 
-// Ordinary people, made with the same controls that everybody has. Nobody wears make-up.
+// The fill light casts no shadow and shines through the nose as a pale streak in profile, so it is weak here
+const PORTRAIT = { ...LIGHT, keyAzimuth: 16, keyElevation: 22, keyIntensity: 2.45, fillIntensity: 0.45, rimIntensity: 1, exposure: 1.04 };
+
+// Ordinary people, made with the same controls that everybody has. The last three are made to be
+// beautiful: `identityDetail` holds what the sliders cannot (see «Three women» in AGENTS.md).
 export const AVATAR_PRESETS = [
   {
     id: 'nordicStudio',
@@ -90,5 +94,38 @@ export const AVATAR_PRESETS = [
     asymmetry: { faceVariation: 0.7, faceSeed: 2, asymmetry: 0.3, asymmetrySeed: 74, browAsym: 0.2, mouthAsym: 0.2 },
     hair: { style: 'mediumWavy', color: '#6b3a24', browStyle: 'natural', browColor: '#7a4c36', beardStyle: 'none', lashLength: 0.6 },
     studio: LIGHT,
+  },
+  {
+    id: 'elin',
+    name: 'Elin',
+    description: 'Fair skin, gray-green eyes, long chestnut waves.',
+    identity: { ...DEFAULT_IDENTITY, gender: -0.64, age: -0.07, faceFullness: -0.29, faceWidth: 0.17, faceLength: 0.07, foreheadHeight: 0.1, jawWidth: -0.48, jawAngle: 0.24, chinLength: 0.25, chinProminence: 0.04, cheekbones: 0.2, cheekFullness: 0.03, browRidge: 0.28, eyeSize: 0.56, eyeSpacing: 0.35, eyeTilt: -0.09, eyeDepth: 0.21, noseLength: 0.09, noseWidth: -0.61, noseBridge: 0.03, noseTipTilt: -0.03, mouthWidth: 0.19, lipFullness: 0.42, earSize: 0.28, earProtrusion: 0.34 },
+    identityDetail: [-1.132, -0.011, -0.613, 0.216, -0.564, -0.181, -0.002, 0.17, 0.404, 0.368, -0.525, -0.825, 0.641, 0.283, 0.001, 0.204, -0.472, -1.27, 0.698, -1.111, -0.035, -0.238, 0.004, -1.25, 0.004, -1.216, 0.751, 0.001, 0.506, 0.002, 0.348, -0.412, -0.579, -0.001, 0.014, 0.113, -0.002, 0.76, -0.523, -0.004, 0.656, 0.551, -0.002, -1.043, -0.128, -0.865, -0.001, 1.017, -0.016, -1.112, 0.001, -0.706, 0.001, 0.72, 0.02, -0.547, -0.808, -0.002, -0.653, 0.123, 0.276, -0.094, -0.003, 0.328, -0.426, -0.013, -0.243, -0.825],
+    appearance: { skinTone: 0.3, skinSeed: 3, skinVariation: 0.3, mottling: 0.35, skinRedness: 0.45, underEyeShadow: 0, beardShadow: 0, poreStrength: 0.35, wrinkles: 0.02, teethShade: 0.36, teethCrooked: 0.05, eyeColor: '#6b8276', lipColor: '#a9545a', lipOpacity: 0.35, lipGloss: 0.2, blush: 0.3, eyeliner: 0.6, skinWarmth: 0.3, eyeshadow: 0.12, eyeshadowColor: '#7a5648', skinRoughness: 0.6, sssStrength: 0.35 },
+    hair: { style: 'softWaves', color: '#86603c', browStyle: 'soft', browColor: '#4d3626', lashLength: 1.15, browThickness: 1.25, browShape: [0, -0.6, 0.3], beardStyle: 'none' },
+    studio: PORTRAIT,
+    restingFace: { upper_lid_raiser_l: 0.36, upper_lid_raiser_r: 0.36, lip_corner_puller_l: 0.2, lip_corner_puller_r: 0.2, cheek_raiser_l: 0.05, cheek_raiser_r: 0.05 },
+  },
+  {
+    id: 'leila',
+    name: 'Leila',
+    description: 'Golden brown skin, dark eyes, hair in a low bun.',
+    identity: { ...DEFAULT_IDENTITY, gender: -0.54, age: -0.16, faceFullness: 0.03, faceWidth: 0.01, faceLength: 0.06, foreheadHeight: -0.03, jawWidth: -0.5, jawAngle: 0.14, chinLength: 0.26, chinProminence: -0.07, cheekbones: 0.24, cheekFullness: -0.02, browRidge: 0.08, eyeSize: 0.62, eyeSpacing: 0.36, eyeTilt: 0.17, eyeDepth: 0.17, noseLength: 0.15, noseWidth: -0.48, noseBridge: -0.01, noseTipTilt: -0.18, mouthWidth: 0.12, lipFullness: 0.67, earSize: 0.31, earProtrusion: 0.35 },
+    identityDetail: [-0.665, 0.271, -0.611, 0.231, -0.642, -0.046, 0.007, 0.543, 0.25, 0.175, -0.154, -0.93, 1.438, 0.009, 0.002, 0.49, -0.314, -1.004, 0.912, -0.854, -0.162, 0.054, 0.005, -1.923, 0.007, -1.838, 0.777, 0.002, -0.463, 0.004, -0.371, 0.037, -0.346, -0.002, -0.999, -0.014, -0.002, 0.067, -0.79, -0.004, 0.773, 0.818, -0.002, -0.56, -0.648, 0.055, 0, 0.281, -0.254, -1.283, 0, -1.078, 0.001, 0.043, 0.122, -1.236, -1.52, 0.001, 1.54, -0.333, 2.28, 0.179, -0.009, -0.119, -0.138, -0.198, -0.605, -1.266],
+    appearance: { skinTone: 0.5, skinSeed: 11, skinVariation: 0.3, mottling: 0.35, skinRedness: 0.4, underEyeShadow: 0, beardShadow: 0, poreStrength: 0.35, wrinkles: 0.02, teethShade: 0.4, teethCrooked: 0.05, eyeColor: '#4a2f1d', lipColor: '#8f4546', lipOpacity: 0.45, lipGloss: 0.2, blush: 0.2, eyeliner: 0.6, skinWarmth: 0.25, eyeshadow: 0.12, eyeshadowColor: '#6a4433', blushColor: '#c06a55', skinRoughness: 0.6, undertone: 'warm', sssStrength: 0.35 },
+    hair: { style: 'lowBun', color: '#5a3a26', browStyle: 'soft', browColor: '#2a1c14', browThickness: 1.35, lashLength: 1.2, browShape: [0.2, -0.1, 0.5], beardStyle: 'none' },
+    studio: PORTRAIT,
+    restingFace: { upper_lid_raiser_l: 0.17, upper_lid_raiser_r: 0.17, lip_corner_puller_l: 0.2, lip_corner_puller_r: 0.2, cheek_raiser_l: 0.05, cheek_raiser_r: 0.05 },
+  },
+  {
+    id: 'amara',
+    name: 'Amara',
+    description: 'Deep brown skin, full lips, natural curls.',
+    identity: { ...DEFAULT_IDENTITY, gender: -0.48, age: -0.28, faceFullness: -0.15, faceWidth: 0.11, faceLength: -0.22, foreheadHeight: 0.12, jawWidth: -0.45, jawAngle: 0.3, chinLength: 0.11, chinProminence: -0.16, cheekbones: 0.36, cheekFullness: 0.06, browRidge: -0.09, eyeSize: 0.54, eyeSpacing: 0.29, eyeTilt: 0.07, eyeDepth: 0.17, noseLength: -0.04, noseWidth: -0.05, noseBridge: -0.13, noseTipTilt: -0.16, mouthWidth: 0.33, lipFullness: 1.27, earSize: 0.15, earProtrusion: 0.36 },
+    identityDetail: [-0.468, 0.127, -0.778, 0.572, 0.139, 0.397, 0.006, 0.545, 0.222, 0.068, -0.981, -0.744, 0.638, 0.154, -0.002, 0.052, -0.877, -0.335, 1.08, -0.198, -0.223, -0.87, 0.001, -0.222, 0, -1.331, 1.262, -0.001, -0.153, 0.003, -0.003, 0.331, -0.27, -0.001, -0.503, 1.56, 0, 0.286, -0.845, -0.004, 0.334, 0.259, 0, 0.405, -0.858, -0.252, -0.001, 1.207, 0.57, -0.386, 0, 0.655, -0.001, -0.506, -0.048, -0.376, 0.375, 0, -0.147, 0.491, 1.198, 0.331, -0.001, 1.441, 0.623, 0.244, 0.212, 0.193],
+    appearance: { skinTone: 0.8, skinSeed: 7, skinVariation: 0.3, mottling: 0.35, skinRedness: 0.6, underEyeShadow: 0, beardShadow: 0, poreStrength: 0.35, wrinkles: 0.02, teethShade: 0.42, teethCrooked: 0.05, eyeColor: '#2c1a10', lipColor: '#5a2a2b', lipOpacity: 0.65, lipGloss: 0.12, blush: 0.22, eyeliner: 0.6, skinWarmth: 0.25, eyeshadow: 0.12, eyeshadowColor: '#4a2c22', blushColor: '#8a3f30', skinRoughness: 0.56, undertone: 'warm', scleraBrightness: 0.6, sssStrength: 0.35 },
+    hair: { style: 'curls', color: '#2a1d16', browStyle: 'soft', browColor: '#150f0c', browThickness: 1.4, lashLength: 1.2, browShape: [0, 0.1, 0.3], beardStyle: 'none' },
+    studio: { ...PORTRAIT, exposure: 1.16 },
+    restingFace: { upper_lid_raiser_l: 0.12, upper_lid_raiser_r: 0.12, lip_corner_puller_l: 0.2, lip_corner_puller_r: 0.2, cheek_raiser_l: 0.05, cheek_raiser_r: 0.05 },
   },
 ];

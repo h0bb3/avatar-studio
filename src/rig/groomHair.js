@@ -483,13 +483,21 @@ export function createGroomHair({ beard = false } = {}) {
     const cards = Math.ceil(Math.min(n, g.drawRange.count / ((k - 1) * 6)) / step);
     // Only the cards in use, and every other point of the long ones: a GLB must stay easy to send
     const rows = Array.from({ length: k }, (_, j) => j).filter((j) => (k < 9 && !beard) || j % 2 === 0 || j === k - 1);
-    const R = rows.length, V = cards * R * 2;
+    // A hair shorter than 3 cm, as along the hairline, is as smooth with five points
+    const few = k < 9 ? rows : Array.from({ length: 5 }, (_, j) => Math.round((j * (k - 1)) / 4));
+    const from = new THREE.Vector3(), to = new THREE.Vector3();
+    const rowsOf = Array.from({ length: cards }, (_, c) => {
+      let length = 0;
+      for (let j = 1; j < few.length; j++) length += from.fromBufferAttribute(position, (c * step * k + few[j - 1]) * 2).distanceTo(to.fromBufferAttribute(position, (c * step * k + few[j]) * 2));
+      return length < 0.03 && !beard ? few : rows;
+    });
+    const V = rowsOf.reduce((sum, own) => sum + own.length * 2, 0);
     const outP = new Float32Array(V * 3), outN = new Float32Array(V * 3), outC = new Uint8Array(V * 4), outUv = new Uint16Array(V * 2);
     const H = shared.uHeadMat.value, b = shared.uHeadBase.value, width = own.uWidth.value, move = own.uRoots.value.image.data;
     const p = new THREE.Vector3(), q = new THREE.Vector3(), nn = new THREE.Vector3();
     let w = 0;
     for (let c = 0; c < cards; c++) {
-      for (const j of rows) {
+      for (const j of rowsOf[c]) {
         for (let e = 0; e < 2; e++, w++) {
           const i = (c * step * k + j) * 2 + e;
           p.fromBufferAttribute(position, i);
@@ -510,11 +518,10 @@ export function createGroomHair({ beard = false } = {}) {
     }
     // Every triangle once from each side: a two-sided material would turn the normal, and black out hair seen from behind
     const idx = [];
-    for (let c = 0; c < cards; c++) {
-      for (let j = 0; j < R - 1; j++) {
-        const o = (c * R + j) * 2;
-        idx.push(o, o + 1, o + 2, o + 1, o + 3, o + 2, o, o + 2, o + 1, o + 1, o + 2, o + 3);
-      }
+    let o = 0;
+    for (const { length } of rowsOf) {
+      for (let j = 0; j < length - 1; j++, o += 2) idx.push(o, o + 1, o + 2, o + 1, o + 3, o + 2, o, o + 2, o + 1, o + 1, o + 2, o + 3);
+      o += 2; // the next lock begins
     }
     const out = new THREE.BufferGeometry();
     out.setAttribute('position', new THREE.BufferAttribute(outP, 3));

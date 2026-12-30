@@ -571,6 +571,9 @@ async function main() {
       { id: 'mediumWavy', label: 'Medium Wavy' },
       { id: 'longLayered', label: 'Long Layered' },
       { id: 'highBun', label: 'High Bun' },
+      { id: 'softWaves', label: 'Soft Waves' },
+      { id: 'lowBun', label: 'Low Bun' },
+      { id: 'curls', label: 'Natural Curls' },
       { id: 'buzz', label: 'Buzz Cut' },
     ];
     const angleTiles = [];
@@ -673,6 +676,9 @@ async function main() {
       { id: 'classicBob', label: 'Classic Bob' },
       { id: 'longLayered', label: 'Long Layered' },
       { id: 'highBun', label: 'High Bun' },
+      { id: 'softWaves', label: 'Soft Waves' },
+      { id: 'lowBun', label: 'Low Bun' },
+      { id: 'curls', label: 'Natural Curls' },
     ];
     const hairTiles = [];
     let highBunCanvas = null;
@@ -914,7 +920,7 @@ async function main() {
       const worst = { gapMm: 0, crossMm: 0, depthMm: 0, rootMm: 0, backMm: 0, states: 0, met: 0, lashes: 0, broken: 0, lowerOutMm: 9, lowerSteep: 0 };
       const most = (key, v) => { worst[key] = Math.max(worst[key], v); };
       s.setGaze(0, 0);
-      for (const preset of ['nordicStudio', 'warmEditorial', 'silverSage', 'eastAsianPortrait', 'afroTexturedStudio', 'androgynousMinimal']) for (const sliders of heads) {
+      for (const preset of ['nordicStudio', 'warmEditorial', 'silverSage', 'eastAsianPortrait', 'afroTexturedStudio', 'androgynousMinimal', 'elin', 'leila', 'amara']) for (const sliders of heads) {
         s.applyPreset(preset);
         s.setSemanticSliders(sliders);
         for (const [name, weights] of Object.entries(states)) {
