@@ -988,7 +988,7 @@ def curtain(gr, seed, line, count, k, reach=(0.62, 1.0), wide=0.017, clumps=26, 
     """Locks from behind the hairline in front that fall over the corners of the forehead and frame the face.
 
     `start` is how far from the parting they begin. `swing` bends them like hair that has been up: a thin lock that
-    hangs straight looks like a wire.
+    hangs straight looks like a wire. Such locks lie close to the head until the temple, or they start as small arches.
     """
     from scipy.interpolate import CubicSpline
     i, rng = gr.roots(count, seed, where=lambda q: smoothstep(wide, 0.6 * wide, inside(q, gr.hairline)) * (q[:, 1] > 0.362) * (q[:, 2] > 0.045) * (np.abs(q[:, 0] - line(q)) > start))
@@ -1003,7 +1003,7 @@ def curtain(gr, seed, line, count, k, reach=(0.62, 1.0), wide=0.017, clumps=26, 
     way[..., 2] += np.where(v > 0, v, v * deep / 0.0075)[:, None] * lerp(0.003, 0.0075, along)
     way[..., 1] += v[:, None] * -0.003
     way += rng.normal(0, 0.0011, way.shape) * (0.4 + along[..., None])
-    knots = [np.concatenate([p[j][None], (p[j] + n[j] * 0.0055 + np.array([side[j] * 0.006, 0, 0.001]))[None], way[j][(way[j][:, 0] * side[j] > out[j] + 0.009)]]) for j in range(m)]
+    knots = [np.concatenate([p[j][None], (p[j] + n[j] * (0.0022 if swing else 0.0055) + np.array([side[j] * 0.006, 0, 0.001]))[None], way[j][(way[j][:, 0] * side[j] > out[j] + 0.009)]]) for j in range(m)]
     P = np.stack([CubicSpline(arclen(q[None])[0], q)(np.linspace(0, arclen(q[None])[0, -1] * lerp(*reach, r), 60)) for q, r in zip(knots, rng.random(m))])
     P, _ = clump(P, p + side[:, None] * np.array([0.05, 0, 0]), clumps, rng.uniform(*tight, m), 1.3, rng)
     s = arclen(P)
@@ -1011,7 +1011,7 @@ def curtain(gr, seed, line, count, k, reach=(0.62, 1.0), wide=0.017, clumps=26, 
     if swing:
         q = (0.300 - P[..., 1]) * 2 * np.pi / 0.085 + side[:, None] * 0.6 + 2.5 * noise3(P, 7, seed + 2)[..., 0]
         P = P + np.stack([side[:, None] * np.sin(q), 0 * q, 0.9 * np.cos(q)], -1) * (swing * smoothstep(0.335, 0.250, P[..., 1]))[..., None]
-    P = push_out(P, gr.f, gr.fs, (0.0012 + (0.0030 + 0.0030 * rng.random((m, 1))) * smoothstep(0.0, 0.015, s)))
+    P = push_out(P, gr.f, gr.fs, (0.0012 + (0.0030 + 0.0030 * rng.random((m, 1))) * smoothstep(0.0, 0.015, s) * (smoothstep(0.345, 0.315, P[..., 1]) if swing else 1)))
     wd, tile = soften_edge(gr, i, rng, card_width(k, rng.uniform(*wid, m), tip=0.35), pick_tiles(rng, m, MIXED), reach=0.021)
     return dict(P=resample(smooth_path(P, 4), k), width=wd, tile=tile, root=i, roll=0.25)
 
