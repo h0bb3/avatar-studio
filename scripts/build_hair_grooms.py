@@ -28,7 +28,7 @@ import numba as nb
 import numpy as np
 from PIL import Image
 from scipy.interpolate import PchipInterpolator
-from scipy.ndimage import gaussian_filter, map_coordinates
+from scipy.ndimage import distance_transform_edt, gaussian_filter, map_coordinates
 from scipy.spatial import cKDTree
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -1413,10 +1413,17 @@ def write_hairline_mask(head):
     ax = np.abs(pos[..., 0])
     ear = smoothstep(0.0775, 0.0800, ax) * (pos[..., 1] < 0.318) * (pos[..., 2] > -0.035) * (pos[..., 2] < 0.055)
     ok = (hit > 0) * (pos[..., 1] > 0.2) * (1 - ear)
-    img[..., 0] = np.round(gaussian_filter(smoothstep(-0.0030, 0.013, ins) * ok, 1.8) * 255)
+    # Outside the edge of the map it goes on as it is at the edge: faded to nothing there, it drew a pale line where the
+    # two sides of the map meet, from the top of the head down to the nape
+    away, near = distance_transform_edt(hit == 0, return_indices=True)
+    share = np.maximum(gaussian_filter((hit > 0).astype(np.float64), 1.8), 1e-3)
+    def even(v):
+        v = np.clip(gaussian_filter(v * ok, 1.8) / share, 0, 1)
+        return np.round(np.where(away < 32, v[tuple(near)], 0) * 255)
+    img[..., 0] = even(smoothstep(-0.0030, 0.013, ins))
     # Long hair is combed away from its hairline and lies flat, so the first centimetre shows the scalp between the
     # locks: tinted as slowly as under short hair it was pale skin under a few dark strands, a hairline going bald
-    img[..., 1] = np.round(gaussian_filter(smoothstep(-0.0020, 0.0070, inside(pos.astype(np.float64), _HL_ROUND)) * ok, 1.8) * 255)
+    img[..., 1] = even(smoothstep(-0.0020, 0.0070, inside(pos.astype(np.float64), _HL_ROUND)))
     Image.fromarray(img, "RGBA").save(f, optimize=True)
 
 

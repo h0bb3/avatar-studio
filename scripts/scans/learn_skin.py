@@ -1,12 +1,14 @@
 #!/usr/bin/env python3
 """Learns how real skin varies in colour, from the collected scans.
 
-  .venv/bin/python scripts/scans/learn_skin.py      writes tmp/ava/skin_model.npz and contact sheets in tmp/ava/learn/
+  .venv/bin/python scripts/scans/learn_skin.py      writes tmp/ava/skin_model.npz, public/assets/skin/ and contact
+                                                    sheets in tmp/ava/learn/; --export only the assets, from the last run
 
 Colour lives in log space, where pigment and blood add up. Hair, brows, beards and lashes are holes in the
 data, filled by the model itself (EM), so the learned skin is bare. Named controls (tone, redness ...) are
 measured on every person, and their directions are found together, so moving one leaves the others alone.
 """
+import concurrent.futures as cf
 import json
 import sys
 
@@ -20,6 +22,7 @@ from learn_shape import HELD_OUT
 
 S = 512
 K = 19
+SCALP = .11, .19, .21   # how much lighter bald men's scalps are than their foreheads, in log colour; and less red
 GAIN = 1.15          # exposure of the dome photos: light skin lands at the reflectance of light skin
 OUT = ava.CACHE / 'learn'
 
@@ -66,21 +69,21 @@ def zones():
 
 def load(ids=None, hi=False, shaded=True):
     """The scans; `shaded` False takes the shade of the scanner's lamps out of the colours (shade.py)."""
-    out = {}
     shade = None if shaded else np.exp(-np.load(ava.CACHE / 'shade.npz')['shade'])
-    for f in sorted((ava.CACHE / 'people').glob('??????.npz')):
-        if ids is None or f.stem in ids:
-            z = np.load(f)
-            seen = z['seen'].astype(np.float32)
-            d = dict(low=z['low'].astype(np.float32) / np.maximum(seen, 1e-3)[..., None] * GAIN, seen=seen,
-                     cover=z['cover'].astype(np.float32), votes=z['votes'].astype(np.float32),
-                     shine=z['shine'].astype(np.float32) / np.maximum(seen, 1e-3) * GAIN)
-            if shade is not None:
-                d['low'] = d['low'] * shade
-            if hi:
-                d['hi'] = z['hi'].astype(np.float32) * GAIN
-            out[f.stem] = d
-    return out
+
+    def one(f):
+        z = np.load(f)
+        seen = z['seen'].astype(np.float32)
+        d = dict(low=z['low'].astype(np.float32) / np.maximum(seen, 1e-3)[..., None] * GAIN, seen=seen,
+                 cover=z['cover'].astype(np.float32), votes=z['votes'].astype(np.float32),
+                 shine=z['shine'].astype(np.float32) / np.maximum(seen, 1e-3) * GAIN)
+        if shade is not None:
+            d['low'] = d['low'] * shade
+        if hi:
+            d['hi'] = z['hi'].astype(np.float32) * GAIN
+        return f.stem, d
+    with cf.ThreadPoolExecutor(8) as ex:
+        return dict(ex.map(one, [f for f in sorted((ava.CACHE / 'people').glob('??????.npz')) if ids is None or f.stem in ids]))
 
 
 LUM = np.array([.2126, .7152, .0722], np.float32)
@@ -221,7 +224,8 @@ def main():
         return (v * trust + cv2.GaussianBlur(v, (0, 0), 40) * (1 - trust))[px]
     maps = np.stack([calm(m) for m in maps]).astype(np.float32)
     np.savez(ava.CACHE / 'skin_model.npz', mean=np.float32(mu), maps=np.float32(maps), px=px, controls=keys, tm=tm, ts=ts, attributes=T, ids=ids[train])
-    export(mu, maps, px, keys, T, shine_map([data[i] for i in ids[train]], px), Z)
+    shine = shine_map([data[i] for i in ids[train]], px); np.save(ava.CACHE / 'shine.npy', shine)
+    export(mu, maps, px, keys, T, shine, Z)
 
     show = lambda v: (bake.srgb(np.exp(img(v, -9)))[70:440, 60:452] * 255).astype(np.uint8)
     sheet = np.concatenate([np.concatenate([show(mu + s * c)[90:300:2, 80:312:2] for s in (-2.5, -1.2, 0, 1.2, 2.5)], 1) for c in C])
@@ -239,30 +243,38 @@ def shine_map(people, px):
     return cv2.GaussianBlur(np.clip(.5 + .3 * np.log(np.maximum(v, .05)), 0, 1), (0, 0), 2)
 
 
-def write_mean(mu, px, Z):
-    """The mean as a picture. No two lips end in quite the same place, so the mean has less red in them (.32) than
-    each person has (.41): it gets that back, or thin lips fade into the skin and look sucked in."""
-    v = unmask(mu, px)
+def lip_red(v, Z):
+    """The mean with its red back. No two lips end in quite the same place, so the mean has less red in them (.32) than
+    each person has (.41); without it thin lips fade into the skin and look sucked in."""
     red = v[..., 0] - v[..., 1]
     more = np.clip(red - np.median(red[Z['chin']]), 0, None) * (.41 / .32 - 1)
     more *= cv2.GaussianBlur(cv2.dilate(Z['lips'].astype(np.float32), np.ones((9, 9))), (0, 0), 3)
-    v += more[..., None] * np.float32([.5, -.5, -.2])
-    x = bake.srgb(np.exp(spread(v, px)))
-    Image.fromarray((np.clip(x, 0, 1) * 255 + .5).astype(np.uint8)).save(ava.ROOT / 'public/assets/skin/mean.webp', quality=95, method=6)
+    return v + more[..., None] * np.float32([.5, -.5, -.2])
 
 
 def export(mu, maps, px, keys, T, shine, Z):
     """The browser's copy: the mean as a picture and one sheet with a map per control and per variation."""
+    import back
     dst = ava.ROOT / 'public' / 'assets' / 'skin'; dst.mkdir(parents=True, exist_ok=True)
     cols = 6; rows = -(-len(maps) // cols)
-    save = lambda x, n, q: Image.fromarray((np.clip(x, 0, 1) * 255 + .5).astype(np.uint8)).save(dst / n, quality=q, method=6)
-    write_mean(mu, px, Z)
+    def save(x, n, q):      # quality 100 is without loss
+        Image.fromarray((np.clip(x, 0, 1) * 255 + .5).astype(np.uint8)).save(dst / n, quality=q, method=6, lossless=q == 100)
+    # Every map carries on over the back of the head and settles at what it does to the forehead, so the whole head
+    # takes the tone of the face whatever the settings. The cheeks are redder than a scalp
+    face = lambda v: np.median(v[Z['cheek']], 0) * .2 + np.median(v[Z['forehead']], 0) * .8
+    whole = lambda v, rest: back.gutter(back.carry(v, rest))
+    v = spread(lip_red(unmask(mu, px), Z), px)
+    # Without loss, or the two sides of the seam come out up to 3.5 % apart; it costs 40 kB
+    save(bake.srgb(np.exp(whole(v, lambda V: face(v) + back.smooth(.24, .32, V[:, 1:2]) * np.array(SCALP)))), 'mean.webp', 100)
     sheet = np.zeros((rows * S, cols * S, 3), np.float32) + .5; scales = []
-    for i, b in enumerate(maps):
-        s = float(np.percentile(np.abs(b), 99.9)); scales.append(round(s, 5))
-        r, c = divmod(i, cols); sheet[r * S:(r + 1) * S, c * S:(c + 1) * S] = .5 + .5 * np.clip(spread(unmask(b, px), px) / s, -1, 1)
+    every = np.concatenate([spread(unmask(b, px), px) for b in maps], -1); every = whole(every, face(every))
+    for i, b in enumerate(np.split(every, len(maps), -1)):
+        s = float(np.percentile(np.abs(b[px]), 99.9)); scales.append(round(s, 5))
+        r, c = divmod(i, cols); sheet[r * S:(r + 1) * S, c * S:(c + 1) * S] = .5 + .5 * np.clip(b / s, -1, 1)
     save(sheet, 'maps.webp', 90)
-    save(np.stack([shine[..., 0] if shine.ndim == 3 else shine, np.load(ava.CACHE / 'shade.npz')['open'], shine[..., 0] * 0 if shine.ndim == 3 else shine * 0], -1), 'shine.webp', 90)   # oily parts, and how open to the light
+    # Oily parts, and how open to the light. Outside the edge of the map both go on, or the seam is a dark line
+    lit = back.gutter(np.load(ava.CACHE / 'shade.npz')['open'])
+    save(np.stack([whole(shine[..., None], face(shine[..., None]))[..., 0], lit, lit * 0], -1), 'shine.webp', 90)
     stats = {k: dict(mean=round(float(T[:, i].mean()), 4), sd=round(float(T[:, i].std()), 4)) for i, k in enumerate(keys)}
     (dst / 'skin.json').write_text(json.dumps(dict(cols=cols, rows=rows, scales=scales, controls=stats, variations=len(maps) - len(keys),
                                                       # how the properties go together in people
@@ -276,7 +288,8 @@ def unmask(v, px):
 
 
 if __name__ == '__main__':
-    if '--mean' in sys.argv:        # only the mean again, from the last run
-        z = np.load(ava.CACHE / 'skin_model.npz'); write_mean(z['mean'], z['px'], zones()[0])
+    if '--export' in sys.argv:
+        z = np.load(ava.CACHE / 'skin_model.npz'); px = z['px']
+        export(z['mean'], z['maps'], px, [str(k) for k in z['controls']], z['attributes'], np.load(ava.CACHE / 'shine.npy'), {k: v & px for k, v in zones()[0].items()})
     else:
         main()

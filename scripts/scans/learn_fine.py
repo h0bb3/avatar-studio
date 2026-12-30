@@ -1,7 +1,8 @@
 #!/usr/bin/env python3
 """Mixes the fine layers of the skin (pores, wrinkles, freckles, sun spots, blotches, stubble) from many scans.
 
-  .venv/bin/python scripts/scans/learn_fine.py     writes public/assets/skin/*.webp and a contact sheet; --uneven only that map
+  .venv/bin/python scripts/scans/learn_fine.py     writes public/assets/skin/*.webp and a contact sheet; --uneven only that map,
+                                                   --back only what back.py does, from the last run
 
 A layer is sewn from small patches of the people who show the trait most (or least), half of them mirrored,
 so no patch of skin stays next to its own neighbours and no person can be recognised.
@@ -14,6 +15,7 @@ import numpy as np
 from PIL import Image
 
 import ava
+import back
 import learn_skin as L
 from learn_shape import HELD_OUT
 from spots import freckles, sun_spots
@@ -98,15 +100,6 @@ def patchwork(people, field, valid, cell, seed, size=S, energy=True, tame=0):
     return np.where(tot > 0, out, 0), tot > 0
 
 
-def fill_far(x, known, src):
-    """Where nobody shows bare skin (most of the scalp), repeat grain from the forehead."""
-    ys, xs = np.where(src); y0, y1, x0, x1 = ys.min(), ys.max(), xs.min(), xs.max()
-    h, b = (y1 - y0) // 6, (x1 - x0) // 6; t = x[y0 + h:y1 - h, x0 + b:x1 - b]; t = np.concatenate([t, t[::-1]]); t = np.concatenate([t, t[:, ::-1]], 1)
-    tile = np.tile(t, (S // t.shape[0] + 1, S // t.shape[1] + 1))[:S, :S]
-    w = np.clip(blur(known.astype(np.float32), 8) * 2 - 1, 0, 1)
-    return x * w + tile * np.sqrt(np.clip(1 - w * w, 0, 1))
-
-
 def uneven(Z, skin):
     """Uneven tone wider than a pore, up to some two centimetres, from ordinary people."""
     z = np.load(ava.CACHE / 'uneven.npz'); left = z['left'].astype(np.float32); hold = z['known']
@@ -120,8 +113,27 @@ def uneven(Z, skin):
         p['v'] = cv2.erode(p['v'].astype(np.uint8), np.ones((7, 7)))
     un = np.stack([patchwork([dict(x=np.clip(p['x'][..., q], -.2, .2), v=p['v']) for p in some], 'x', 'v', 100, 8, size=512, tame=2.0)[0] for q in range(3)], -1)
     un *= (cv2.resize(skin, (512, 512)) * (1 - np.clip(blur(cv2.dilate(Z['lips'].astype(np.float32), np.ones((9, 9))), 3), 0, 1)))[..., None]
+    un = np.clip(un, -.25, .25)
+    # Calmer than the face, or it reads as dirt
+    un = back.sew(dict(un=(un, False)), .024, seed=8)['un']; un *= 1 - .4 * (1 - back.trust()[..., None])
+    # The pieces are a little darker or lighter as a whole, which must not add up to a shade at the temples. The gutter
+    # first: what is taken away has to be the same on both sides of the seam
+    un = back.gutter(un); un = back.gutter(un - blur(un, 14) * (1 - back.trust()[..., None]))
     print('uneven tone, sd in log colour', un[Z['cheek']].std(0).round(3))
-    save(.5 + np.clip(un, -.25, .25) * 2, 'uneven.webp', 92, 512)
+    save(.5 + un * 2, 'uneven.webp', 92, 512)
+
+
+def finish(z):
+    """The pores, wrinkles and blotches of the face over the whole head, and all fine layers as pictures."""
+    x = back.sew(dict(even=(z['even'], True), pores=(z['pores'], True), creases=(z['creases'], True), blotches=(z['blotches'], False)))
+    # Hardly any creases run over a scalp, some over a nape
+    P = cv2.resize(back.head(512)['P'], (S, S)); T = up(back.trust())
+    x['creases'] *= T + (1 - T) * .7 * back.smooth(.250, .215, P[..., 1])
+    x = {k: back.gutter(v) for k, v in x.items()}
+    for k, n in (('even', 'even'), ('pores', 'pores'), ('creases', 'wrinkles')):
+        save(.5 + np.clip(x[k], -.45, .45), f'{n}.webp', 84)
+    spots = [freckles(), sun_spots(), cv2.resize(np.clip(x['blotches'], 0, None) * 3, (1024, 1024), interpolation=cv2.INTER_AREA)]
+    save(np.stack(spots, -1), 'spots.webp', 90, 1024)
 
 
 def save(x, name, q, s=S):
@@ -138,6 +150,8 @@ def main():
     Z, P, cover = L.zones()
     if '--uneven' in sys.argv:
         return uneven(Z, not_hair())
+    if '--back' in sys.argv:
+        return finish(np.load(ava.CACHE / 'layers.npz'))
     big = {k: up(v) > .5 for k, v in Z.items()}
     ids = [f.stem for f in sorted((ava.CACHE / 'people').glob('??????.npz')) if f.stem not in HELD_OUT]
     with cf.ThreadPoolExecutor(6) as ex:
@@ -162,8 +176,8 @@ def main():
     even = rank('pores', few, lo=True); coarse = [p for p in rank('pores', few * 3) if any(p is ppl[i] for i in calm)][:few] or rank('pores', few)
     print(n, 'people; pores', {k: round(float(np.median([float(p['pores']) for p in v])), 4) for k, v in (('even', even), ('coarse', coarse))})
 
-    a, ka = patchwork(even, 'relief', 'known', 70, 1, tame=1.8); a = fill_far(a, ka, big['forehead'])
-    b, kb = patchwork(coarse, 'relief', 'known', 70, 2, tame=1.8); b = fill_far(b, kb, big['forehead'])
+    a, _ = patchwork(even, 'relief', 'known', 70, 1, tame=1.8)
+    b, _ = patchwork(coarse, 'relief', 'known', 70, 2, tame=1.8)
     # Creases run on: larger patches, and what lies wider than a pore
     c, kc = patchwork([ppl[i] for i in wr[-few:]], 'crease', 'known', 330, 3, tame=2.2)
     skin = not_hair()
@@ -171,11 +185,10 @@ def main():
     glabella = up(np.exp(-(P[..., 0] / .012) ** 2 - ((P[..., 1] - .332) / .016) ** 2) * (P[..., 2] > .05))
     c = .15 * np.tanh(c / .15) * (1 - .75 * glabella)
     c = np.where(kc, c, 0) * skin * np.clip(blur(kc.astype(np.float32), 8) * 2 - 1, 0, 1)
-    save(.5 + np.clip(a, -.45, .45), 'even.webp', 84); save(.5 + np.clip(b, -.45, .45), 'pores.webp', 84); save(.5 + np.clip(c, -.45, .45), 'wrinkles.webp', 84)
-    fr, su = freckles(), sun_spots()
     bl, _ = patchwork(rank('blotch', few), 'red', 'known', 120, 6, energy=False)
     edge = up(1 - blur(cv2.dilate((Z['lips'] | ~Z['skin']).astype(np.float32), np.ones((9, 9))), 2))
-    save(np.stack([fr, su, cv2.resize(np.clip(bl, 0, None) * 3 * edge, (1024, 1024), interpolation=cv2.INTER_AREA)], -1), 'spots.webp', 90, 1024)
+    sewn = {k: np.float32(v) for k, v in dict(even=a, pores=b, creases=c, blotches=bl * edge).items()}; np.savez(ava.CACHE / 'layers.npz', **sewn)
+    finish(sewn)
     uneven(Z, skin)
     st, ks = patchwork(rank('stubble', few), 'hairs', 'chin', 80, 7)
     save(np.clip(st * 4.5, 0, 1), 'stubble.webp', 84)
@@ -192,7 +205,7 @@ def main():
     for f in sorted(DST.iterdir()):
         print(f.name, f.stat().st_size // 1024, 'kB')
     crop = lambda x: np.clip(x, 0, 1)[620:1220, 640:1408]
-    s1 = cv2.resize(np.stack([up(fr) * 3, up(su) * 3, bl * 6], -1), (S, S))
+    s1 = np.stack([up(freckles()) * 3, up(sun_spots()) * 3], -1)
     Image.fromarray((np.concatenate([np.concatenate([crop(.5 + a * 1.5), crop(.5 + b * 1.5), crop(.5 + c * 1.5)], 1), np.concatenate([crop(s1[..., 0]), crop(s1[..., 1]), crop(st * 4.5)], 1)]) * 255).astype(np.uint8)).save(ava.CACHE / 'learn' / 'fine.png')
 
 
