@@ -112,6 +112,48 @@
    "author": "Avatar Studio",
    "license": "Apache-2.0",
    "source": "scripts/build_hair_grooms.py"
+  },
+  {
+   "id": "softWaves",
+   "kind": "groom",
+   "label": "Soft Waves",
+   "bin": "softWaves.bin",
+   "numCards": 8077,
+   "pointsPerCard": 22,
+   "numTris": 339234,
+   "binBytes": 3045069,
+   "inHeadPct": 0.005,
+   "author": "Avatar Studio",
+   "license": "Apache-2.0",
+   "source": "scripts/build_hair_grooms.py"
+  },
+  {
+   "id": "lowBun",
+   "kind": "groom",
+   "label": "Low Bun",
+   "bin": "lowBun.bin",
+   "numCards": 8054,
+   "pointsPerCard": 12,
+   "numTris": 177188,
+   "binBytes": 1667218,
+   "inHeadPct": 0.0,
+   "author": "Avatar Studio",
+   "license": "Apache-2.0",
+   "source": "scripts/build_hair_grooms.py"
+  },
+  {
+   "id": "curls",
+   "kind": "groom",
+   "label": "Natural Curls",
+   "bin": "curls.bin",
+   "numCards": 7342,
+   "pointsPerCard": 30,
+   "numTris": 425836,
+   "binBytes": 3766486,
+   "inHeadPct": 0.0,
+   "author": "Avatar Studio",
+   "license": "Apache-2.0",
+   "source": "scripts/build_hair_grooms.py"
   }
  ],
  "beards": [
@@ -186,7 +228,7 @@
    "source": "scripts/build_hair_grooms.py"
   }
  ],
- "totalBytes": 16165581,
+ "totalBytes": 24644354,
  "cage": [
   12398,
   12358,
