@@ -22,7 +22,7 @@ from learn_shape import HELD_OUT
 
 S = 512
 K = 19
-SCALP = .11, .19, .21   # how much lighter bald men's scalps are than their foreheads, in log colour; and less red
+SCALP = .11, .19, .21   # how much lighter a scalp is than the face, in log colour: as bald men between crown and top
 GAIN = 1.15          # exposure of the dome photos: light skin lands at the reflectance of light skin
 OUT = ava.CACHE / 'learn'
 
@@ -264,7 +264,7 @@ def export(mu, maps, px, keys, T, shine, Z):
     face = lambda v: np.median(v[Z['cheek']], 0) * .2 + np.median(v[Z['forehead']], 0) * .8
     whole = lambda v, rest: back.gutter(back.carry(v, rest))
     v = spread(lip_red(unmask(mu, px), Z), px)
-    # Without loss, or the two sides of the seam come out up to 3.5 % apart; it costs 40 kB
+    # Without loss, or the two sides of the seam come out up to 3.5 % apart; it costs 30 kB
     save(bake.srgb(np.exp(whole(v, lambda V: face(v) + back.smooth(.24, .32, V[:, 1:2]) * np.array(SCALP)))), 'mean.webp', 100)
     sheet = np.zeros((rows * S, cols * S, 3), np.float32) + .5; scales = []
     every = np.concatenate([spread(unmask(b, px), px) for b in maps], -1); every = whole(every, face(every))

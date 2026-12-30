@@ -25,6 +25,7 @@ REACH = .045           # metres over which a colour carried on turns into that o
 BARE = .55, .80        # share of the people who show bare skin at a point: hair below, trusted above
 OPEN = .78, .88        # the same on the shoulders and the chest, where straps and collars leave stripes
 BEARDED = .62          # that share where beards grow is this much of what it would be: the shaven are skin too
+GRAIN = .00018         # metres
 STEP = .37 / 1000       # metres between the points a sewn patch is read at, in a map of 1024 texels
 smooth = lambda a, b, x: (lambda t: t * t * (3 - 2 * t))(np.clip((x - a) / (b - a), 0, 1))
 blur = lambda x, s: cv2.GaussianBlur(x, (0, 0), s).reshape(x.shape)
@@ -109,12 +110,13 @@ def across(size, reach):
     inside of the mouth, which lies close to the crown there, does not count."""
     m = np.load(ava.ROOT / 'raw_models' / 'gnm_openxr_head.npz')
     skin = m['vertex_groups'][list(m['vertex_group_names']).index('skin_exterior')] > .5
-    uv = m['triangle_uvs'][skin[m['triangles']].all(1)].astype(np.float64)
-    # The edge: sides of triangles that no other triangle shares
+    on = skin[m['triangles']].all(1); uv = m['triangle_uvs'][on].astype(np.float64); V = m['template_vertex_positions'][m['triangles'][on]]
+    # The seam: sides of triangles that no other triangle shares, in the middle of the head but not in the face or the mouth
     a, b = np.concatenate([uv[:, k] for k in range(3)]), np.concatenate([uv[:, (k + 1) % 3] for k in range(3)])
+    mid = (np.abs(V[..., 0]) < 1e-4) & ((V[..., 2] < .03) | (V[..., 1] > .35)); mid = np.concatenate([mid[:, k] & mid[:, (k + 1) % 3] for k in range(3)])
     key = np.sort(np.round(np.stack([a, b], 1) * 1e5).astype(np.int64) @ np.array([1 << 20, 1]), 1)
     _, first, times = np.unique(key, axis=0, return_index=True, return_counts=True)
-    a, b = a[first[times == 1]], b[first[times == 1]]
+    lone = first[times == 1]; lone = lone[mid[lone]]; a, b = a[lone], b[lone]
     t = np.linspace(0, 1, 200)[:, None, None]
     edge = (a + (b - a) * t).reshape(-1, 2) * size
     rr, cc = np.nonzero(~head(size)['ok'])
@@ -138,7 +140,7 @@ def gutter(x, reach=1 / 32):
     edge = far[r, c] < 1.5; some = np.flatnonzero(edge)
     for k in range(out.shape[2]):
         for _ in range(80):
-            out[r[some], c[some], k] = map_coordinates(out[..., k], there[:, some], order=1, mode='nearest')
+            out[r[some], c[some], k] = (out[r[some], c[some], k] + map_coordinates(out[..., k], there[:, some], order=1, mode='nearest')) / 2
         out[r, c, k] = np.where(edge, out[r, c, k], map_coordinates(out[..., k], there, order=1, mode='nearest'))
     return out.reshape(x.shape)
 
@@ -179,6 +181,8 @@ def sew(layers, radius=.017, seed=5):
     known = np.flatnonzero((clean & (z > .02)).ravel()); tree = cKDTree(P[known])
     m = int(radius / step); gy, gx = np.mgrid[-m:m + 1, -m:m + 1] * step; disc = np.hypot(gx, gy) / radius
     source = []
+    def soft(v, s):
+        w = blur(v, s); return .75 * w * v[disc < 1].std(0) / np.maximum(w[disc < 1].std(0), 1e-9)
     for where, many in ((face, 26), (neck, 26)):
         ids = np.flatnonzero((where & clean).ravel())
         for i in rng.permutation(ids[spaced(P[ids][::3], .005, rng) * 3])[:many]:
@@ -192,6 +196,8 @@ def sew(layers, radius=.017, seed=5):
             w = 1 / (np.linalg.norm(near - to[:, None], axis=-1) + 2e-5) ** 2; w /= w.sum(1, keepdims=True)
             off = np.linalg.norm(near - to[:, None], axis=-1).min(1).reshape(gx.shape)
             v = np.stack([(stack[ry, rx, c] * w).sum(1).reshape(gx.shape) for c in range(stack.shape[2])], -1)
+            # The map is skewed at the back: finer grain than this it draws as strokes, that turn at the seam
+            v = np.where(keep, soft(v, GRAIN / step), v - v[disc < .7].mean(0))      # and the rest is uneven, not darker
             on = off < 3.3 * step
             if on[disc < 1].mean() > .6:
                 source.append((where is neck, v, np.clip(blur(on.astype(np.float32), .0014 / step) * 2 - 1, 0, 1)))
@@ -202,7 +208,7 @@ def sew(layers, radius=.017, seed=5):
     for j, i in enumerate(mid):
         t = np.array(reach.query_ball_point(Q[i], radius), int); t = t[M[t] @ M[i] > .35]
         rel = Q[t] - Q[i]; u, v = rel @ A[j], rel @ B[j]
-        pick = [s for s in source if s[0] == (Q[i, 1] < .2)]; _, tex, hold = pick[rng.integers(len(pick))]
+        pick = [s for s in source if s[0] == (rng.random() > smooth(.17, .24, Q[i, 1]))]; _, tex, hold = pick[rng.integers(len(pick))]
         flip = rng.choice([-1, 1]); at = np.stack([v / step + m, flip * u / step + m])
         ragged = cv2.resize(rng.normal(size=(7, 7)).astype(np.float32), gx.shape[::-1], interpolation=cv2.INTER_CUBIC)
         win = np.clip(1 - disc, 0, 1) * np.exp(.5 * ragged) * hold

@@ -116,9 +116,7 @@ def uneven(Z, skin):
     un = np.clip(un, -.25, .25)
     # Calmer than the face, or it reads as dirt
     un = back.sew(dict(un=(un, False)), .024, seed=8)['un']; un *= 1 - .4 * (1 - back.trust()[..., None])
-    # The pieces are a little darker or lighter as a whole, which must not add up to a shade at the temples. The gutter
-    # first: what is taken away has to be the same on both sides of the seam
-    un = back.gutter(un); un = back.gutter(un - blur(un, 14) * (1 - back.trust()[..., None]))
+    un = back.gutter(un)
     print('uneven tone, sd in log colour', un[Z['cheek']].std(0).round(3))
     save(.5 + un * 2, 'uneven.webp', 92, 512)
 
@@ -127,13 +125,13 @@ def finish(z):
     """The pores, wrinkles and blotches of the face over the whole head, and all fine layers as pictures."""
     x = back.sew(dict(even=(z['even'], True), pores=(z['pores'], True), creases=(z['creases'], True), blotches=(z['blotches'], False)))
     # Hardly any creases run over a scalp, some over a nape
-    P = cv2.resize(back.head(512)['P'], (S, S)); T = up(back.trust())
-    x['creases'] *= T + (1 - T) * .7 * back.smooth(.250, .215, P[..., 1])
+    T = up(back.trust())
+    x['creases'] *= T + (1 - T) * .7 * back.smooth(.250, .215, back.head(S)['P'][..., 1])
     x = {k: back.gutter(v) for k, v in x.items()}
     for k, n in (('even', 'even'), ('pores', 'pores'), ('creases', 'wrinkles')):
         save(.5 + np.clip(x[k], -.45, .45), f'{n}.webp', 84)
     spots = [freckles(), sun_spots(), cv2.resize(np.clip(x['blotches'], 0, None) * 3, (1024, 1024), interpolation=cv2.INTER_AREA)]
-    save(np.stack(spots, -1), 'spots.webp', 90, 1024)
+    save(back.gutter(np.float32(np.stack(spots, -1))), 'spots.webp', 90, 1024)
 
 
 def save(x, name, q, s=S):
