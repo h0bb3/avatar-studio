@@ -322,7 +322,8 @@ async function run() {
       });
     }
 
-    /** The skin of the fitted avatar as the camera of the first photo (`width` pixels wide) sees it, with photo skin and without */
+    /** The skin of the fitted avatar as the camera of the first photo (`width` pixels wide) sees it, with photo skin and without.
+     *  The resting face is left out of the places: with it the results moved by at most 0.3 percent. */
     async function fittedSkin(fit, width) {
       const { sliders, identityDetail, poses } = fit.lastFit;
       const places = skinPlaces(basePos, deformCanonical(sliders, identityDetail), outerSkin, poses[0]);
