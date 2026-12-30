@@ -984,10 +984,14 @@ CURTAIN = np.array([(0.040, 0.3790, 0.096), (0.0560, 0.352, 0.092), (0.0660, 0.3
                     (0.0810, 0.205, 0.0660), (0.0850, 0.176, 0.0740), (0.0760, 0.148, 0.0870)])
 
 
-def curtain(gr, seed, line, count, k, reach=(0.62, 1.0), wide=0.017, clumps=26, wid=(0.0034, 0.0066), deep=0.0075, tight=(0.35, 0.8)):
-    """Locks from behind the hairline in front that fall over the corners of the forehead and frame the face."""
+def curtain(gr, seed, line, count, k, reach=(0.62, 1.0), wide=0.017, clumps=26, wid=(0.0034, 0.0066), deep=0.0075, tight=(0.35, 0.8), start=0.0015, swing=0.0):
+    """Locks from behind the hairline in front that fall over the corners of the forehead and frame the face.
+
+    `start` is how far from the parting they begin. `swing` bends them like hair that has been up: a thin lock that
+    hangs straight looks like a wire.
+    """
     from scipy.interpolate import CubicSpline
-    i, rng = gr.roots(count, seed, where=lambda q: smoothstep(wide, 0.6 * wide, inside(q, gr.hairline)) * (q[:, 1] > 0.362) * (q[:, 2] > 0.045) * (np.abs(q[:, 0] - line(q)) > 0.0015))
+    i, rng = gr.roots(count, seed, where=lambda q: smoothstep(wide, 0.6 * wide, inside(q, gr.hairline)) * (q[:, 1] > 0.362) * (q[:, 2] > 0.045) * (np.abs(q[:, 0] - line(q)) > start))
     p, n, m = gr.p[i], gr.n[i], len(i)
     side = np.where(p[:, 0] >= line(p), 1.0, -1.0)
     # Those from the hairline itself run in front, the others behind them: one sheet, not a tangle
@@ -1004,6 +1008,9 @@ def curtain(gr, seed, line, count, k, reach=(0.62, 1.0), wide=0.017, clumps=26, 
     P, _ = clump(P, p + side[:, None] * np.array([0.05, 0, 0]), clumps, rng.uniform(*tight, m), 1.3, rng)
     s = arclen(P)
     P = P + noise3(P, 13, seed + 1) * (0.0016 * smoothstep(0.02, 0.16, s))[..., None]
+    if swing:
+        q = (0.300 - P[..., 1]) * 2 * np.pi / 0.085 + side[:, None] * 0.6 + 2.5 * noise3(P, 7, seed + 2)[..., 0]
+        P = P + np.stack([side[:, None] * np.sin(q), 0 * q, 0.9 * np.cos(q)], -1) * (swing * smoothstep(0.335, 0.250, P[..., 1]))[..., None]
     P = push_out(P, gr.f, gr.fs, (0.0012 + (0.0030 + 0.0030 * rng.random((m, 1))) * smoothstep(0.0, 0.015, s)))
     wd, tile = soften_edge(gr, i, rng, card_width(k, rng.uniform(*wid, m), tip=0.35), pick_tiles(rng, m, MIXED), reach=0.021)
     return dict(P=resample(smooth_path(P, 4), k), width=wd, tile=tile, root=i, roll=0.25)
@@ -1141,7 +1148,7 @@ def long_style(gr, *, seed, part_x, part_bend, layers, ylen, rise, wave=None, cl
 
         if frame:
             # The top of the shoulder runs across at z = -0.025. Hair parts there early, or it lands on it and lies down sideways
-            fore = lambda q: drape * np.where(q[:, 2] > -0.025, 1.0, -0.55) * np.exp(-(((q[:, 2] + 0.025) / 0.040) ** 2))
+            fore = lambda q: drape * np.where(q[:, 2] > -0.025, 1.0, -0.30) * np.exp(-(((q[:, 2] + 0.025) / 0.040) ** 2))
         comb = combing(side0, fore)
 
         # Off the parting it stands up within a centimetre; short pieces there stay low
@@ -1189,7 +1196,7 @@ def long_style(gr, *, seed, part_x, part_bend, layers, ylen, rise, wave=None, cl
             # Hair that still lands on top of the shoulder ends there. Laid out over it, it was a row of bristles
             q = P.reshape(-1, 3)
             on = ((gr.f.val(q) < 0.0045) & (q[:, 1] < 0.180) & (np.abs(q[:, 0]) > 0.055) & (q[:, 2] < 0.035)).reshape(P.shape[:2])
-            stop = np.where(on.any(1), np.maximum(on.argmax(1), 8), P.shape[1] - 1) * rng.uniform(0.86, 1.0, m)
+            stop = np.where(on.any(1), np.maximum(on.argmax(1), 8), P.shape[1] - 1) * rng.uniform(0.62, 1.0, m)
             at = np.linspace(0, 1, P.shape[1])[None] * stop[:, None]
             lo = np.minimum(at.astype(int), P.shape[1] - 2)
             row = np.arange(m)[:, None]
@@ -1228,7 +1235,7 @@ def long_style(gr, *, seed, part_x, part_bend, layers, ylen, rise, wave=None, cl
 
     out.append(baby_hair(gr, seed + 8, 1700, fringe, length=(0.010, 0.026)))
     if frame:
-        out.append(curtain(gr, seed + 20, line, 900, k, wide=0.024, clumps=60, wid=(0.0040, 0.0076), deep=0.020, tight=(0.1, 0.45)))
+        out.append(curtain(gr, seed + 20, line, 900, k, reach=(0.86, 1.0), wide=0.024, clumps=60, wid=(0.0040, 0.0076), deep=0.020, tight=(0.1, 0.45)))
 
     # Single hairs from the parting itself, to either side: without them its edge is a row of teeth
     i, rng = gr.roots(2000, seed + 12, where=lambda q: at_part(q) * (np.abs(q[:, 0] - line(q)) < 0.0035))
@@ -1419,7 +1426,7 @@ def style_lowBun(gr):
 
     def body(q):
         # Full over the top and behind, close at the temples
-        return lerp(0.42, 1.25, smoothstep(0.322, 0.375, q[:, 1]) * smoothstep(0.090, 0.040, q[:, 2])) * lerp(1, lerp(0.35, 1, smoothstep(0.003, 0.022, np.abs(q[:, 0] - line(q)))), smoothstep(-0.020, 0.030, q[:, 2]))
+        return lerp(0.42, 1.05, smoothstep(0.322, 0.375, q[:, 1]) * smoothstep(0.090, 0.040, q[:, 2])) * lerp(1, lerp(0.58, 1, smoothstep(0.001, 0.034, np.abs(q[:, 0] - line(q)))), smoothstep(-0.020, 0.030, q[:, 2]))
 
     def comb(q, u):
         # Down beside the parting first, then back over the top of the ear to the knot
@@ -1453,7 +1460,8 @@ def style_lowBun(gr):
         P = P + unit(np.cross(unit(np.gradient(P, axis=1)), gr.fs.grad(P))) * (0.0016 * np.sin(s * 2 * np.pi / 0.055 + 5 * noise3(p, 14, seed)[:, :1]) * smoothstep(0.01, 0.05, s))[..., None]
         # Tucked behind the ear: it passes over the top of it and goes down behind
         ear = smoothstep(0.058, 0.068, np.abs(P[..., 0])) * smoothstep(-0.038, -0.022, P[..., 2]) * smoothstep(0.045, 0.022, P[..., 2])
-        P[..., 1] += ear * np.maximum(0.3150 - P[..., 1], 0)
+        # not all at one height behind it, or the hair ends there in a straight line
+        P[..., 1] += ear * np.maximum(0.3150 - 0.022 * rng.random((m, 1)) * smoothstep(-0.006, -0.026, P[..., 2]) - P[..., 1], 0)
         P = smooth_path(P, 10)
         q = P.reshape(-1, 3)
         close = smoothstep(0.345, 0.325, q[:, 1]) * smoothstep(-0.060, -0.035, q[:, 2])
@@ -1474,7 +1482,7 @@ def style_lowBun(gr):
     P = grow(gr.f, gr.fs, gr.p[i], gr.n[i], rng.uniform(0.012, 0.028, m), lambda q, u: v3(way * 1.0, -0.2, -0.45) + own, np.full(m, 0.0016), 0.008, rng.random(m), rng.uniform(0.02, 0.10, m), stiff=0.15, hug=0.5)
     out.append(dict(P=resample(push_out(P, gr.f, gr.fs, 0.0008), k), width=card_width(k, rng.uniform(0.0009, 0.0018, m), root=1, tip=0.6), tile=np.full(m, 6), root=i, roll=0.2))
     # Loose: a thin lock from behind the hairline on either side, and short ones at the nape
-    out.append(curtain(gr, 136, line, 700, k, reach=(0.45, 0.90), wide=0.012, clumps=9, wid=(0.0036, 0.0062), tight=(0.55, 0.9)))
+    out.append(curtain(gr, 136, line, 900, k, reach=(0.42, 0.80), wide=0.014, clumps=12, wid=(0.0034, 0.0060), tight=(0.30, 0.75), start=0.026, swing=0.0045))
     i, rng = gr.roots(90, 137, where=lambda q: (inside(q, gr.hairline) < 0.010) * (q[:, 2] < 0.0) * 1.0, edge=0.003, edge_min=0.6)
     m = len(i)
     P = grow(gr.f, gr.fs, gr.p[i], gr.n[i], rng.uniform(0.014, 0.045, m), lambda q, u: v3(np.sign(q[:, 0]) * 0.1, -1.0, 0.1) + noise3(q, 26, 138) * 0.8, np.full(m, 0.004), 0.012, rng.random(m), rng.uniform(0.1, 0.4, m), stiff=0.12, hug=0.1)
