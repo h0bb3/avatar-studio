@@ -305,7 +305,7 @@ avatar-studio/
 
 ## Three Women (`t1535`, 2026-12-30)
 
-- **Asked for (Tobias):** «a feminine and beautiful woman avatar». Elin, Leila and Amara in `presets.js` are proposals until he has chosen. No real person is behind any of them.
+- **Asked for (Tobias):** «a feminine and beautiful woman avatar». He got three proposals and chose all of them (`qd995678d`): Elin, Leila and Amara in `presets.js`. No real person is behind any of them.
 - **How the faces were made:** some forty measures in mm on the head (widths, jaw, chin, eyes, nose, lips, profile), each with the mean and spread of the 118 scanned women. A face is a list of wanted measures in standard deviations, and the solution is the most ordinary woman who has them (least Mahalanobis distance over the 68 modes). Pushing sliders instead gave dolls: every slider drags the rest along. A random personal part drawn from the same spread, with the measures held, keeps the three from being one face in three colors. They lie 7.0 to 7.2 from the average head; the median scanned woman lies at 6.7.
 - **What was asked of them:** a narrow lower face (jaw and chin 1 to 2 standard deviations under the mean), large eyes (1 to 2 over), a small nose, a mouth of ordinary height and slightly wide, and cheekbones a little forward. The golden ratio was not used: studies do not find it in faces people like.
 - **`identityDetail` in a preset** is what the named sliders cannot hold (`splitIdentity`), so the sliders show true values and can be moved.
