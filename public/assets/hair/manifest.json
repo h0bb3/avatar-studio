@@ -136,7 +136,7 @@
    "pointsPerCard": 12,
    "numTris": 172304,
    "binBytes": 1621264,
-   "inHeadPct": 0.014,
+   "inHeadPct": 0.0,
    "author": "Avatar Studio",
    "license": "Apache-2.0",
    "source": "scripts/build_hair_grooms.py"

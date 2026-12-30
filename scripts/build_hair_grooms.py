@@ -1407,7 +1407,7 @@ def style_lowBun(gr):
 
     def body(q):
         # Full over the top and behind, close at the temples
-        return lerp(0.42, 1.25, smoothstep(0.322, 0.375, q[:, 1]) * smoothstep(0.090, 0.040, q[:, 2])) * lerp(0.35, 1, smoothstep(0.003, 0.022, np.abs(q[:, 0] - line(q))))
+        return lerp(0.42, 1.25, smoothstep(0.322, 0.375, q[:, 1]) * smoothstep(0.090, 0.040, q[:, 2])) * lerp(1, lerp(0.35, 1, smoothstep(0.003, 0.022, np.abs(q[:, 0] - line(q)))), smoothstep(-0.020, 0.030, q[:, 2]))
 
     def comb(q, u):
         # Down beside the parting first, then back over the top of the ear to the knot
@@ -1438,13 +1438,14 @@ def style_lowBun(gr):
         P, _ = clump(P, p, 200, rng.uniform(0.15, 0.55, m), 1.4, rng)
         s = arclen(P)
         P = P + unit(np.cross(unit(np.gradient(P, axis=1)), gr.fs.grad(P))) * (0.0016 * np.sin(s * 2 * np.pi / 0.055 + 5 * noise3(p, 14, seed)[:, :1]) * smoothstep(0.01, 0.05, s))[..., None]
-        # Tucked behind the ear: what would hang below its middle is drawn up over it
-        ear = smoothstep(0.062, 0.074, np.abs(P[..., 0])) * smoothstep(-0.035, -0.015, P[..., 2]) * smoothstep(0.040, 0.025, P[..., 2])
-        P[..., 1] += ear * np.maximum(0.300 - P[..., 1], 0) * 0.8
+        # Tucked behind the ear: it passes over the top of it and goes down behind
+        ear = smoothstep(0.058, 0.068, np.abs(P[..., 0])) * smoothstep(-0.038, -0.022, P[..., 2]) * smoothstep(0.045, 0.022, P[..., 2])
+        P[..., 1] += ear * np.maximum(0.3150 - P[..., 1], 0)
+        P = smooth_path(P, 10)
         q = P.reshape(-1, 3)
-        close = smoothstep(0.330, 0.312, q[:, 1]) * smoothstep(-0.055, -0.030, q[:, 2])
+        close = smoothstep(0.345, 0.325, q[:, 1]) * smoothstep(-0.060, -0.035, q[:, 2])
         P = (q - gr.fs.grad(q) * (np.maximum(gr.f.val(q) - 0.0035, 0) * close)[:, None]).reshape(P.shape)
-        P = push_out(smooth_path(P, 8), gr.f, gr.fs, 0.0008)
+        P = push_out(smooth_path(P, 4), gr.f, gr.fs, 0.0008)
         w, tile = soften_edge(gr, i, rng, card_width(k, rng.uniform(*wid, m), root=0.7, tip=0.7), pick_tiles(rng, m, probs), reach=0.015)
         out.append(dict(P=resample(P, k), width=w, tile=tile, root=i, roll=0.15))
 
