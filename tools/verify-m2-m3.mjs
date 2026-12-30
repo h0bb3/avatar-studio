@@ -26,6 +26,7 @@ import { addSliders } from '../src/rig/sliders.js';
 import { StreamableHTTPClientTransport } from '../bridge/node_modules/@modelcontextprotocol/sdk/dist/esm/client/streamableHttp.js';
 import { TOOLS } from '../src/api/schema.js';
 import { alignedRmsMm } from './align.mjs';
+import { skinAt, skinDifference, skinPlaces } from './face-skin.mjs';
 import { AVATAR_PRESETS } from '../src/rig/presets.js';
 
 const __filename = fileURLToPath(import.meta.url);
@@ -61,10 +62,6 @@ function extractPngBase64(res) {
 
 function saveDataUrl(dataUrl, outPath) {
   fs.writeFileSync(outPath, Buffer.from(dataUrl.replace(/^data:image\/png;base64,/, ''), 'base64'));
-}
-
-function rgbDist(a, b) {
-  return Math.hypot(a[0] - b[0], a[1] - b[1], a[2] - b[2]);
 }
 
 async function run() {
@@ -168,7 +165,7 @@ async function run() {
     });
     page.on('pageerror', (err) => pageErrors.push(String(err)));
 
-    await page.goto(appUrl, { waitUntil: 'networkidle2', timeout: 60000 });
+    await page.goto(appUrl, { waitUntil: 'load', timeout: 60000 });
     await page.waitForFunction(() => window.__avatarStudio?.isReady?.(), { timeout: 60000 });
     await page.evaluate(() => {
       window.__avatarStudio.setLiveAnimation(false);
@@ -274,9 +271,9 @@ async function run() {
     await page.screenshot({ path: path.join(OUT_DIR, 'm3-mcp-connect-ui.png') });
 
     // -------------------------------------------------------------------------
-    // Helper: capture clean 512x512 photo views & sample cheek RGB
+    // Helper: capture clean 512x512 photo views
     // -------------------------------------------------------------------------
-    async function captureViewsAndCheek(presetId) {
+    async function captureViews(presetId) {
       return page.evaluate(async (pid, detail) => {
         const s = window.__avatarStudio;
         s.applyPreset(pid);
@@ -305,40 +302,37 @@ async function run() {
           ctx.drawImage(img, (img.width - sq) * 0.5, (img.height - sq) * 0.5, sq, sq, 0, 0, 512, 512);
           views.push({ name: `${pid}-${hint}`, viewHint: hint, mimeType: 'image/png', dataUrl: c.toDataURL('image/png') });
         }
-        // Sample average cheek RGB on the frontal view (approx viewer-right cheek at (300, 290))
-        const fImg = new Image();
-        fImg.src = views[0].dataUrl;
-        await new Promise((r) => { fImg.onload = r; });
-        const sc = document.createElement('canvas');
-        sc.width = 512; sc.height = 512;
-        const sctx = sc.getContext('2d');
-        sctx.drawImage(fImg, 0, 0);
-        const px = sctx.getImageData(285, 270, 24, 24).data;
-        let rs = 0, gs = 0, bs = 0, cnt = 0;
-        for (let i = 0; i < px.length; i += 4) { rs += px[i]; gs += px[i + 1]; bs += px[i + 2]; cnt++; }
-        return { views, cheekRgb: [rs / cnt, gs / cnt, bs / cnt] };
+        return views;
       }, presetId, ownFeatures(presetId));
     }
 
-    async function sampleCurrentCheekRgb() {
+    async function snapshotFace() {
       return page.evaluate(async () => {
         const s = window.__avatarStudio;
         s.setCamera('face', true);
         s.renderFrames(2);
-        const url = s.snapshotDataURL();
         const img = new Image();
-        img.src = url;
-        await new Promise((r) => { img.onload = r; });
+        img.src = s.snapshotDataURL();
+        await img.decode();
         const sq = Math.min(img.width, img.height);
         const c = document.createElement('canvas');
         c.width = 512; c.height = 512;
-        const ctx = c.getContext('2d');
-        ctx.drawImage(img, (img.width - sq) * 0.5, (img.height - sq) * 0.5, sq, sq, 0, 0, 512, 512);
-        const px = ctx.getImageData(285, 270, 24, 24).data;
-        let rs = 0, gs = 0, bs = 0, cnt = 0;
-        for (let i = 0; i < px.length; i += 4) { rs += px[i]; gs += px[i + 1]; bs += px[i + 2]; cnt++; }
-        return { dataUrl: c.toDataURL('image/png'), cheekRgb: [rs / cnt, gs / cnt, bs / cnt] };
+        c.getContext('2d').drawImage(img, (img.width - sq) * 0.5, (img.height - sq) * 0.5, sq, sq, 0, 0, 512, 512);
+        return c.toDataURL('image/png');
       });
+    }
+
+    /** The skin of the fitted avatar as the camera of the first photo (`width` pixels wide) sees it, with photo skin and without */
+    async function fittedSkin(fit, width) {
+      const { sliders, identityDetail, poses } = fit.lastFit;
+      const places = skinPlaces(basePos, deformCanonical(sliders, identityDetail), poses[0]);
+      const see = async (strength) => {
+        await mcpClient.callTool({ name: 'set_photo_albedo_strength', arguments: { strength } });
+        const png = await page.evaluate(() => window.__avatarStudio.renderPhotoView(0, { height: 1024 }).png);
+        return skinAt(page, png, places, width);
+      };
+      const clean = await see(0);
+      return { places, clean, photo: await see(fit.albedoStrength) };
     }
 
     async function resetToNeutral() {
@@ -386,43 +380,47 @@ async function run() {
       const neutralPos = averagePos;
       const neutralRms = alignedRmsMm(targetPos, neutralPos, faceVertIndices);
 
-      const captured = await captureViewsAndCheek(pid);
+      const views = await captureViews(pid);
       await resetToNeutral();
-      const neutralCap = await sampleCurrentCheekRgb();
-      const neutralCheekDist = rgbDist(neutralCap.cheekRgb, captured.cheekRgb);
+      const neutralUrl = await snapshotFace();
 
       // 1) Front-only landmark-free fit over MCP
       await mcpClient.callTool({
         name: 'upload_photos',
-        arguments: { photos: [captured.views[0]], clearExisting: true },
+        arguments: { photos: [views[0]], clearExisting: true },
       });
       const fit1 = parseToolJson(await mcpClient.callTool({ name: 'fit_avatar_from_photos', arguments: { applyAlbedo: true } }));
       const lf1 = fit1.lastFit;
       const rms1 = lf1.quality?.status !== 'rejected'
         ? alignedRmsMm(targetPos, deformCanonical(lf1.sliders || {}, lf1.identityDetail), faceVertIndices)
         : Infinity;
-      const cap1 = await sampleCurrentCheekRgb();
-      console.log(`  INFO  ${pid} [1-view]: status=${lf1.quality?.status} err=${lf1.normalizedError} sat=${lf1.saturatedCount} rms=${rms1.toFixed(2)}mm (neutral ${neutralRms.toFixed(2)}mm) cheekDist=${rgbDist(cap1.cheekRgb, captured.cheekRgb).toFixed(1)} (neutral ${neutralCheekDist.toFixed(1)})`);
+      const fit1Url = await snapshotFace();
+      console.log(`  INFO  ${pid} [1-view]: status=${lf1.quality?.status} err=${lf1.normalizedError} sat=${lf1.saturatedCount} rms=${rms1.toFixed(2)}mm (neutral ${neutralRms.toFixed(2)}mm)`);
 
       // 2) Multi-view (3-view) landmark-free fit over MCP
       await resetToNeutral();
       await mcpClient.callTool({
         name: 'upload_photos',
-        arguments: { photos: captured.views, clearExisting: true },
+        arguments: { photos: views, clearExisting: true },
       });
       const fit3 = parseToolJson(await mcpClient.callTool({ name: 'fit_avatar_from_photos', arguments: { applyAlbedo: true } }));
       const lf3 = fit3.lastFit;
       const rms3 = lf3.quality?.status !== 'rejected'
         ? alignedRmsMm(targetPos, deformCanonical(lf3.sliders || {}, lf3.identityDetail), faceVertIndices)
         : Infinity;
-      const cap3 = await sampleCurrentCheekRgb();
-      const cheekDist3 = rgbDist(cap3.cheekRgb, captured.cheekRgb);
-      console.log(`  INFO  ${pid} [3-view]: status=${lf3.quality?.status} err=${lf3.normalizedError} sat=${lf3.saturatedCount} cov=${(lf3.coverage * 100).toFixed(1)}% rms=${rms3.toFixed(2)}mm (neutral ${neutralRms.toFixed(2)}mm) cheekDist=${cheekDist3.toFixed(1)} (neutral ${neutralCheekDist.toFixed(1)})`);
+      const fit3Url = await snapshotFace();
+      // The photo was taken in the same studio light, so here the skin itself can be held against the truth
+      const skin3 = await fittedSkin(fit3, 512);
+      const trueSkin = await skinAt(page, views[0].dataUrl, skin3.places, 512);
+      const cleanOff = skinDifference(skin3.clean, trueSkin).colour;
+      const photoOff = skinDifference(skin3.photo, trueSkin).colour;
+      console.log(`  INFO  ${pid} [3-view]: status=${lf3.quality?.status} err=${lf3.normalizedError} sat=${lf3.saturatedCount} cov=${(lf3.coverage * 100).toFixed(1)}% rms=${rms3.toFixed(2)}mm (neutral ${neutralRms.toFixed(2)}mm) skin colour off: clean ${cleanOff.toFixed(1)}%, from photos ${photoOff.toFixed(1)}%`);
 
       assert(lf3.quality?.status !== 'rejected', `m2_${pid}_3view_accepted`, JSON.stringify(lf3.quality));
       assert(rms1 < neutralRms, `m2_${pid}_1view_beats_neutral_aligned_rms`, `${rms1.toFixed(2)}mm < ${neutralRms.toFixed(2)}mm`);
       assert(rms3 < neutralRms, `m2_${pid}_3view_beats_neutral_aligned_rms`, `${rms3.toFixed(2)}mm < ${neutralRms.toFixed(2)}mm`);
-      assert(cheekDist3 < neutralCheekDist, `m2_${pid}_cheek_rgb_closer_to_target`, `${cheekDist3.toFixed(1)} < ${neutralCheekDist.toFixed(1)}`);
+      assert(cleanOff <= 25, `m2_${pid}_clean_skin_has_the_colour_of_the_subject`, `${cleanOff.toFixed(1)}% (<=25%)`);
+      assert(photoOff <= 25, `m2_${pid}_photo_skin_has_the_colour_of_the_subject`, `${photoOff.toFixed(1)}% (<=25%)`);
 
       // Verify apply_preset clears photo albedo (#4)
       parseToolJson(await mcpClient.callTool({ name: 'apply_preset', arguments: { id: 'nordicStudio' } }));
@@ -431,13 +429,13 @@ async function run() {
 
       comparisonRows.push({
         label: pid,
-        targetUrl: captured.views[0].dataUrl,
-        neutralUrl: neutralCap.dataUrl,
-        fit1Url: cap1.dataUrl,
-        fit3Url: cap3.dataUrl,
-        stats: `neutral ${neutralRms.toFixed(2)}mm | 1v ${rms1.toFixed(2)}mm | 3v ${rms3.toFixed(2)}mm | err ${lf3.normalizedError.toFixed(4)} | cheek ${cheekDist3.toFixed(0)} vs ${neutralCheekDist.toFixed(0)}`,
+        targetUrl: views[0].dataUrl,
+        neutralUrl,
+        fit1Url,
+        fit3Url,
+        stats: `neutral ${neutralRms.toFixed(2)}mm | 1v ${rms1.toFixed(2)}mm | 3v ${rms3.toFixed(2)}mm | err ${lf3.normalizedError.toFixed(4)} | skin off ${photoOff.toFixed(0)}%`,
       });
-      resultsSummary.push({ pid, neutralRms, rms1, rms3, err3: lf3.normalizedError, cheekDist3, neutralCheekDist });
+      resultsSummary.push({ pid, neutralRms, rms1, rms3, err3: lf3.normalizedError, cleanOff, photoOff });
     }
 
     // -------------------------------------------------------------------------
@@ -471,7 +469,7 @@ async function run() {
       // Test uncropped original NASA PD portrait directly (exercises MediaPipe crop-retry fallback!)
       const rawJpegB64 = fs.readFileSync(openFacePath).toString('base64');
       const realUncroppedDataUrl = `data:image/jpeg;base64,${rawJpegB64}`;
-      const realPreviewDataUrl = await page.evaluate(async (b64) => {
+      const [realWidth, realPreviewDataUrl] = await page.evaluate(async (b64) => {
         const img = new Image();
         img.src = `data:image/jpeg;base64,${b64}`;
         await new Promise((res, rej) => { img.onload = res; img.onerror = rej; });
@@ -481,11 +479,11 @@ async function run() {
         const c = document.createElement('canvas');
         c.width = 512; c.height = 512;
         c.getContext('2d').drawImage(img, sx, sy, sq, sq, 0, 0, 512, 512);
-        return c.toDataURL('image/jpeg', 0.92);
+        return [img.width, c.toDataURL('image/jpeg', 0.92)];
       }, rawJpegB64);
 
       await resetToNeutral();
-      const neutRealCap = await sampleCurrentCheekRgb();
+      const neutralRealUrl = await snapshotFace();
       await mcpClient.callTool({
         name: 'upload_photos',
         arguments: { photos: [{ name: 'pd-real-face-uncropped', viewHint: 'front', mimeType: 'image/jpeg', dataUrl: realUncroppedDataUrl }], clearExisting: true },
@@ -542,82 +540,15 @@ async function run() {
       assert((lfReal.quality?.warnings || []).some((w) => /smile|expression/i.test(w)), 'm2_real_pd_smile_warning_present', JSON.stringify(lfReal.quality?.warnings));
       assert((lfReal.coverage || 0) > 0.35, 'm2_real_pd_photo_coverage_gt_35pct', `${((lfReal.coverage || 0) * 100).toFixed(1)}%`);
 
-      // Compare 6 face patches (matching Opus review) WITH and WITHOUT photo albedo against sampled photo cheek RGB
-      const photoCheekRgb = await page.evaluate(async () => {
-        const s = window.__avatarStudio;
-        const p = s.getPhotoFitState();
-        const hex = p.lastFit?.appearance?.cheekColor || null;
-        if (!hex) return null;
-        return [parseInt(hex.slice(1, 3), 16), parseInt(hex.slice(3, 5), 16), parseInt(hex.slice(5, 7), 16)];
-      });
-      const patchDefs = [
-        { name: 'verifierPatch', x: 285, y: 270 },
-        { name: 'mirrorPatch', x: 203, y: 270 },
-        { name: 'outerCheekL', x: 160, y: 296 },
-        { name: 'outerCheekR', x: 320, y: 296 },
-        { name: 'chin', x: 244, y: 430 }, // on the chin itself: thirty pixels higher lies the shadow of the lower lip
-        { name: 'forehead', x: 244, y: 150 },
-      ];
-      async function sample6Patches() {
-        return page.evaluate(async (defs) => {
-          const s = window.__avatarStudio;
-          s.setCamera('face', true);
-          s.renderFrames(2);
-          const url = s.snapshotDataURL();
-          const img = new Image();
-          img.src = url;
-          await new Promise((r) => { img.onload = r; });
-          const sq = Math.min(img.width, img.height);
-          const c = document.createElement('canvas');
-          c.width = 512; c.height = 512;
-          const ctx = c.getContext('2d');
-          ctx.drawImage(img, (img.width - sq) * 0.5, (img.height - sq) * 0.5, sq, sq, 0, 0, 512, 512);
-          const patches = defs.map((d) => {
-            const px = ctx.getImageData(d.x, d.y, 24, 24).data;
-            let rs = 0, gs = 0, bs = 0, cnt = 0;
-            for (let i = 0; i < px.length; i += 4) { rs += px[i]; gs += px[i + 1]; bs += px[i + 2]; cnt++; }
-            return { ...d, rgb: [rs / cnt, gs / cnt, bs / cnt] };
-          });
-          return { dataUrl: c.toDataURL('image/png'), patches };
-        }, patchDefs);
-      }
-
-      const appliedStrength = fitReal.albedoStrength ?? 0.55;
-      const realFitFront = await sample6Patches();
-      await mcpClient.callTool({ name: 'set_photo_albedo_strength', arguments: { strength: 0 } });
-      const realNoAlbedo = await sample6Patches();
-      await mcpClient.callTool({ name: 'set_photo_albedo_strength', arguments: { strength: appliedStrength } });
-
-      assert(Array.isArray(photoCheekRgb), 'm2_real_pd_sampled_cheek_color_available');
-      const patchReport = [];
-      let maxPatchDist = 0;
-      let sumPatchDist = 0;
-      const strays = [];
-      if (photoCheekRgb) {
-        console.log(`  INFO  realFace 6-patch vs photo cheek (${photoCheekRgb.map(Math.round).join(',')}) [strength=${appliedStrength}]:`);
-        for (let i = 0; i < realFitFront.patches.length; i++) {
-          const pw = realFitFront.patches[i];
-          const p0 = realNoAlbedo.patches[i];
-          const dw = rgbDist(pw.rgb, photoCheekRgb);
-          const d0 = rgbDist(p0.rgb, photoCheekRgb);
-          if (dw > maxPatchDist) maxPatchDist = dw;
-          sumPatchDist += dw;
-          strays.push(rgbDist(pw.rgb, p0.rgb));
-          patchReport.push({
-            patch: pw.name,
-            xy: [pw.x, pw.y],
-            withAlbedoRgb: pw.rgb.map((v) => Math.round(v)),
-            withAlbedoDist: Number(dw.toFixed(1)),
-            withoutAlbedoDist: Number(d0.toFixed(1)),
-          });
-          console.log(`    ${pw.name.padEnd(14)} (${pw.x},${pw.y})  with=${dw.toFixed(1).padStart(4)}  without=${d0.toFixed(1).padStart(4)}  rgb=[${pw.rgb.map(Math.round).join(',')}]`);
-        }
-        const meanPatchDist = sumPatchDist / realFitFront.patches.length;
-// A patch on the side lies in the shade of the studio light, so it is held against the clean skin in the same place
-        const strayMax = Math.max(...strays);
-        assert(strayMax <= 36, 'm2_real_pd_photo_skin_stays_near_clean_skin', `max=${strayMax.toFixed(1)} (<=36)`);
-        assert(meanPatchDist <= 32, 'm2_real_pd_6patch_mean_le_32', `mean=${meanPatchDist.toFixed(1)} (<=32)`);
-      }
+      assert(/^#[0-9a-f]{6}$/i.test(lfReal.appearance?.cheekColor || ''), 'm2_real_pd_sampled_cheek_color_available', lfReal.appearance?.cheekColor);
+      // Skin from a photo may not bring the light of the photo along. Nobody knows the true skin or the light here, so the
+      // photo skin is held against the clean skin in the same places and the same light. It gives 15 to 16 % (the smile
+      // leaves patches), 18 with the evening out in albedoProjector.js at half strength and 22 without it.
+      const appliedStrength = fitReal.albedoStrength;
+      const realFrontUrl = await snapshotFace();
+      const realSkin = await fittedSkin(fitReal, realWidth);
+      const uneven = skinDifference(realSkin.photo, realSkin.clean).anywhere;
+      assert(uneven <= 17, 'm2_real_pd_photo_skin_leaves_the_light_behind', `${uneven.toFixed(1)}% (<=17%)`);
       const realFit3q = await page.evaluate(async () => {
         const s = window.__avatarStudio;
         s.setCamera('threeQuarterL', true);
@@ -636,11 +567,11 @@ async function run() {
       realFaceRow = {
         label: 'PD Real Photo (Hoshide)',
         targetUrl: realPreviewDataUrl,
-        neutralUrl: neutRealCap.dataUrl,
-        fit1Url: realFitFront.dataUrl,
+        neutralUrl: neutralRealUrl,
+        fit1Url: realFrontUrl,
         fit3Url: realFit3q,
         labels: ['Real Photo (NASA PD)', 'Neutral Reset', `Fit Front (s=${appliedStrength})`, 'Fit (3/4 L)'],
-        stats: `status ${lfReal.quality?.status} | err ${(lfReal.normalizedError || 0).toFixed(4)} | cov ${((lfReal.coverage || 0) * 100).toFixed(1)}% | 6-patch max ${maxPatchDist.toFixed(1)} mean ${(sumPatchDist / 6).toFixed(1)}`,
+        stats: `status ${lfReal.quality?.status} | err ${(lfReal.normalizedError || 0).toFixed(4)} | cov ${((lfReal.coverage || 0) * 100).toFixed(1)}% | photo skin from clean skin ${uneven.toFixed(1)}%`,
       };
       realFaceSummary = {
         status: lfReal.quality?.status,
@@ -649,8 +580,8 @@ async function run() {
         saturatedCount: lfReal.saturatedCount,
         coverage: lfReal.coverage,
         landmarksUsed: lfReal.landmarksUsed,
-        photoCheekRgb,
-        patches: patchReport,
+        cheekColor: lfReal.appearance.cheekColor,
+        photoSkinFromCleanSkin: uneven,
       };
     } catch (err) {
       if (/ASSERT FAIL/.test(err.message)) throw err;
@@ -699,11 +630,11 @@ async function run() {
     const sagePreset = AVATAR_PRESETS.find((p) => p.id === 'silverSage');
     const sageTargetPos = deformCanonical(sagePreset.identity || {}, ownFeatures('silverSage'));
     const sageNeutralRms = alignedRmsMm(sageTargetPos, averagePos, faceVertIndices);
-    const sageCaptured = await captureViewsAndCheek('silverSage');
+    const sageViews = await captureViews('silverSage');
     await resetToNeutral();
     await mcpClient.callTool({
       name: 'upload_photos',
-      arguments: { photos: sageCaptured.views, clearExisting: true },
+      arguments: { photos: sageViews, clearExisting: true },
     });
     const fitSage = parseToolJson(await mcpClient.callTool({ name: 'fit_avatar_from_photos', arguments: { applyAlbedo: true } }));
     const lfSage = fitSage.lastFit;
@@ -749,7 +680,7 @@ async function run() {
       ctx.fillText('Avatar Studio M2 — Landmark-Free MediaPipe Fitting (Zero Injected Landmarks)', pad, 24);
       ctx.fillStyle = '#8b93a5';
       ctx.font = '400 11px ui-monospace, monospace';
-      ctx.fillText('Scored on ALL front face vertices (similarity-aligned RMS) + cheek RGB distance via MCP', pad, 42);
+      ctx.fillText('Scored on ALL front face vertices (similarity-aligned RMS) + skin colour in the same places via MCP', pad, 42);
 
       for (let r = 0; r < rows.length; r++) {
         const row = rows[r];
