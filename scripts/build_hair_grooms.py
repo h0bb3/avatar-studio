@@ -1238,9 +1238,13 @@ def long_style(gr, *, seed, part_x, part_bend, layers, ylen, rise, wave=None, cl
     P = grow(gr.f, gr.fs, gr.p[i], gr.n[i], rng.uniform(0.010, 0.024, m), lambda q, u: v3(way * 1.0, -0.15, -0.35) + own, np.full(m, 0.0016), 0.008, rng.random(m), rng.uniform(0.02, 0.10, m), stiff=0.15, hug=0.5)
     out.append(dict(P=resample(push_out(P, gr.f, gr.fs, 0.0008), k), width=card_width(k, rng.uniform(0.0008, 0.0017, m), root=1, tip=0.6), tile=np.full(m, 6), root=i, roll=0.2))
     # It lies in the hair around it and rises as slowly: standing on top it was a comb of small loops seen from the front
-    patch = crown_patch(gr, seed + 9, np.array([part_x * 0.6, 0.406, -0.004]), np.array([0.0, -0.4, -1.0]), 0.095, k, 0.75 * rise, reach=0.024, lam=0.045, body=body, cushion=cushion,
+    # Laid out 10 to 14 mm off the scalp, where the hair around it has 1 to 9, it gets four times the light and shows
+    # from behind as pale streaks that end in the middle of the head. With `frame` it lies in the hair instead
+    patch = crown_patch(gr, seed + 9, np.array([part_x * 0.6, 0.406, -0.004]), np.array([0.0, -0.4, -1.0]), 0.095, k, (0.35 if frame else 0.75) * rise, reach=0.024, lam=0.045, body=body,
+                        cushion=(lambda q: 0.35 * cushion(q)) if frame else cushion,
                         low=lambda q: lerp(LOW, 1, smoothstep(0.010, -0.014, q[:, 2])))  # its front row stands against the sky: those locks lie down at once
-    out.append(patch | dict(P=raised(lay_down(patch['P']), 0.75)))
+    P = lay_down(patch['P'])
+    out.append(patch | dict(P=push_out(P, gr.f, gr.fs, 0.0012) if frame else raised(P, 0.75)))
     return [l | dict(vi=gr.vi[l['root']]) for l in out]  # the roots are those of the round hairline
 
 
