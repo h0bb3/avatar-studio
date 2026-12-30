@@ -13,12 +13,14 @@ const CELL = 0.008; // metres: larger than a pore or a freckle, smaller than a c
  * Where the open skin of the face lies in a picture taken from `pose` (as the photo fit gives it).
  * @param {Float32Array} rest the points of the template, which say what part of the face a point is
  * @param {Float32Array} pos the same points on the head in the picture
+ * @param {Iterable<number>} skin the points on the outside of the skin, so without teeth and the inside of the mouth
  * @returns {Array<{ cell: string, u: number, v: number }>} u and v in the pixels that the pose refers to
  */
-export function skinPlaces(rest, pos, pose) {
+export function skinPlaces(rest, pos, skin, pose) {
   const R = buildRotationYXZ(pose.yaw, pose.pitch, pose.roll);
   const out = [];
-  for (let o = 0; o < rest.length; o += 3) {
+  for (const i of skin) {
+    const o = i * 3;
     const [x, y, z] = [Math.abs(rest[o]), rest[o + 1], rest[o + 2]];
     if (z < 0.06 || y < 0.2 || y > 0.35 || x > 0.06) continue;
     if (y > 0.283 && y < 0.327 && x > 0.004) continue; // eyes and brows
@@ -47,7 +49,9 @@ export function skinAt(page, url, places, width) {
     const linear = (v) => (v / 255 <= 0.04045 ? v / 255 / 12.92 : ((v / 255 + 0.055) / 1.055) ** 2.4);
     const cells = {};
     for (const { cell, u, v } of points) {
-      const o = (Math.round((v * c.width) / across) * c.width + Math.round((u * c.width) / across)) * 4;
+      const [x, y] = [u, v].map((p) => Math.round((p * c.width) / across));
+      if (!(x >= 0 && y >= 0 && x < c.width && y < c.height)) continue;
+      const o = (y * c.width + x) * 4;
       const sum = (cells[cell] ??= [0, 0, 0, 0]);
       for (let q = 0; q < 3; q++) sum[q] += linear(data[o + q]);
       sum[3]++;
@@ -57,13 +61,14 @@ export function skinAt(page, url, places, width) {
 }
 
 /**
- * How far skin `a` lies from skin `b`, in percent (natural logarithm times 100).
+ * How far skin `a` lies from skin `b`, in percent of light (100 times the natural logarithm of the ratio).
  * @returns {{ shift: number[], colour: number, anywhere: number }} shift: red, green and blue in the middle place, so that
  *   hair over some of them does not count; colour: the size of that shift; anywhere: root mean square over all places,
  *   so that patches do
  */
 export function skinDifference(a, b) {
   const d = Object.keys(a).filter((k) => b[k]).map((k) => a[k].map((v, q) => 100 * Math.log(Math.max(v, 1e-4) / Math.max(b[k][q], 1e-4))));
+  if (d.length < 100) throw new Error(`Only ${d.length} places of the face are seen in both pictures.`);
   const rms = (v) => Math.sqrt(v.reduce((s, x) => s + x * x, 0) / v.length);
   const shift = [0, 1, 2].map((q) => d.map((c) => c[q]).sort((x, y) => x - y)[d.length >> 1]);
   return { shift, colour: rms(shift), anywhere: rms(d.flat()) };

@@ -165,7 +165,7 @@ async function run() {
     });
     page.on('pageerror', (err) => pageErrors.push(String(err)));
 
-    await page.goto(appUrl, { waitUntil: 'load', timeout: 60000 });
+    await page.goto(appUrl, { waitUntil: 'domcontentloaded', timeout: 60000 });
     await page.waitForFunction(() => window.__avatarStudio?.isReady?.(), { timeout: 60000 });
     await page.evaluate(() => {
       window.__avatarStudio.setLiveAnimation(false);
@@ -325,7 +325,7 @@ async function run() {
     /** The skin of the fitted avatar as the camera of the first photo (`width` pixels wide) sees it, with photo skin and without */
     async function fittedSkin(fit, width) {
       const { sliders, identityDetail, poses } = fit.lastFit;
-      const places = skinPlaces(basePos, deformCanonical(sliders, identityDetail), poses[0]);
+      const places = skinPlaces(basePos, deformCanonical(sliders, identityDetail), outerSkin, poses[0]);
       const see = async (strength) => {
         await mcpClient.callTool({ name: 'set_photo_albedo_strength', arguments: { strength } });
         const png = await page.evaluate(() => window.__avatarStudio.renderPhotoView(0, { height: 1024 }).png);
@@ -465,6 +465,11 @@ async function run() {
       } else {
         console.log(`  INFO  Using cached PD portrait ${openFacePath}`);
       }
+    } catch (err) {
+      console.warn(`  WARN  Skipping real PD portrait check (no photo): ${err.message}`);
+    }
+    // Only a missing photo may skip these checks: whatever goes wrong with it in hand is a failure
+    if (fs.existsSync(openFacePath)) {
 
       // Test uncropped original NASA PD portrait directly (exercises MediaPipe crop-retry fallback!)
       const rawJpegB64 = fs.readFileSync(openFacePath).toString('base64');
@@ -543,11 +548,12 @@ async function run() {
       assert(/^#[0-9a-f]{6}$/i.test(lfReal.appearance?.cheekColor || ''), 'm2_real_pd_sampled_cheek_color_available', lfReal.appearance?.cheekColor);
       // Skin from a photo may not bring the light of the photo along. Nobody knows the true skin or the light here, so the
       // photo skin is held against the clean skin in the same places and the same light. It gives 15 to 16 % (the smile
-      // leaves patches), 18 with the evening out in albedoProjector.js at half strength and 22 without it.
+      // leaves patches), 18 with the evening out in albedoProjector.js at half strength and 23 without it.
       const appliedStrength = fitReal.albedoStrength;
       const realFrontUrl = await snapshotFace();
       const realSkin = await fittedSkin(fitReal, realWidth);
       const uneven = skinDifference(realSkin.photo, realSkin.clean).anywhere;
+      assert(uneven > 3, 'm2_real_pd_photo_skin_is_put_on', `${uneven.toFixed(1)}% (>3%)`);
       assert(uneven <= 17, 'm2_real_pd_photo_skin_leaves_the_light_behind', `${uneven.toFixed(1)}% (<=17%)`);
       const realFit3q = await page.evaluate(async () => {
         const s = window.__avatarStudio;
@@ -583,9 +589,6 @@ async function run() {
         cheekColor: lfReal.appearance.cheekColor,
         photoSkinFromCleanSkin: uneven,
       };
-    } catch (err) {
-      if (/ASSERT FAIL/.test(err.message)) throw err;
-      console.warn(`  WARN  Skipping real PD portrait check (download/runtime issue): ${err.message}`);
     }
 
     // -------------------------------------------------------------------------
