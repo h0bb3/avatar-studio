@@ -122,7 +122,7 @@
    "pointsPerCard": 22,
    "numTris": 339234,
    "binBytes": 3045069,
-   "inHeadPct": 0.067,
+   "inHeadPct": 0.005,
    "author": "Avatar Studio",
    "license": "Apache-2.0",
    "source": "scripts/build_hair_grooms.py"
@@ -132,10 +132,10 @@
    "kind": "groom",
    "label": "Low Bun",
    "bin": "lowBun.bin",
-   "numCards": 7832,
+   "numCards": 8118,
    "pointsPerCard": 12,
-   "numTris": 172304,
-   "binBytes": 1621264,
+   "numTris": 178596,
+   "binBytes": 1680466,
    "inHeadPct": 0.0,
    "author": "Avatar Studio",
    "license": "Apache-2.0",
@@ -228,7 +228,7 @@
    "source": "scripts/build_hair_grooms.py"
   }
  ],
- "totalBytes": 24102842,
+ "totalBytes": 24162044,
  "cage": [
   12398,
   12358,

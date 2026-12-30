@@ -593,7 +593,7 @@ export function createHairSystem(argA, argB) {
         : soft ? 0.0037 * mixNum(0.72, 1, smoothstep(0, 0.2, u)) * (1 - 0.74 * smoothstep(0.5, 1.0, u))
         : 0.0036 * Math.max(0.42, bandEnv));
       const archLift = style === 'arched' ? Math.sin(u * Math.PI) * 0.0034 * smoothstep(0.10, 0.88, u)
-        : soft ? 0.0017 * smoothstep(0.05, 0.60, u) * (1 - 0.7 * smoothstep(0.60, 1.0, u)) - 0.0008 * (1 - smoothstep(0, 0.35, u)) : 0.0;
+        : soft ? 0.0017 * smoothstep(0.05, 0.60, u) + 0.0012 * smoothstep(0.72, 1.0, u) - 0.0008 * (1 - smoothstep(0, 0.35, u)) : 0.0;
 
       tmpA.crossVectors(nRoot, arcTan);
       if (tmpA.lengthSq() < 1e-6) tmpA.copy(upDir); else tmpA.normalize();

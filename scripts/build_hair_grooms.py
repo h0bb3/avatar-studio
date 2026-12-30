@@ -1186,6 +1186,14 @@ def long_style(gr, *, seed, part_x, part_bend, layers, ylen, rise, wave=None, cl
             near = smoothstep(0.026, 0.050, q[:, 2]) * smoothstep(0.325, 0.295, q[:, 1]) * smoothstep(0.185, 0.225, q[:, 1])
             over = np.maximum(gr.f.val(q) - 0.0025, 0) * 0.75 * near
             P = smooth_path((q - gr.fs.grad(q) * over[:, None]).reshape(P.shape), 8)
+            # Hair that still lands on top of the shoulder ends there. Laid out over it, it was a row of bristles
+            q = P.reshape(-1, 3)
+            on = ((gr.f.val(q) < 0.0045) & (q[:, 1] < 0.180) & (np.abs(q[:, 0]) > 0.055) & (q[:, 2] < 0.035)).reshape(P.shape[:2])
+            stop = np.where(on.any(1), np.maximum(on.argmax(1), 8), P.shape[1] - 1) * rng.uniform(0.86, 1.0, m)
+            at = np.linspace(0, 1, P.shape[1])[None] * stop[:, None]
+            lo = np.minimum(at.astype(int), P.shape[1] - 2)
+            row = np.arange(m)[:, None]
+            P = np.where(on.any(1)[:, None, None], lerp(P[row, lo], P[row, lo + 1], (at - lo)[..., None]), P)
         wd, tile = soften_edge(gr, i, rng, card_width(k, rng.uniform(*wid, m), tip=tip), pick_tiles(rng, m, probs), reach=0.008 if parting else 0.021)
         # Nor may a single lock stand up out of the parting
         over_part = (np.abs(P[..., 0] - part_x) < 0.016) & (P[..., 1] > 0.39) & (P[..., 2] > 0.040) & (gr.f.val(P.reshape(-1, 3)).reshape(P.shape[:2]) > 0.0050 + cushion(P.reshape(-1, 3)).reshape(P.shape[:2]) + 0.9 * np.abs(P[..., 0] - part_x))
@@ -1279,11 +1287,11 @@ def style_softWaves(gr):
         return lerp(0.072 + 0.040 * rng.random(m) ** 2, 0.100 + 0.060 * rng.random(m) ** 1.3, fr * 0.7)
 
     def flare(y):
-        # Fullest from the ears to the jaw
-        return np.interp(y, [0.10, 0.16, 0.22, 0.26, 0.31, 0.34], [0.004, 0.010, 0.016, 0.014, 0.004, 0.0])
+        # Fullest at the ears
+        return np.interp(y, [0.10, 0.16, 0.20, 0.235, 0.275, 0.310, 0.345], [-0.006, 0.0, 0.004, 0.013, 0.019, 0.013, 0.0])
 
     return long_style(gr, seed=121, part_x=0.024, part_bend=0.0020, ylen=ylen, rise=0.0140, wave=(0.0125, 0.092, 0.070), k=22, drape=1.9, inward=0.45, free_y=0.262,
-                      together=(1.5, 0.75), flare=flare, frame=0.012, clumps=120, clump_amt=(0.45, 0.88), tip=0.34, layers=[
+                      together=(1.5, 0.75), flare=flare, frame=0.012, clumps=120, clump_amt=(0.45, 0.88), tip=0.20, layers=[
                           (1700, 0.0, 0.5, DENSE, (0.0088, 0.0120)), (1700, 0.4, 1.0, MIXED, (0.0056, 0.0088)),
                           (420, 0.6, 1.0, AIRY, (0.0028, 0.0048))])
 
@@ -1453,6 +1461,13 @@ def style_lowBun(gr):
         return comb(q, u) + noise3(q, 30, 139) * 0.25
 
     out.append(baby_hair(gr, 135, 2000, fine, length=(0.010, 0.028), lift=(0.02, 0.16)))
+    # Single hairs from the parting itself, to either side: without them its edge is a row of teeth
+    i, rng = gr.roots(2400, 141, where=lambda q: (np.abs(q[:, 0] - line(q)) < 0.0032) * (q[:, 1] > 0.355) * smoothstep(-0.050, -0.030, q[:, 2]))
+    m = len(i)
+    way = np.where(gr.p[i, 0] - line(gr.p[i]) + rng.normal(0, 0.0012, m) >= 0, 1.0, -1.0)
+    own = rng.normal(0, 0.20, (m, 3))
+    P = grow(gr.f, gr.fs, gr.p[i], gr.n[i], rng.uniform(0.012, 0.028, m), lambda q, u: v3(way * 1.0, -0.2, -0.45) + own, np.full(m, 0.0016), 0.008, rng.random(m), rng.uniform(0.02, 0.10, m), stiff=0.15, hug=0.5)
+    out.append(dict(P=resample(push_out(P, gr.f, gr.fs, 0.0008), k), width=card_width(k, rng.uniform(0.0009, 0.0018, m), root=1, tip=0.6), tile=np.full(m, 6), root=i, roll=0.2))
     # Loose: a thin lock from behind the hairline on either side, and short ones at the nape
     out.append(curtain(gr, 136, line, 420, k, reach=(0.45, 0.90), wide=0.012, clumps=14, wid=(0.0030, 0.0052)))
     i, rng = gr.roots(90, 137, where=lambda q: (inside(q, gr.hairline) < 0.010) * (q[:, 2] < 0.0) * 1.0, edge=0.003, edge_min=0.6)
