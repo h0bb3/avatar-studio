@@ -213,8 +213,8 @@ export function createEyeInnerMaterial(textures = {}, side = 'left') {
         float vessel = clamp((vein + vein2 * 0.7) * cornerMask, 0.0, 1.0);
         // Subtle warm pink lacrimal caruncle tint at inner nasal corner & delicate wet lower tear line
         float caruncleMask = smoothstep(-0.42, -0.78, eyeDir.x * uSideSign) * smoothstep(0.32, 0.0, abs(eyeDir.y));
-        scleraCol = mix(scleraCol, vec3(0.68, 0.25, 0.23), vessel * 0.38 + nasalMask * 0.14);
-        scleraCol = mix(scleraCol, vec3(0.76, 0.30, 0.28), caruncleMask * 0.34);
+        scleraCol = mix(scleraCol, vec3(0.68, 0.25, 0.23), vessel * 0.34 + nasalMask * 0.05);
+        scleraCol = mix(scleraCol, vec3(0.76, 0.30, 0.28), caruncleMask * 0.12);
 
         // Subtle soft shadow collar where sclera transitions into limbal edge
         float limbalBleed = smoothstep(1.22, 0.96, r) * (1.0 - irisMask) * front;
@@ -240,7 +240,7 @@ export function createEyeInnerMaterial(textures = {}, side = 'left') {
         finalCol *= mix(vec3(lidShade), mix(vec3(0.42, 0.35, 0.315), vec3(1.0), lidShade), 1.0 - irisMask);
         // Close to the lids the white is pink with fine vessels
         finalCol *= mix(vec3(1.0), vec3(1.0, 0.87, 0.84), (1.0 - irisMask) * exp(-max(min(above, below), 0.0) / 0.07));
-        float tearLine = exp(-pow((above - 0.006) / 0.010, 2.0)) * front * smoothstep(0.70, 0.45, abs(eyeDir.x));
+        float tearLine = exp(-pow((above - 0.006) / 0.010, 2.0)) * front * smoothstep(0.70, 0.45, abs(eyeDir.x)) * (1.0 - irisMask);
         finalCol += vec3(0.075, 0.071, 0.069) * tearLine;
 
         diffuseColor.rgb = finalCol;

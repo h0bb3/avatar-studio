@@ -610,7 +610,9 @@ export function createSkinMaterial(textures = {}, opts = {}) {
 
         // 9b. The wet rim of the eyelids and the red corner by the nose
         baseCol = mix(baseCol, baseCol * vec3(0.86, 0.66, 0.63), 0.50 * vLid.x);
-        baseCol = mix(baseCol, vec3(0.25, 0.090, 0.080) * mix(0.5, 1.0, smoothstep(0.02, 0.35, baseCol.r)), 0.85 * vLid.y);
+        // (on photos hardly redder than the skin: a pale fold beside the white, then the caruncle)
+        float blood = mix(0.5, 1.0, smoothstep(0.02, 0.35, baseCol.r));
+        baseCol = mix(baseCol, mix(vec3(0.29, 0.205, 0.180), vec3(0.27, 0.132, 0.115), smoothstep(0.3, 0.9, vLid.y)) * blood, 0.8 * smoothstep(0.0, 0.3, vLid.y));
 
         // 10. Whole nostril interior cavity darkness (opaque hairline_mask.b!)
         float nostrilDark = smoothstep(0.06, 0.55, hMask.b);
@@ -781,7 +783,7 @@ export function createSkinMaterial(textures = {}, opts = {}) {
           // ... but what does passes on through the thin skin, so the fold is brown and not black
           reflectedLight.indirectDiffuse += diffuseColor.rgb * vec3(0.42, 0.29, 0.25) * vLid.z;
           // The thin skin of the lids hardly shines
-          lipShade *= 1.0 - 0.75 * vLidSkin.z * (1.0 - max(vLid.x, vLid.y));
+          lipShade *= (1.0 - 0.75 * vLidSkin.z * (1.0 - max(vLid.x, vLid.y))) * (1.0 - 0.8 * vLid.z);
           reflectedLight.directSpecular *= lipShade * lipShade;
           reflectedLight.indirectSpecular *= lipShade * lipShade;
           #ifdef USE_CLEARCOAT

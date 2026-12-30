@@ -32,7 +32,7 @@ import { createStudioUI } from './ui/controls.js';
 import { loadImageData, detectFace } from './photo/faceDetector.js';
 import { fitPhotos } from './photo/photoFitter.js';
 import { createEyewear } from './rig/eyewear.js';
-import { LASH_ROW, LID_ROWS } from './rig/lids.js';
+import { FILM_ROW, LASH_ROW, LID_ROWS } from './rig/lids.js';
 import { defaultEyewearState, EYEWEAR_STYLES } from './api/eyewearStyles.js';
 import { fitShape, splitIdentity } from './photo/shapeFitter.js';
 import { readBrowLine } from './photo/browReader.js';
@@ -1979,14 +1979,19 @@ async function init() {
     /**
      * For the checks: the edges of both eyes' lids from nose to temple, and the roots and tips of the lashes, in metres.
      * `above`: the skin above each point of the upper edge, row by row: how far up along the eyeball and how far out from it
-     * in millimetres (with the head held straight).
+     * in millimetres (with the head held straight). `sees`: where along each lid one stops seeing the eyeball, in millimetres
+     * from its middle (towards the temple, up) and out from its surface, and how red the lid is there.
      */
     getEyelids: () => {
-      const { eyes, points } = gnmModel.getLashLines();
-      const edge = (line) => line.map((k) => ({ s: k.s, at: [...points.subarray(k.point * 3, k.point * 3 + 3)] }));
+      const { eyes, points, paint } = gnmModel.getLashLines();
+      const sees = (k, [x, y, z, radius]) => {
+        const i = (k.point + FILM_ROW - LASH_ROW) * 3, d = [points[i] - x, points[i + 1] - y, points[i + 2] - z];
+        return { x: Math.abs(d[0]) * Math.sign(d[0] * x) * 1000, y: d[1] * 1000, out: (Math.hypot(...d) - radius) * 1000, red: paint[i + 1] };
+      };
+      const edge = (line, ball) => line.map((k) => ({ s: k.s, at: [...points.subarray(k.point * 3, k.point * 3 + 3)], sees: sees(k, ball) }));
       const above = (k) => Array.from({ length: LID_ROWS - LASH_ROW }, (_, r) => [k.u, k.e].map((axis) =>
         axis.reduce((sum, v, x) => sum + v * (points[(k.point + r) * 3 + x] - points[k.point * 3 + x]) * 1000, 0)));
-      return { eyes: eyes.map((e) => ({ upper: edge(e.upper).map((k, i) => ({ ...k, above: above(e.upper[i]) })), lower: edge(e.lower) })), lashes: hairSystem.getLashRoots() };
+      return { eyes: eyes.map((e) => ({ upper: edge(e.upper, e.ball).map((k, i) => ({ ...k, above: above(e.upper[i]) })), lower: edge(e.lower, e.ball) })), lashes: hairSystem.getLashRoots() };
     },
     setDebugScalpMagenta: (enabled) => {
       state.appearance.debugScalpMagenta = Boolean(enabled);

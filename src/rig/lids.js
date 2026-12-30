@@ -27,6 +27,8 @@ const PLAIN = [0, 0.09, 0.18, 0.26, 0.32, 0.37, 0.41, 0.45, 0.50, 0.57, 0.66, 0.
 export const LASH_ROW = INSIDE + TEARS + EDGE + 1;
 /** Rows without a place of their own on the picture of the skin. */
 export const BARE_ROWS = INSIDE + TEARS;
+/** The last row of the film of tears, where one stops seeing the eyeball. */
+export const FILM_ROW = INSIDE + TEARS - 1;
 
 const THICK = { upper: 1.7, lower: 1.3, nose: 0.9, temple: 1.1 };   // mm; anatomy says about 2 at the middle
 const ROUND = 0.6;    // mm: radius of the lid's front corner
@@ -36,16 +38,20 @@ const FILM = 0.02;   // mm the lids lie outside the eyeball
 const OPEN = 3.4;
 
 /**
- * The corners of the eye. The registered heads end them where the eyeball turns away, 23 mm from corner to corner. On
- * photos of the same people it is 29 to 33 mm: the corners lie on the skin in front of the eyeball, and red tissue
- * fills the way down to it. Each corner lies on the ring's first column or its middle one, at a row, moved by `shift`
- * (mm: away from the nose, up, forward). The lids run on to it from `from` (0 nose, 1 temple), meet there in a point
- * (`blunt` 1) or a bow, and leave the eyeball at the angle `leaves`.
+ * The corners of the eye. By the temple the lids meet on the eyeball itself: on front photos of scanned people the white
+ * runs out in a sharp point 10 to 11 mm from the pupil, and what goes on beyond it is a crease and the lashes. By the
+ * nose the corner lies 15 to 16 mm from the pupil, on the skin in front of the eyeball, and a little red tissue fills the
+ * way down to it. Each corner lies on the ring's first column or its middle one, at a row, moved by `shift` (mm: towards
+ * the temple, up, forward), and `leaves` is the angle where the lids leave the eyeball. `upper`, `lower`: where the lid
+ * begins to run on to the corner (0 nose, 1 temple), and how much of the way to the corner's height is left along the way.
  */
 const CORNERS = [
-  { row: 6.6, shift: [0.4, 0, -2.0], from: 0.32, leaves: 0.80, blunt: 1.6 },
-  { row: 2.6, shift: [0, 1.5, 0], from: 0.58, leaves: 0.97, blunt: 1.12 },
+  { row: 6.6, shift: [0.4, 0, -2.0], leaves: 0.80, upper: [0.32, (q) => 1 - q ** 1.1], lower: [0.32, (q) => (1 - q) ** 1.5] },
+  { row: 0, shift: [-2.8, -1.4, 3.0], leaves: null, upper: [0.58, (q) => 1 - q ** 1.15], lower: [0.46, (q) => 1 - q ** 2.1] },
 ];
+
+/** The same number between -0.5 and 0.5 every time for the same place on the ring. */
+const chance = (c, r, side) => { const x = Math.sin(c * 12.9898 + r * 78.233 + side * 37.7) * 43758.5453; return x - Math.floor(x) - 0.5; };
 
 /** What the slider means: how much skin is folded, how much of the lid shows below the fold, and so on. */
 function foldShape(v) {
@@ -287,6 +293,7 @@ export function createLids(buffer, { basePos, renderToOrig, indices, eyes }) {
       mixPlaces(side, now, places);
       ahead.set(0, 0, 1).applyQuaternion(gaze);
       const mm = 1000, radius = side.white * side.size * mm;
+      side.ballNow = [cx, cy, cz, radius / mm];
       /** Millimetres from the middle of the eyeball to its surface in this direction. */
       const ballAt = (d) => {
         const t = clamp(Math.acos(clamp(d.dot(ahead), -1, 1)) / 1.2, 0, 1) * 32, i = Math.min(31, Math.floor(t));
@@ -309,14 +316,14 @@ export function createLids(buffer, { basePos, renderToOrig, indices, eyes }) {
       for (let c = 0; c < COLS; c++) {
         const even = (roll[(c + COLS - 1) % COLS] + 2 * roll[c] + roll[(c + 1) % COLS]) / 4;
         const k = col[c];
-        touch[c].el -= k.upper ? even * 0.65 + 0.050 * k.side : -even - 0.030 * k.side;
+        touch[c].el -= k.upper ? even * 0.65 + 0.050 * k.side : -even - 0.085 * k.side;
         if (k.upper) {
           const o = c * 3, down = Math.asin(v2.set(side.rest[o] - cx, side.rest[o + 1] - cy, side.rest[o + 2] - cz).normalize().y) - touch[c].raw;
           touch[c].el += (side.lift / radius) * k.side * (1 - smoothstep(down * radius, 0, 5));
         }
       }
       // Out to the corners
-      const tissue = CORNERS.map(({ row, shift, from, leaves: usual, blunt }, e) => {
+      const tissue = CORNERS.map(({ row, shift, leaves: usual, ...course }, e) => {
         const end = e ? COLS / 2 : 0, r0 = Math.floor(row), out = side.right ? -1 : 1, way = e ? out : -out;
         place(end, r0, v1).lerp(place(end, r0 + 1, v2), row - r0);
         const cover = e ? 0 : fold.corner;       // an epicanthus: the corner one sees is where the skin meets the lower lid
@@ -324,8 +331,8 @@ export function createLids(buffer, { basePos, renderToOrig, indices, eyes }) {
         const goal = { az: Math.atan2(v1.x, v1.z), el: Math.atan2(v1.y, Math.hypot(v1.x, v1.z)) };
         // Seen from above the tissue is a straight line from the eyeball to the corner. How far it lies off the eyeball:
         // (a corner that has come nearer, by an epicanthus or a hard squint, lets it leave earlier: else the lid turned back)
-        const far = goal.az * way, leaves = Math.min(usual, far - 0.08);
-        const x0 = Math.sin(leaves) * radius, z0 = Math.cos(leaves) * radius, x1 = Math.abs(v1.x), z1 = v1.z;
+        const far = goal.az * way, leaves = usual ? Math.min(usual, far - 0.08) : far;
+        const x0 = Math.sin(leaves) * radius, z0 = Math.cos(leaves) * radius, x1 = usual ? Math.abs(v1.x) : x0, z1 = usual ? v1.z : z0;
         const nx = z0 - z1, nz = x1 - x0;
         const lift = (az) => {
           const t = Math.min(far, az * way);
@@ -334,7 +341,7 @@ export function createLids(buffer, { basePos, renderToOrig, indices, eyes }) {
         const chord = Math.hypot(x1 - x0, z1 - z0);
         for (const upper of [true, false]) {
           // From the first column that is moved to the one in the corner, evenly spread between the two
-          const list = [touch[end]], step = (e === 0) === upper ? 1 : -1;
+          const [from, left] = course[upper ? 'upper' : 'lower'], list = [touch[end]], step = (e === 0) === upper ? 1 : -1;
           for (let c = end + step; (e ? col[(c + COLS) % COLS].s >= from : col[(c + COLS) % COLS].s <= from); c += step) list.unshift(touch[(c + COLS) % COLS]);
           const [s0] = list, az0 = s0.az, el0 = s0.el, n = list.length - 1, arc = Math.max(0, leaves - az0 * way) * radius, was = list.map((t) => [(t.az - az0) / (touch[end].az - az0), t.el]);
           for (let i = 1; i < n; i++) {
@@ -343,13 +350,13 @@ export function createLids(buffer, { basePos, renderToOrig, indices, eyes }) {
             while (m < n && was[m][0] < q) m++;
             const [q0, a] = was[m - 1], [q1, b] = was[m];
             // Along the eyeball, then along the tissue
-            const run = q * (arc + chord), f = (run - arc) / chord;
+            const run = q * (arc + chord), f = usual ? (run - arc) / chord : 0;
             list[i].az = f <= 0 ? az0 + (way * run) / radius : way * Math.atan2(lerp(x0, x1, f), lerp(z0, z1, f));
-            list[i].el = lerp(lerp(a, b, clamp((q - q0) / (q1 - q0 || 1), 0, 1)), goal.el + (el0 - goal.el) * (1 - q ** blunt), smoothstep(q, 0, 0.75));
+            list[i].el = lerp(lerp(a, b, clamp((q - q0) / (q1 - q0 || 1), 0, 1)), goal.el + (el0 - goal.el) * left(q), smoothstep(q, 0, 0.75));
           }
         }
         Object.assign(touch[end], goal);
-        return { lift, leaves, way };
+        return { lift, leaves, way, wide: usual ? far - leaves : 0 };
       });
       const ends = [touch[0], touch[COLS / 2]], round = [ends[0], ...lower.slice().reverse(), ends[1]];
       const crossing = (list, az, none) => {
@@ -401,19 +408,27 @@ export function createLids(buffer, { basePos, renderToOrig, indices, eyes }) {
           const d = (ballAt(dir) + ph[r] + lift + FILM) / mm, w = (aside * smoothstep(r, FIRST_SKIN, FIRST_SKIN + SKIN - 1)) / mm;
           out[i] = cx + dir.x * d + L.x * w; out[i + 1] = cy + dir.y * d + L.y * w; out[i + 2] = cz + dir.z * d + L.z * w;
         }
-        // In the corners the film of tears becomes the red tissue: from each lid towards the middle between them. Its
-        // front edge is a crescent, and behind it by the nose lies the caruncle, a small mound
-        const past = az * corner.way - corner.leaves, red = smoothstep(past, -0.05, -0.02), mound = smoothstep(past, 0.03, 0.14);
-        const middle = (el + crossing(k.upper ? round : over, az, el)) / 2, sunk = 1 - smoothstep(past, 0, 0.10);
-        for (let r = 0; r < INSIDE + TEARS; r++) {
-          // The two innermost rows go on past the middle, under what comes from the other lid
-          const i = base + c * LID_ROWS + r, t = lerp(el, middle, [1.35, 1.15, 1, 0.6, 0.2][r]);
-          dir.set(Math.sin(az) * Math.cos(t), Math.sin(t), Math.cos(az) * Math.cos(t));
-          const d = (Math.max(ballAt(dir), radius + lift) + (k.s < 0.5 ? [0.6, 0.7, 0.75, 0.55, 0.15][r] : 0.1) * mound
-            + [-0.25, -0.08, 0.02, 0.05, 0.15][r] - [0.45, 0.45, 0.45, 0.25, 0][r] * sunk) / mm;
-          out[i * 3] = lerp(out[i * 3], cx + dir.x * d, red); out[i * 3 + 1] = lerp(out[i * 3 + 1], cy + dir.y * d, red); out[i * 3 + 2] = lerp(out[i * 3 + 2], cz + dir.z * d, red);
-          paint[i * 3 + 1] = (k.s < 0.5 ? 0.45 + 0.4 * mound : 0.30) * red;
-          paint[i * 3 + 2] = (k.s < 0.5 ? 0.45 * (1 - smoothstep(past, 0.02, 0.14)) : 0.85) * red;     // in the shade of the lids
+        // By the nose the film of tears becomes red tissue, from each lid to the middle between them (a little past it, or
+        // a slit shows): first a pale fold with a round edge that lies on the white, then the caruncle, a small lumpy
+        // mound, and a flat bit in the corner. What lies next to a lid is in its shade
+        const past = az * corner.way - corner.leaves, red = corner.wide ? smoothstep(past, -0.16, -0.12) : 0;
+        if (red > 0) {
+          const x = past / corner.wide, mound = smoothstep(x, 0.10, 0.38) * (1 - 0.8 * smoothstep(x, 0.55, 0.90));
+          const middle = (el + crossing(k.upper ? round : over, az, el)) / 2, reach = 1 - (1 - clamp((past + 0.16) / 0.16, 0, 1) ** 2) ** 0.6;
+          const whole = smoothstep(past, 0.01, 0.04), spread = smoothstep(past, 0.04, 0.07);
+          for (let r = 0; r < INSIDE + TEARS; r++) {
+            const i = base + c * LID_ROWS + r, t = lerp([1.24, 1.15, 1.06, 0.70, 0.34][r], [1.08, 0.86, 0.64, 0.42, 0.20][r], spread) * reach, y = lerp(el, middle, t);
+            // The edge of the fold turns in under it, or its back is seen when the eye looks this way
+            const under = r < INSIDE ? 1 - whole : 0, turn = az + corner.way * [0.30, 0.13][r < INSIDE ? r : 1] * under;
+            dir.set(Math.sin(turn) * Math.cos(y), Math.sin(y), Math.cos(turn) * Math.cos(y));
+            const d = (Math.max(ballAt(dir), radius + lift) + FILM + 0.15 * (1 - t) + mound * (0.60 * (1 - (1 - t) ** 2) + (r < INSIDE ? 0 : 0.14 * spread * chance(c, r, side.joint))) - under * (r ? 1.3 : 3.4)) / mm;
+            out[i * 3] = lerp(out[i * 3], cx + dir.x * d, red); out[i * 3 + 1] = lerp(out[i * 3 + 1], cy + dir.y * d, red); out[i * 3 + 2] = lerp(out[i * 3 + 2], cz + dir.z * d, red);
+            paint[i * 3 + 1] = red * lerp(0.3, 1, smoothstep(x, 0.05, 0.40));
+            paint[i * 3 + 2] = Math.max(under, red * 0.7 * (1 - smoothstep(t, 0.1, 0.7)));
+          }
+        } else for (let r = 0; r < INSIDE + TEARS; r++) {
+          // (the back of a lid can be seen through the clear front of the eye, and it shone white there)
+          paint[(base + c * LID_ROWS + r) * 3 + 1] = 0; paint[(base + c * LID_ROWS + r) * 3 + 2] = r <= INSIDE ? 1 : 0;
         }
         for (let n = 1; n <= OUTER; n++) {
           const t = lerp(k.joins, BASE - 1, n / OUTER), a = Math.min(BASE - 2, Math.floor(t)), i = (base + c * LID_ROWS + LID_ROWS - OUTER + n - 1) * 3;
@@ -439,7 +454,6 @@ export function createLids(buffer, { basePos, renderToOrig, indices, eyes }) {
   for (const side of sides) for (let c = 0; c < COLS; c++) for (let r = 0; r < LID_ROWS; r++) {
     const i = (side.first + c * LID_ROWS + r) * 3, turn = r - INSIDE - TEARS - EDGE;
     paint[i] = turn < 0 ? lerp(1, 0.75, Math.max(0, turn + EDGE) / EDGE) : Math.max(0, 0.75 - (turn + 1) * 0.15);
-    paint[i + 1] = r >= INSIDE + TEARS && r < INSIDE + TEARS + EDGE ? 0.5 * col[c].nose : 0;
   }
 
   // The learned skin is dark round the eyes, since a scan's lashes and its lids run into each other there. The lid takes
@@ -456,6 +470,14 @@ export function createLids(buffer, { basePos, renderToOrig, indices, eyes }) {
 
   /** Lets the normals of the outermost rows run into those of the skin round the ring, so that no seam shows. */
   function blendNormals(n, skinNormals) {
+    // The red tissue by the nose is one surface, though its two halves only lie edge over edge. Small lumps make it glint
+    for (const side of sides) for (let c = 0; c < COLS; c++) {
+      const i = (side.first + c * LID_ROWS + INSIDE + 1) * 3;
+      if (!(paint[i + 1] > 0)) continue;
+      for (let r = 1; r < INSIDE + TEARS - 1; r++) n.copyWithin(i - r * 3, i, i + 3);
+      const lumps = 0.45 * smoothstep(paint[i + 1], 0.5, 1);
+      for (let r = INSIDE + 1; r < INSIDE + TEARS; r++) for (let a = 0; a < 2; a++) n[i + (r - INSIDE - 1) * 3 + a] += lumps * chance(c, r + a * 7, side.joint);
+    }
     for (const side of sides) for (let c = 0; c < COLS; c++) for (let q = 1; q <= OUTER; q++) {
       const r = LID_ROWS - OUTER + q - 1, i = (side.first + c * LID_ROWS + r) * 3, w = smoothstep(q / OUTER, 0, 0.9);
       const at = Math.min(BASE - 1.001, station(r, c)), lo = Math.floor(at);
