@@ -471,7 +471,7 @@ export function createStudioUI({
 
     panel.appendChild(createSection('Starter Avatars', null, presetGrid, actionRow));
 
-    // Group 25 semantic sliders by category
+    // Group the semantic sliders by category
     const byCat = new Map();
     for (const s of sliders) {
       const cat = s.category || 'Features';
@@ -509,7 +509,7 @@ export function createStudioUI({
       }
     });
 
-    panel.appendChild(createSection('Sculpt Identity (25)', null, ...sculptorChildren));
+    panel.appendChild(createSection(`Sculpt Identity (${sliders.length})`, null, ...sculptorChildren));
 
     // Natural Facial Asymmetry
     const as = initialState?.asymmetry || {};

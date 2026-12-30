@@ -191,6 +191,7 @@ export function createLids(buffer, { basePos, renderToOrig, indices, eyes }) {
   const pa = new Float32Array(LID_ROWS), ph = new Float32Array(LID_ROWS);
   const qa = new Float32Array(POLYGON), qh = new Float32Array(POLYGON);
   const roll = new Float32Array(COLS);
+  let roofed = 0;      // of the last profile: how far a heavy brow lies over the skin after its fold (0 to 1)
 
   /**
    * The profile of one column into pa, ph. `join`: where the head's own skin takes over and its direction there.
@@ -224,6 +225,7 @@ export function createLids(buffer, { basePos, renderToOrig, indices, eyes }) {
 
     // With the fold: the lid's own skin up to the crease, back under the hanging skin, and out over its lip
     const amount = fold.amount * k.fold * (1 - 0.7 * smoothstep(closed, 0.55, 1));
+    roofed = 0;
     if (amount > 0) {
       const open = 1 - 0.85 * closed;
       const deep = fold.deep * (1 - 0.6 * closed);
@@ -234,15 +236,21 @@ export function createLids(buffer, { basePos, renderToOrig, indices, eyes }) {
       const aC = a0 + shows;
       // The skin above stands out from the lid. Under a heavy brow it hangs down from it, instead of running in under it
       const hangs = C * (zj - 0.7 * Math.max(0, yj - y0 - shows) + aC * S + (h0 * S * S) / C) - h0;
-      const lip = Math.max(fold.full * (0.35 + 0.65 * open), hangs * open), out = h0 + lip;
+      const full = Math.max(fold.full * (0.35 + 0.65 * open), hangs * open), aK = aC + 0.45 * open;
       // Seen from straight ahead its lip hides the crease
-      const aK = aC + 0.45 * open, over = Math.max(fold.over, 0.45 + lip * (S / C)) * open, aF = aK - over;
+      const over = Math.max(fold.over, 0.45 + full * (S / C)) * open, aF = aK - over;
+      // Under a heavy brow the head's own skin lies straight ahead of the lid, lower than the lip turns up. The lip then
+      // ends short of it and turns up no further than that skin: the step back down was a black pocket, seen from the
+      // side as a hook
+      const past = aF + 0.55 - aj, a9 = aF + 0.45 - (past + Math.hypot(past, 0.25)) / 2;
+      roofed = smoothstep(past, -1.1, 0.1);
+      const lip = full - smoothstep(past, -0.6, 0.6) * clamp(h0 + full + 0.45 - hj, 0, Math.max(0, full - 0.4)), out = h0 + lip;
       const set = (i, a, h) => { qa[i] = lerp(qa[i], a, amount); qh[i] = lerp(qh[i], h, amount); };
       const bulge = 0.12;
       set(1, lerp(a0, aK, 0.28), h0 + bulge); set(2, lerp(a0, aK, 0.58), h0 + bulge); set(3, aK - 0.28 * (aK - a0) * 0.6, h0 - 0.10 * deep);
       set(4, aK + 0.10, h0 - 0.75 * deep); set(5, aK + 0.12, h0 - 0.35 * deep);
       set(6, aF + 0.40 * over, h0 + 0.10 * lip); set(7, aF - 0.12, h0 + 0.12 * lip); set(8, aF - 0.30, h0 + 0.60 * lip);
-      const a9 = aF + 0.45, far = Math.hypot(aj - a9, hj - out);
+      const far = Math.hypot(aj - a9, hj - out);
       for (let i = 9; i < POLYGON - 1; i++) {
         const t = (i - 9) / (POLYGON - 10), t2 = t * t, t3 = t2 * t, m0 = t3 - 2 * t2 + t, m1 = t3 - t2, b1 = 3 * t2 - 2 * t3;
         set(i, a9 + (aj - a9) * b1 + far * (0.75 * m0 + da * m1), out + (hj - out) * b1 + far * (0.55 * m0 + dh * m1) - fold.hollow * Math.sin(Math.PI * Math.min(1, t * 1.15)) * open);
@@ -416,9 +424,11 @@ export function createLids(buffer, { basePos, renderToOrig, indices, eyes }) {
         for (let n = 0; n < SKIN; n++) {
           // Under the lip of the fold it is dark, and the lid below it is in its shade
           const q = ((n + 1) / SKIN) * (POLYGON - 1);
-          const shade = q < 5 ? 0.35 * smoothstep(q, 0.2, 2.6) + 0.65 * smoothstep(q, 1.8, 4.4) : 1 - smoothstep(q, 5.5, 10);
+          const shade = q < 5 ? 0.35 * smoothstep(q, 0.2, 2.6) + 0.65 * smoothstep(q, 1.8, 4.4) : lerp(1 - smoothstep(q, 5.5, 10), 1 - 0.55 * smoothstep(q, 5.5, 8.5), roofed);
           paint[(base + c * LID_ROWS + FIRST_SKIN + n) * 3 + 2] = amount * shade * (1 - 0.65 * closed);
         }
+        // Under a heavy brow all of the skin out to the head's own is shaded so, or its rim is a dark line
+        for (let n = 1; n <= OUTER; n++) paint[(base + c * LID_ROWS + LID_ROWS - OUTER + n - 1) * 3 + 2] = amount * roofed * 0.45 * (1 - smoothstep(n / OUTER, 0, 1)) * (1 - 0.65 * closed);
         side.line[k.upper ? 'upper' : 'lower'].push([az, el]);
         side.edge[k.upper ? 'upper' : 'lower'].push({ s: k.s, point: base + c * LID_ROWS + LASH_ROW, e: E.toArray(), u: U.toArray() });
       }

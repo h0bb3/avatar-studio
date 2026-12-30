@@ -61,7 +61,7 @@ const BROW_SEGMENTS = 3;
 const BROW_VERTS = (BROW_SEGMENTS + 1) * 2;
 const BROW_COUNT_PER_SIDE = 520;
 
-const LASH_SEGMENTS = 7;
+const LASH_SEGMENTS = 9;
 const LASH_VERTS = (LASH_SEGMENTS + 1) * 2;
 const UPPER_LASH_COUNT = 165;
 const LOWER_LASH_COUNT = 112;
@@ -246,6 +246,8 @@ function makeStrandMaterial(opts = {}) {
         float rootAO = mix(uRootDarken, 1.0, smoothstep(0.0, 0.52, vT));
         float volAO = mix(0.68, 1.04, clamp(vTipAO, 0.0, 1.0));
         vec3 baseCol = uColor * lumJitter * rootAO * volAO;
+        // Light passes through the thin end of a lash: brown, not black
+        baseCol += uIsLash * smoothstep(0.25, 1.0, vT) * (baseCol * 0.9 + vec3(0.016, 0.008, 0.005));
 
         float graySeed = fract(vStrandRand * 19.37 + h2 * 0.23);
         float graySoft = smoothstep(uGray + 0.04, uGray - 0.05, graySeed);
@@ -419,8 +421,8 @@ export function createHairSystem(argA, argB) {
     minPxWidth: 1.9, minCovScale: 0.16, diffuseGain: 0.84, ambientGain: 0.84, colorJitter: 0.24,
   });
   const lashMat = makeStrandMaterial({
-    name: 'lashStrandsSoft', opacity: 0.60, rootDarken: 0.85, rootFade: 0.04,
-    tipFadeStart: 0.58, tipFadeStrength: 0.86, sheen: 0.20, trtGain: 0.14, ttGain: 0.08,
+    name: 'lashStrandsSoft', opacity: 0.66, rootDarken: 0.85, rootFade: 0.10,
+    tipFadeStart: 0.30, tipFadeStrength: 0.92, sheen: 0.20, trtGain: 0.14, ttGain: 0.08,
     minPxWidth: 1.9, minCovScale: 0.17, diffuseGain: 0.72, ambientGain: 0.68, colorJitter: 0.14,
     isLash: true,
   });
@@ -642,24 +644,34 @@ export function createHairSystem(argA, argB) {
   const lashStrokes = [];
 
   function initLashes() {
-    const rng = mulberry32(9011);
+    const rng = mulberry32(9011), either = () => rng() + rng() - 1;      // -1 to 1, mostly near 0
     for (const eye of [0, 1]) for (const lid of ['upper', 'lower']) {
-      const upper = lid === 'upper';
-      const count = upper ? UPPER_LASH_COUNT : LOWER_LASH_COUNT, clumps = upper ? 26 : 17;
-      const tufts = Array.from({ length: 32 }, () => rng());
-      const [from, to] = upper ? [0.13, 0.97] : [0.20, 0.95];
-      for (let i = 0; i < count; i++) {
-        let s = clamp(from + ((i + rng() - 0.5) / (count - 1)) * (to - from), from, to);
-        // They grow in uneven tufts, most of all on the lower lid: neighbours stand closer and lean together at their tips
-        const clump = s * clumps + 0.8 * Math.sin(s * 23 + eye * 2), middle = (Math.floor(clump) + 0.5 - clump) / clumps, tuft = tufts[Math.floor(clump) & 31];
-        s = clamp(s + middle * (upper ? 0.25 : 0.5), from, to);
-        const lean = middle * (upper ? 1 : 0.7);
+      const upper = lid === 'upper', count = upper ? UPPER_LASH_COUNT : LOWER_LASH_COUNT;
+      const [from, to] = upper ? [0.12, 0.97] : [0.19, 0.95];
+      // They grow in uneven tufts of a few hairs, with gaps of all sizes between them
+      const tufts = [], at = [];
+      let place = 0;
+      while (at.length < count) {
+        const size = Math.min(count - at.length, 1 + Math.floor((upper ? 7 : 5) * rng() ** 1.3)), first = place;
+        for (let k = 0; k < size; k++) { at.push({ place, tuft: tufts.length }); place += 0.35 + 0.75 * rng(); }
+        tufts.push({ middle: (first + at[at.length - 1].place) / 2, gather: 0.1 + 1.0 * rng(), long: 0.84 + 0.26 * rng(), sweep: either(), curl: either(), start: either() });
+        place += 0.2 + 1.7 * rng() ** 2;
+      }
+      const along = (p) => from + (p / at[at.length - 1].place) * (to - from);
+      for (const { place: p, tuft } of at) {
+        const T = tufts[tuft], s = along(p);
+        // About every third is still growing: shorter, thinner and straighter. A few go their own way across the others
+        const young = rng() < (upper ? 0.30 : 0.36) ? 0.32 + 0.45 * rng() : 1, stray = rng() < 0.12 ? 1 : 0;
+        const long = T.long * (0.86 + 0.24 * rng()) * young, thick = (0.62 + 0.38 * rng()) * (0.45 + 0.55 * young);
         lashStrokes.push({
-          eye, lid, upper, s, lean,
-          row: rng() * 1.6 - 1,                       // they stand in two or three uneven rows
-          long: upper ? 0.62 + 0.30 * rng() + 0.18 * tuft : 0.28 + 0.42 * rng() + 0.30 * tuft,
-          sweep: (rng() - 0.5) * 0.30 + (tuft - 0.5) * (upper ? 0.2 : 0.5), curl: 0.75 + 0.4 * rng() + 0.2 * tuft, start: (rng() - 0.5) * 0.30,
-          width: upper ? mixNum(0.00010, 0.00016, rng()) : mixNum(0.00005, 0.00010, rng() * (0.4 + 0.6 * tuft)),
+          eye, lid, upper, s, long,
+          lean: (along(T.middle) - s) * (stray ? -0.6 : T.gather) * (upper ? 1 : 0.8),
+          row: (upper ? 2.5 : 1.9) * rng() - 1,  // they stand in two or three uneven rows
+          sweep: 0.12 * T.sweep + (upper ? 0.09 : 0.16) * either() + 0.40 * stray * either(),
+          bow: (upper ? 0.16 : 0.26) * either(),      // bent sideways
+          curl: (1 + 0.22 * T.curl + 0.28 * either()) * (0.55 + 0.45 * young),
+          start: 0.15 * T.start + (upper ? 0.20 : 0.14) * either() + 0.10 * stray * either(),
+          width: (upper ? 0.000150 : 0.000085) * thick,
           rand: rng(), tipAO: mixNum(0.88, 1.0, rng()),
         });
       }
@@ -701,21 +713,22 @@ export function createHairSystem(argA, argB) {
       lashE.fromArray(a.e).lerp(tmpA.fromArray(b.e), f).applyQuaternion(headQuat).normalize();
       lashU.fromArray(a.u).lerp(tmpA.fromArray(b.u), f).applyQuaternion(headQuat).normalize();
 
-      const mid = Math.sin(Math.PI * ls.s);
+      const mid = Math.sin(Math.PI * ls.s), outer = smoothstep(0.42, 0.78, ls.s);
       const long = length * ls.long * (ls.upper ? 1 : 0.45 + 0.55 * smoothstep(0.2, 0.45, ls.s)) * (ls.upper ? 0.0046 + 0.0036 * mid + 0.0024 * ls.s : 0.0036 + 0.0026 * mid + 0.0016 * ls.s);
       const step = long / LASH_SEGMENTS;
-      const sweep = mixNum(-0.42, 0.62, ls.s) + ls.sweep;
+      const sweep = mixNum(-0.42, 0.62, ls.s) - (ls.upper ? 0.16 * outer * (1 - smoothstep(0.80, 0.95, ls.s)) : 0) + ls.sweep * (1 + 0.8 * outer);
       for (let s = 0; s <= LASH_SEGMENTS; s++) {
         const t = s / LASH_SEGMENTS;
         // From the edge of the lid: first out and a little towards the eye's opening, then in a bow away from it
-        const turn = ls.upper ? -0.42 + ls.start + 1.12 * ls.curl * t ** 1.25 : -0.42 + 0.46 * smoothstep(0.50, 0.92, ls.s) + 1.5 * ls.start + 0.80 * ls.curl * t ** 1.25;
+        const turn = ls.upper ? Math.max(-1.15, -0.66 - 0.24 * outer + ls.start * (1 + 0.5 * outer)) + 1.34 * ls.curl * t ** 1.3 : -0.42 + 0.46 * smoothstep(0.50, 0.92, ls.s) + 1.4 * ls.start + 0.80 * ls.curl * t ** 1.25;
         tangent.copy(lashE).multiplyScalar(Math.cos(turn)).addScaledVector(lashU, Math.sin(turn))
-          .addScaledVector(lashL, sweep * (0.7 + 0.3 * t) + ls.lean * 9 * t).normalize();
+          .addScaledVector(lashL, sweep * (0.7 + 0.3 * t) + ls.lean * 9 * t + ls.bow * (2 * t - 1)).normalize();
         if (s > 0) pCur.addScaledVector(tangent, step);
         side.crossVectors(tangent, lashU);
         if (side.lengthSq() < 1e-6) side.copy(lashL); else side.normalize();
         surfNorm.crossVectors(side, tangent).normalize();
-        const fullW = ls.width * mixNum(1.0, 0.22, t ** 1.3);
+        // Thickest a little way out, then thinner and thinner to a point
+        const fullW = ls.width * (0.78 + 0.22 * smoothstep(0, 0.22, t)) * (1 - 0.90 * smoothstep(0.22, 1.05, t));
         writeVertexPair(posArr, ctrArr, normArr, tanArr, widArr, n * LASH_VERTS + s * 2, pCur, side, fullW * 0.5, fullW, surfNorm, tangent);
       }
     });
@@ -806,7 +819,7 @@ export function createHairSystem(argA, argB) {
         const wide = 0.00010 + 0.16 * Math.max(0, falls);
         // (none where the light only grazes the skin: there it runs far along it or finds no skin to fall on)
         const lit = smoothstep(0.12, 0.55, key.dot(normal)) * (1 - smoothstep(0.0001, 0.0004, misses)) * smoothstep(0, 4, ROWS - 1 - row);
-        const dark = LASH_SHADE * share * (0.00016 / (wide + 0.00006)) * lit * (1 - 0.7 * t * t) * (falls > -0.0002 ? 1 : 0);
+        const dark = LASH_SHADE * share * (ls.width / 0.00007) * (0.00016 / (wide + 0.00006)) * lit * (1 - 0.7 * t * t) * (falls > -0.0002 ? 1 : 0);
         const v = m * (LASH_SEGMENTS + 1) * 3 + s * 3;
         for (let k = 0; k < 3; k++) {
           const o = (k - 1) * wide;

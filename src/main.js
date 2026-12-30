@@ -32,6 +32,7 @@ import { createStudioUI } from './ui/controls.js';
 import { loadImageData, detectFace } from './photo/faceDetector.js';
 import { fitPhotos } from './photo/photoFitter.js';
 import { createEyewear } from './rig/eyewear.js';
+import { LASH_ROW, LID_ROWS } from './rig/lids.js';
 import { defaultEyewearState, EYEWEAR_STYLES } from './api/eyewearStyles.js';
 import { fitShape, splitIdentity } from './photo/shapeFitter.js';
 import { readBrowLine } from './photo/browReader.js';
@@ -1975,11 +1976,17 @@ async function init() {
       renderFrameNow(0);
     },
     getEyeForwardVectors: () => gnmModel.getEyeForwardVectors?.(),
-    /** For the checks: the edges of both eyes' lids from nose to temple, and the roots and tips of the lashes, in metres. */
+    /**
+     * For the checks: the edges of both eyes' lids from nose to temple, and the roots and tips of the lashes, in metres.
+     * `above`: the skin above each point of the upper edge, row by row: how far up along the eyeball and how far out from it
+     * in millimetres (with the head held straight).
+     */
     getEyelids: () => {
       const { eyes, points } = gnmModel.getLashLines();
       const edge = (line) => line.map((k) => ({ s: k.s, at: [...points.subarray(k.point * 3, k.point * 3 + 3)] }));
-      return { eyes: eyes.map((e) => ({ upper: edge(e.upper), lower: edge(e.lower) })), lashes: hairSystem.getLashRoots() };
+      const above = (k) => Array.from({ length: LID_ROWS - LASH_ROW }, (_, r) => [k.u, k.e].map((axis) =>
+        axis.reduce((sum, v, x) => sum + v * (points[(k.point + r) * 3 + x] - points[k.point * 3 + x]) * 1000, 0)));
+      return { eyes: eyes.map((e) => ({ upper: edge(e.upper).map((k, i) => ({ ...k, above: above(e.upper[i]) })), lower: edge(e.lower) })), lashes: hairSystem.getLashRoots() };
     },
     setDebugScalpMagenta: (enabled) => {
       state.appearance.debugScalpMagenta = Boolean(enabled);
