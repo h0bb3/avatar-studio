@@ -56,6 +56,7 @@ const IDENTITY_SLIDERS = [
   'eyeSpacing',
   'eyeTilt',
   'eyeDepth',
+  'lidFold',
   'noseLength',
   'noseWidth',
   'noseBridge',
@@ -108,6 +109,8 @@ const sliderProps = Object.fromEntries(
       maximum: key === 'lipFullness' ? 2 : 1,
       description: key === 'lipFullness'
         ? 'Thin (-2) to full (2) lips, from where this head has them. The steps shrink towards what people have at most and at least: 9 to 28 mm of lip height, usually 12 to 24.'
+        : key === 'lidFold'
+        ? 'Fold of the upper eyelid: -1 none, with skin over the corner by the nose (monolid with epicanthus), -0.6 a low narrow fold, 0 ordinary, 1 deep and high. Does not move the brows.'
         : `Semantic identity slider "${key}" in [-1, 1].`,
     },
   ]),
@@ -439,7 +442,7 @@ export const TOOLS = [
   {
     name: 'fit_avatar_from_photos',
     description:
-      'Run multi-photo facial landmarking and identity optimization on the uploaded session photos to fit the GNM avatar shape, tone, and optional projected albedo texture. A photo does not tell dark skin in bright light from fairer skin in dim light, so dark skin often reads too light: compare with the photo afterwards and set skinTone yourself.',
+      'Run multi-photo facial landmarking and identity optimization on the uploaded session photos to fit the GNM avatar shape, tone, and optional projected albedo texture. A photo does not tell dark skin in bright light from fairer skin in dim light, so dark skin often reads too light: compare with the photo afterwards and set skinTone yourself. The fold of the upper eyelid is not read either: set lidFold.',
     inputSchema: {
       type: 'object',
       properties: {

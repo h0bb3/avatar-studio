@@ -13,7 +13,7 @@ import { bindFrontPoint } from '../rig/skinPoint.js';
 const X = Array.from({ length: 71 }, (_, i) => 3 + i); // mm from the middle of the face
 const Y = Array.from({ length: 131 }, (_, i) => 298 + i * 0.5);
 const KNOTS = 8;
-const LID = 307; // below this the dark band is the fold of the eyelid, not hair
+const LID = 309.5; // below this the dark band is the fold of the eyelid, not hair
 const START = X.indexOf(30);
 // Upper and lower edge of the brow around its middle, for the avatar's left and right
 const MARKS = { 1: [[334, 282], [293, 283]], [-1]: [[105, 52], [63, 53]] };
@@ -92,14 +92,14 @@ function bandAt(column, y, reach) {
   const wide = 9; // rows, about 4.5 mm
   let best = { strength: 0, y };
   Y.forEach((yy, j) => {
-    if (Math.abs(yy - y) > reach || j < wide || j >= Y.length - wide) return;
+    if (Math.abs(yy - y) > reach || yy < LID + 1 || j < wide || j >= Y.length - wide) return;
     const s = column.slice(j - (wide >> 1), j + (wide >> 1) + 1).reduce((a, b) => a + b, 0) / wide;
     if (s > best.strength) best = { strength: s, y: yy, j };
   });
   if (!best.j) return best;
   const limit = best.strength * 0.6;
   let [a, b] = [best.j, best.j];
-  while (a > 0 && column[a - 1] > limit && best.j - a < 14) a--;
+  while (Y[a - 1] > LID && column[a - 1] > limit && best.j - a < 14) a--;
   while (b < Y.length - 1 && column[b + 1] > limit && b - best.j < 14) b++;
   return { strength: best.strength, y: (Y[a] + Y[b]) / 2, half: (Y[b] - Y[a]) / 2 };
 }

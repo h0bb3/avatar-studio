@@ -1,0 +1,462 @@
+/**
+ * The eyelids: the wet edge that lies on the eyeball, the thickness of the lid, the fold of the upper one, and the
+ * line the lashes grow from.
+ *
+ * GNM's own lids are 1-2 mm between points, without an edge or a fold. Here a fine ring of points round each eye takes
+ * their place (public/assets/lids.bin, scripts/build_lids.py). Each column of the ring runs from the eyeball outwards.
+ * From the head it takes where the lid touches the eyeball and how the skin lies towards brow and cheek. What is in
+ * between is drawn as a profile: along the eyeball (`a`) and out from it (`h`), in millimetres. So the lids are whole
+ * on every head and in every expression, and closed lids meet instead of crossing.
+ */
+import * as THREE from 'three';
+
+const { clamp, lerp, smoothstep } = THREE.MathUtils;
+
+// Rows of a column, from the eyeball outwards
+const INSIDE = 2;    // behind the lid, seen only through the cornea
+const TEARS = 3;     // the film of tears between eyeball and lid
+const EDGE = 5;      // the edge of the lid, about as wide as the lid is thick
+const TURN = 4;      // round the front corner, where the lashes grow
+const SKIN = 22;     // the lid's skin with the fold, up to where the head's own skin takes over
+const OUTER = 6;     // the head's own skin
+const FIRST_SKIN = INSIDE + TEARS + EDGE + TURN;
+export const LID_ROWS = FIRST_SKIN + SKIN + OUTER;
+const POLYGON = 14;  // corners of the curve that the rows of the skin are drawn along
+// Where the corners lie on a lid without a fold, as a share of the way
+const PLAIN = [0, 0.09, 0.18, 0.26, 0.32, 0.37, 0.41, 0.45, 0.50, 0.57, 0.66, 0.77, 0.88, 1];
+export const LASH_ROW = INSIDE + TEARS + EDGE + 1;
+/** Rows without a place of their own on the picture of the skin. */
+export const BARE_ROWS = INSIDE + TEARS;
+
+const THICK = { upper: 1.7, lower: 1.3, nose: 0.9, temple: 1.1 };   // mm; anatomy says about 2 at the middle
+const ROUND = 0.6;    // mm: radius of the lid's front corner
+const FILM = 0.02;   // mm the lids lie outside the eyeball
+// mm from the middle of the pupil up to the resting upper lid: people have 2.5 to 5.5. Some learned heads have less than
+// one, since the scans' lashes hide the edge; below this the lid is lifted, more the further down it is
+const OPEN = 3.4;
+
+/**
+ * The corners of the eye. The registered heads end them where the eyeball turns away, 23 mm from corner to corner. On
+ * photos of the same people it is 29 to 33 mm: the corners lie on the skin in front of the eyeball, and red tissue
+ * fills the way down to it. Each corner lies on the ring's first column or its middle one, at a row, moved by `shift`
+ * (mm: away from the nose, up, forward). The lids run on to it from `from` (0 nose, 1 temple), meet there in a point
+ * (`blunt` 1) or a bow, and leave the eyeball at the angle `leaves`.
+ */
+const CORNERS = [
+  { row: 6.6, shift: [0.4, 0, -2.0], from: 0.32, leaves: 0.80, blunt: 1.6 },
+  { row: 2.6, shift: [0, 1.5, 0], from: 0.58, leaves: 0.97, blunt: 1.12 },
+];
+
+/** What the slider means: how much skin is folded, how much of the lid shows below the fold, and so on. */
+function foldShape(v) {
+  const at = (low, mid, high) => (v < 0 ? lerp(mid, low, -v) : lerp(mid, high, v));
+  return {
+    amount: smoothstep(v, -0.95, -0.45),            // 0: the skin runs smoothly down to the lashes
+    shows: v < -0.5 ? 1.0 : v < 0 ? lerp(1.0, 2.4, (v + 0.5) * 2) : lerp(2.4, 4.6, v),
+    nose: at(0.15, 0.62, 0.8),                      // how much of that is left towards the nose
+    over: at(0.7, 0.9, 1.2),                        // mm the fold hangs over the crease
+    full: at(0.8, 1.35, 0.9),                       // mm the fold stands out from the lid
+    deep: at(0.3, 0.45, 0.7),                        // mm the crease goes in
+    hollow: Math.max(0, v) * 1.3,                   // mm the skin above sinks in under the brow
+    puffy: smoothstep(-v, 0.2, 1) * 0.9,            // mm the skin of a lid without a fold is rounder
+    corner: smoothstep(-v, 0.25, 1),                // the skin covers the red corner by the nose (epicanthus)
+  };
+}
+
+function read(buffer) {
+  const length = new DataView(buffer).getUint32(0, true);
+  const head = JSON.parse(new TextDecoder().decode(new Uint8Array(buffer, 4, length)));
+  let at = 4 + length;
+  for (const [name, count] of Object.entries(head.counts)) { head[name] = new Uint16Array(buffer.slice(at, at + count * 2)); at += count * 2; }
+  return head;
+}
+
+export function createLids(buffer, { basePos, renderToOrig, indices, eyes }) {
+  const data = read(buffer);
+  const { cols: COLS, base: BASE } = data;
+  const POINTS = COLS * LID_ROWS;
+  const first = renderToOrig.length;           // the ring's points come after the skin's own
+  const drawn = new Map();
+  renderToOrig.forEach((o, i) => { if (!drawn.has(o)) drawn.set(o, i); });
+
+  // Along the columns: 0 at the corner by the nose, 1 at the outer one. `up` is 1 on the upper lid and 0 on the lower
+  const col = data.turns.map((t, c) => {
+    const upper = c <= COLS / 2, temple = data.turns[COLS / 2];
+    const s = upper ? t / temple : (1 - t) / (1 - temple);
+    const side = Math.sin(Math.min(1, s) * Math.PI);
+    const thick = lerp(lerp(THICK.nose, THICK.temple, s), upper ? THICK.upper : THICK.lower, Math.pow(side, 0.6));
+    // The fold begins beside the nose, runs along the lid and fades out beyond the outer corner
+    const fold = upper ? smoothstep(s, 0.05, 0.24) * (1 - smoothstep(s, 0.90, 1)) : 0;
+    const height = upper ? 0.80 + 0.20 * side + 0.45 * smoothstep(s, 0.8, 1) : 1.25;
+    const mid = smoothstep(side, 0.15, 0.85);
+    const joins = lerp(s < 0.5 ? 10.2 : 7.4, upper ? 9 : 4.6, mid);
+    // The corner by the nose: 1 in the middle of it
+    const nose = Math.max(0, 1 - s / 0.2);
+    const epicanthus = 1 - (upper ? smoothstep(s, 0.12, 0.40) : smoothstep(s, 0, 0.14));
+    return { upper, s, side, thick, tilt: lerp(-0.12, upper ? -0.22 : -0.40, mid), fold, height, joins, nose: nose * nose * (3 - 2 * nose), epicanthus };
+  });
+
+  // The share of the way from the front corner of the lid to where the head's own skin takes over, for the texture
+  const skinRow = (r) => (r - FIRST_SKIN + 1) / SKIN;
+  /** Which row of places a row of the ring takes its colour from. */
+  const station = (r, c) => {
+    if (r < INSIDE + TEARS) return 0;
+    if (r < INSIDE + TEARS + EDGE) return ((r - INSIDE - TEARS + 1) / EDGE) * 1.5;
+    if (r < FIRST_SKIN) return 1.5 + ((r - FIRST_SKIN + TURN + 1) / TURN) * 0.6;
+    if (r < FIRST_SKIN + SKIN) return lerp(2.1, col[c].joins, skinRow(r));
+    return lerp(col[c].joins, BASE - 1, (r - FIRST_SKIN - SKIN + 1) / OUTER);
+  };
+
+  // Which points each place is a mix of
+  const start = new Uint32Array(COLS * BASE + 1);
+  data.mixCount.forEach((n, i) => { start[i + 1] = start[i] + n; });
+  const share = Float32Array.from(data.share, (v) => v / 65535);
+  const sides = ['left', 'right'].map((side, k) => {
+    const right = k === 1;
+    const mix = right ? data.mixRight : data.mixLeft;
+    const eye = eyes[side];
+    const from = (part) => [...new Set(part)];
+    const c = eye.centre;
+    // How far out the eyeball reaches, by the angle from straight ahead: the cornea stands out from the white
+    const reach = new Float32Array(33);
+    for (const i of from(eye.ball)) {
+      const x = basePos[i * 3] - c[0], y = basePos[i * 3 + 1] - c[1], z = basePos[i * 3 + 2] - c[2];
+      const r = Math.hypot(x, y, z), bin = Math.round((Math.acos(clamp(z / r, -1, 1)) / 1.2) * 32);
+      if (bin <= 32) reach[bin] = Math.max(reach[bin], r);
+    }
+    for (let i = 0; i <= 32; i++) if (!reach[i]) { let n = i; while (n <= 32 && !reach[n]) n++; reach[i] = i ? reach[i - 1] : reach[n]; if (n <= 32 && i) reach[i] = lerp(reach[i - 1], reach[n], 1 / (n - i + 1)); }
+    for (let round = 0; round < 3; round++) { const was = reach.slice(); for (let i = 1; i < 32; i++) reach[i] = (was[i - 1] + 2 * was[i] + was[i + 1]) / 4; }
+    return {
+      right, mix, reach, joint: 2 + k, first: first + k * POINTS, white: eye.white,
+      ball: from(eye.ball), centre: c,
+      border: right ? data.borderRight : data.borderLeft,
+      gone: right ? data.goneRight : data.goneLeft,
+      places: new Float32Array(COLS * BASE * 3), rest: new Float32Array(COLS * 3),
+      edge: { upper: [], lower: [] }, line: { upper: [], lower: [] },
+    };
+  });
+
+  /** The places of one eye in the head as it is now. */
+  function mixPlaces(side, p, out, rows = BASE) {
+    for (let c = 0; c < COLS; c++) for (let r = 0; r < rows; r++) {
+      const i = c * BASE + r, o = (rows === 1 ? c : i) * 3;
+      let x = 0, y = 0, z = 0;
+      for (let k = start[i]; k < start[i + 1]; k++) { const v = side.mix[k] * 3, w = share[k]; x += w * p[v]; y += w * p[v + 1]; z += w * p[v + 2]; }
+      out[o] = x; out[o + 1] = y; out[o + 2] = z;
+    }
+    return out;
+  }
+
+  /** Any value the skin has per point, spread over the ring. */
+  function spread(values, size, out) {
+    for (const side of sides) for (let c = 0; c < COLS; c++) for (let r = 0; r < LID_ROWS; r++) {
+      const at = clamp(station(r, c), 0, BASE - 1), lo = Math.min(BASE - 2, Math.floor(at)), o = (side.first + c * LID_ROWS + r) * size;
+      for (let a = 0; a < size; a++) out[o + a] = 0;
+      for (const [row, w] of [[lo, 1 - (at - lo)], [lo + 1, at - lo]]) {
+        const i = c * BASE + row;
+        for (let k = start[i]; k < start[i + 1]; k++) { const v = drawn.get(side.mix[k]) * size; for (let a = 0; a < size; a++) out[o + a] += w * share[k] * values[v + a]; }
+      }
+    }
+    return out;
+  }
+
+  // The skin without what the ring replaces, the ring itself, and the seam between the two
+  const gone = new Set(sides.flatMap((s) => [...s.gone]));
+  const tris = [];
+  for (let t = 0; t < indices.length; t += 3) if (!gone.has(t / 3)) tris.push(indices[t], indices[t + 1], indices[t + 2]);
+  const own = sides.map((side) => {
+    const list = [];
+    const add = (a, b, c) => (side.right ? list.push(a, b, c) : list.push(a, c, b));
+    const at = (c, r) => side.first + (c % COLS) * LID_ROWS + r;
+    for (let c = 0; c < COLS; c++) for (let r = 0; r < LID_ROWS - 1; r++) {
+      add(at(c, r), at(c, r + 1), at(c + 1, r));
+      add(at(c + 1, r), at(c, r + 1), at(c + 1, r + 1));
+    }
+    const N = side.border.length, border = (i) => drawn.get(side.border[i % N]);
+    const turnOf = (i) => data.borderTurns[i % N] + Math.floor(i / N), colTurn = (c) => data.turns[c % COLS] + Math.floor(c / COLS);
+    for (let c = 0, i = 0; c < COLS || i < N;) {
+      if (i >= N || (c < COLS && colTurn(c + 1) <= turnOf(i + 1))) { add(at(c, LID_ROWS - 1), border(i), at(c + 1, LID_ROWS - 1)); c++; }
+      else { add(at(c, LID_ROWS - 1), border(i), border(i + 1)); i++; }
+    }
+    return Uint32Array.from(list);
+  });
+  const index = new Uint32Array(tris.length + own[0].length + own[1].length);
+  index.set(tris); index.set(own[0], tris.length); index.set(own[1], tris.length + own[0].length);
+
+  // How the ring is painted: x = wet (the edge and the film of tears), y = the red corner, z = in the shade of the fold
+  const paint = new Float32Array((first + 2 * POINTS) * 3);
+
+  const dir = new THREE.Vector3(), E = new THREE.Vector3(), U = new THREE.Vector3(), L = new THREE.Vector3();
+  const v1 = new THREE.Vector3(), v2 = new THREE.Vector3(), ahead = new THREE.Vector3();
+  const pa = new Float32Array(LID_ROWS), ph = new Float32Array(LID_ROWS);
+  const qa = new Float32Array(POLYGON), qh = new Float32Array(POLYGON);
+  const roll = new Float32Array(COLS);
+
+  /**
+   * The profile of one column into pa, ph. `join`: where the head's own skin takes over and its direction there.
+   * `[C, S]` turns the profile into what is seen from straight ahead: a * C + h * S lies across the view, h * C - a * S along it.
+   */
+  function profile(k, join, fold, closed, restless, [C, S]) {
+    const th = k.thick, half = th - ROUND;
+    let r = 0;
+    const put = (a, h) => { pa[r] = a; ph[r++] = h; };
+    // Behind the lid
+    put(3.2, -3.4); put(1.0, -1.3);
+    // The film of tears
+    put(-0.26, -0.03); put(-0.13, 0.05); put(-0.03, 0.19);
+    // The skin that covers the corner by the nose leans out over the edge
+    // (closed lids lie flat against each other, so the upper one's edge leans the way the lower one's does)
+    const lean = 0.8 * fold.corner * k.epicanthus * (1 - closed), tilt = (k.upper ? lerp(k.tilt, 0.40 * k.side, smoothstep(closed, 0.5, 1)) : k.tilt) - lean;
+    for (let i = 1; i <= EDGE; i++) { const t = i / EDGE; put(tilt * t * t, lerp(0.22, half, t) + 0.3 * lean * t * t); }
+    const top = 0.3 * lean;
+    for (let i = 1; i <= TURN; i++) { const t = (i / TURN) * Math.PI * 0.5; put(tilt + ROUND * (1 - Math.cos(t)), half + top + ROUND * Math.sin(t)); }
+
+    // Straight on to the head's own skin, as a lid without a fold
+    const a0 = tilt + ROUND, h0 = th + top;
+    const [aj, hj, da, dh] = join;
+    const reach = Math.hypot(aj - a0, hj - h0);
+    const plain = (t) => {
+      const t2 = t * t, t3 = t2 * t, m0 = t3 - 2 * t2 + t, m1 = t3 - t2, b1 = 3 * t2 - 2 * t3;
+      const puff = k.upper ? fold.puffy * Math.sin(Math.PI * t) * (1 - closed * 0.6) : 0;
+      return [a0 + (aj - a0) * b1 + reach * (0.95 * m0 + da * m1), h0 + (hj - h0) * b1 + reach * (0.12 * m0 + dh * m1) + puff];
+    };
+    for (let i = 0; i < POLYGON; i++) [qa[i], qh[i]] = plain(PLAIN[i]);
+
+    // With the fold: the lid's own skin up to the crease, back under the hanging skin, and out over its lip
+    const amount = fold.amount * k.fold * (1 - 0.7 * smoothstep(closed, 0.55, 1));
+    if (amount > 0) {
+      const open = 1 - 0.85 * closed;
+      const deep = fold.deep * (1 - 0.6 * closed);
+      // How much of the lid shows. Near the brow it gives way softly
+      const y0 = a0 * C + h0 * S, yj = aj * C + hj * S, zj = hj * C - aj * S;
+      const want = Math.max(0.6, fold.shows * k.height * lerp(fold.nose, 1, smoothstep(k.s, 0.02, 0.50)) + restless);
+      const room = Math.max(1.1, yj - y0 - 0.7), shows = (want * room) / (want ** 4 + room ** 4) ** 0.25;
+      const aC = a0 + shows;
+      // The skin above stands out from the lid. Under a heavy brow it hangs down from it, instead of running in under it
+      const hangs = C * (zj - 0.7 * Math.max(0, yj - y0 - shows) + aC * S + (h0 * S * S) / C) - h0;
+      const lip = Math.max(fold.full * (0.35 + 0.65 * open), hangs * open), out = h0 + lip;
+      // Seen from straight ahead its lip hides the crease
+      const aK = aC + 0.45 * open, over = Math.max(fold.over, 0.45 + lip * (S / C)) * open, aF = aK - over;
+      const set = (i, a, h) => { qa[i] = lerp(qa[i], a, amount); qh[i] = lerp(qh[i], h, amount); };
+      const bulge = 0.12;
+      set(1, lerp(a0, aK, 0.28), h0 + bulge); set(2, lerp(a0, aK, 0.58), h0 + bulge); set(3, aK - 0.28 * (aK - a0) * 0.6, h0 - 0.10 * deep);
+      set(4, aK + 0.10, h0 - 0.75 * deep); set(5, aK + 0.12, h0 - 0.35 * deep);
+      set(6, aF + 0.40 * over, h0 + 0.10 * lip); set(7, aF - 0.12, h0 + 0.12 * lip); set(8, aF - 0.30, h0 + 0.60 * lip);
+      const a9 = aF + 0.45, far = Math.hypot(aj - a9, hj - out);
+      for (let i = 9; i < POLYGON - 1; i++) {
+        const t = (i - 9) / (POLYGON - 10), t2 = t * t, t3 = t2 * t, m0 = t3 - 2 * t2 + t, m1 = t3 - t2, b1 = 3 * t2 - 2 * t3;
+        set(i, a9 + (aj - a9) * b1 + far * (0.75 * m0 + da * m1), out + (hj - out) * b1 + far * (0.55 * m0 + dh * m1) - fold.hollow * Math.sin(Math.PI * Math.min(1, t * 1.15)) * open);
+      }
+    }
+    // Rows along a smooth curve near the corners of the polygon, passing through both ends
+    const at = (q, i) => (i < 0 ? 2 * q[0] - q[1] : i >= POLYGON ? 2 * q[POLYGON - 1] - q[POLYGON - 2] : q[i]);
+    for (let n = 1; n <= SKIN; n++) {
+      const t = (n / SKIN) * (POLYGON - 1), i = Math.min(POLYGON - 2, Math.floor(t)), f = t - i;
+      const b0 = (1 - f) ** 3 / 6, b1 = (3 * f ** 3 - 6 * f * f + 4) / 6, b2 = (-3 * f ** 3 + 3 * f * f + 3 * f + 1) / 6, b3 = f ** 3 / 6;
+      put(b0 * at(qa, i - 1) + b1 * at(qa, i) + b2 * at(qa, i + 1) + b3 * at(qa, i + 2), b0 * at(qh, i - 1) + b1 * at(qh, i) + b2 * at(qh, i + 1) + b3 * at(qh, i + 2));
+    }
+    return amount;
+  }
+
+  /**
+   * Shapes both eyes' lids. `now` and `rest` are the head's points with and without the expression, `out` gets the
+   * positions of the ring (after the skin's own), in the head's own axes. `shut`: how closed the left and the right eye
+   * are meant to be (0 to 1).
+   */
+  function shape({ now, rest, joints, gaze, fold: value, shut, out, restChanged }) {
+    const fold = foldShape(value);
+    for (const side of sides) {
+      const { places } = side, j = side.joint * 3;
+      const cx = joints[j], cy = joints[j + 1], cz = joints[j + 2];
+      if (restChanged) {
+        mixPlaces(side, rest, side.rest, 1);
+        const top = COLS / 4 * 3, high = (side.rest[top + 1] - cy) * 1000 - 0.8;
+        side.lift = high < OPEN ? 0.62 * (Math.hypot(OPEN - high, 0.5) - 0.5) : 0;
+        side.size = 0;
+        const [bx, by, bz] = side.centre;
+        for (const i of side.ball) side.size += Math.hypot(rest[i * 3] - cx, rest[i * 3 + 1] - cy, rest[i * 3 + 2] - cz) / Math.hypot(basePos[i * 3] - bx, basePos[i * 3 + 1] - by, basePos[i * 3 + 2] - bz) / side.ball.length;
+      }
+      mixPlaces(side, now, places);
+      ahead.set(0, 0, 1).applyQuaternion(gaze);
+      const mm = 1000, radius = side.white * side.size * mm;
+      /** Millimetres from the middle of the eyeball to its surface in this direction. */
+      const ballAt = (d) => {
+        const t = clamp(Math.acos(clamp(d.dot(ahead), -1, 1)) / 1.2, 0, 1) * 32, i = Math.min(31, Math.floor(t));
+        return lerp(side.reach[i], side.reach[i + 1], t - i) * side.size * mm;
+      };
+      const place = (c, r, target) => { const o = (c * BASE + r) * 3; return target.set((places[o] - cx) * mm, (places[o + 1] - cy) * mm, (places[o + 2] - cz) * mm); };
+
+      // Where the lids touch the eyeball. The upper lid stops at the lower one
+      const touch = [], lower = [];
+      for (let c = 0; c < COLS; c++) {
+        const d = place(c, 0, new THREE.Vector3()).normalize();
+        const t = { az: Math.atan2(d.x, d.z), el: Math.asin(d.y), raw: Math.asin(d.y), stop: 0 };
+        // GNM's lids roll over their edge, so what one sees of the eye ends a little before the place they touch it
+        let over = 0;
+        for (let r = 1; r < 4; r++) over = Math.max(over, (t.el - Math.asin(place(c, r, v1).normalize().y)) * (col[c].upper ? 1 : -1));
+        roll[c] = Math.min(over, 0.10) * Math.sin(Math.PI * Math.min(1, col[c].s)) ** 0.5;
+        touch.push(t);
+        if (!col[c].upper) lower.push(t);
+      }
+      for (let c = 0; c < COLS; c++) {
+        const even = (roll[(c + COLS - 1) % COLS] + 2 * roll[c] + roll[(c + 1) % COLS]) / 4;
+        const k = col[c];
+        touch[c].el -= k.upper ? even * 0.65 + 0.050 * k.side : -even - 0.030 * k.side;
+        if (k.upper) {
+          const o = c * 3, down = Math.asin(v2.set(side.rest[o] - cx, side.rest[o + 1] - cy, side.rest[o + 2] - cz).normalize().y) - touch[c].raw;
+          touch[c].el += (side.lift / radius) * k.side * (1 - smoothstep(down * radius, 0, 5));
+        }
+      }
+      // Out to the corners
+      const tissue = CORNERS.map(({ row, shift, from, leaves: usual, blunt }, e) => {
+        const end = e ? COLS / 2 : 0, r0 = Math.floor(row), out = side.right ? -1 : 1, way = e ? out : -out;
+        place(end, r0, v1).lerp(place(end, r0 + 1, v2), row - r0);
+        const cover = e ? 0 : fold.corner;       // an epicanthus: the corner one sees is where the skin meets the lower lid
+        v1.x += (shift[0] + 3.4 * cover) * out * side.size; v1.y += (shift[1] - 1.3 * cover) * side.size; v1.z += (shift[2] + 1.2 * cover) * side.size;
+        const goal = { az: Math.atan2(v1.x, v1.z), el: Math.atan2(v1.y, Math.hypot(v1.x, v1.z)) };
+        // Seen from above the tissue is a straight line from the eyeball to the corner. How far it lies off the eyeball:
+        // (a corner that has come nearer, by an epicanthus or a hard squint, lets it leave earlier: else the lid turned back)
+        const far = goal.az * way, leaves = Math.min(usual, far - 0.08);
+        const x0 = Math.sin(leaves) * radius, z0 = Math.cos(leaves) * radius, x1 = Math.abs(v1.x), z1 = v1.z;
+        const nx = z0 - z1, nz = x1 - x0;
+        const lift = (az) => {
+          const t = Math.min(far, az * way);
+          return t <= leaves ? 0 : Math.max(0, (nx * x0 + nz * z0) / (nx * Math.sin(t) + nz * Math.cos(t)) - radius);
+        };
+        const chord = Math.hypot(x1 - x0, z1 - z0);
+        for (const upper of [true, false]) {
+          // From the first column that is moved to the one in the corner, evenly spread between the two
+          const list = [touch[end]], step = (e === 0) === upper ? 1 : -1;
+          for (let c = end + step; (e ? col[(c + COLS) % COLS].s >= from : col[(c + COLS) % COLS].s <= from); c += step) list.unshift(touch[(c + COLS) % COLS]);
+          const [s0] = list, az0 = s0.az, el0 = s0.el, n = list.length - 1, arc = Math.max(0, leaves - az0 * way) * radius, was = list.map((t) => [(t.az - az0) / (touch[end].az - az0), t.el]);
+          for (let i = 1; i < n; i++) {
+            const x = i / n, q = x * (1 + 0.5 * (1 - x));
+            let m = 1;
+            while (m < n && was[m][0] < q) m++;
+            const [q0, a] = was[m - 1], [q1, b] = was[m];
+            // Along the eyeball, then along the tissue
+            const run = q * (arc + chord), f = (run - arc) / chord;
+            list[i].az = f <= 0 ? az0 + (way * run) / radius : way * Math.atan2(lerp(x0, x1, f), lerp(z0, z1, f));
+            list[i].el = lerp(lerp(a, b, clamp((q - q0) / (q1 - q0 || 1), 0, 1)), goal.el + (el0 - goal.el) * (1 - q ** blunt), smoothstep(q, 0, 0.75));
+          }
+        }
+        Object.assign(touch[end], goal);
+        return { lift, leaves, way };
+      });
+      const ends = [touch[0], touch[COLS / 2]], round = [ends[0], ...lower.slice().reverse(), ends[1]];
+      const crossing = (list, az, none) => {
+        for (let i = 1; i < list.length; i++) {
+          const a = list[i - 1], b = list[i];
+          if ((a.az - az) * (b.az - az) <= 0 && a.az !== b.az) return lerp(a.el, b.el, (az - a.az) / (b.az - a.az));
+        }
+        return none;
+      };
+      const SEAM = 0.004;
+      for (let c = 1; c < COLS / 2; c++) {
+        const under = crossing(round, touch[c].az, null);
+        if (under === null) continue;            // beyond the corner there is no lower lid to meet
+        const gap = touch[c].el - under - SEAM;
+        if (gap < 0.05) touch[c].stop = gap < -0.05 ? -gap : (0.05 - gap) ** 2 / 0.2;
+        // GNM's shape for a closed eye leaves large eyes open: the rest of the way
+        touch[c].stop -= Math.max(0, gap + touch[c].stop) * smoothstep(shut[side.right ? 1 : 0], 0.3, 1);
+        touch[c].el += touch[c].stop;
+      }
+      const over = touch.slice(0, COLS / 2 + 1);
+      side.edge.upper.length = side.edge.lower.length = side.line.upper.length = side.line.lower.length = 0;
+      const base = side.first;
+      for (let c = 0; c < COLS; c++) {
+        const k = col[c], { az, el, raw, stop } = touch[c], corner = tissue[k.s < 0.5 ? 0 : 1], lift = corner.lift(az);
+        E.set(Math.sin(az) * Math.cos(el), Math.sin(el), Math.cos(az) * Math.cos(el));
+        // The column stands on the eyeball and leans towards where the head's own skin takes over
+        const lo = Math.min(BASE - 2, Math.floor(k.joins)), f = k.joins - lo;
+        place(c, lo, v1).lerp(place(c, lo + 1, v2), f);
+        // (when that lies straight out from the edge, as under a heavy brow: away from the middle of the eye)
+        U.copy(v1).addScaledVector(E, -v1.dot(E));
+        v2.set((side.right ? 5 : -5) * Math.cos(Math.PI * k.s), (k.upper ? 6 : -6) * k.side, 0);
+        U.add(v2.addScaledVector(E, -v2.dot(E))).normalize();
+        L.crossVectors(U, E);
+        const aside = v1.dot(L);
+        const flat = (p) => { const e = p.dot(E), u = p.dot(U); const t = Math.atan2(u, e); dir.copy(E).multiplyScalar(Math.cos(t)).addScaledVector(U, Math.sin(t)); return [t * radius, Math.hypot(e, u) - ballAt(dir) - lift]; };
+        const J = flat(v1);
+        place(c, Math.min(BASE - 1, lo + 2), v2);
+        const J2 = flat(v2), way = Math.hypot(J2[0] - J[0], J2[1] - J[1]) || 1;
+        const o = c * 3;
+        v2.set(side.rest[o] - cx, side.rest[o + 1] - cy, side.rest[o + 2] - cz).normalize();
+        const went = k.upper ? (Math.asin(v2.y) - raw - stop) * radius : 0;      // how far the lid has come down
+        const closed = clamp(went / 9, 0, 1);
+        const across = [E.z, clamp(-U.z, 0, 0.6 * E.z)].map((v, i, all) => v / Math.hypot(...all));
+        const amount = profile(k, [J[0], J[1], (J2[0] - J[0]) / way, (J2[1] - J[1]) / way], fold, closed, went > 0 ? 0.55 * went : 0.5 * went, across);
+
+        for (let r = 0; r < LID_ROWS - OUTER; r++) {
+          const t = pa[r] / radius, i = (base + c * LID_ROWS + r) * 3;
+          dir.copy(E).multiplyScalar(Math.cos(t)).addScaledVector(U, Math.sin(t));
+          const d = (ballAt(dir) + ph[r] + lift + FILM) / mm, w = (aside * smoothstep(r, FIRST_SKIN, FIRST_SKIN + SKIN - 1)) / mm;
+          out[i] = cx + dir.x * d + L.x * w; out[i + 1] = cy + dir.y * d + L.y * w; out[i + 2] = cz + dir.z * d + L.z * w;
+        }
+        // In the corners the film of tears becomes the red tissue: from each lid towards the middle between them. Its
+        // front edge is a crescent, and behind it by the nose lies the caruncle, a small mound
+        const past = az * corner.way - corner.leaves, red = smoothstep(past, -0.05, -0.02), mound = smoothstep(past, 0.03, 0.14);
+        const middle = (el + crossing(k.upper ? round : over, az, el)) / 2, sunk = 1 - smoothstep(past, 0, 0.10);
+        for (let r = 0; r < INSIDE + TEARS; r++) {
+          // The two innermost rows go on past the middle, under what comes from the other lid
+          const i = base + c * LID_ROWS + r, t = lerp(el, middle, [1.35, 1.15, 1, 0.6, 0.2][r]);
+          dir.set(Math.sin(az) * Math.cos(t), Math.sin(t), Math.cos(az) * Math.cos(t));
+          const d = (Math.max(ballAt(dir), radius + lift) + (k.s < 0.5 ? [0.6, 0.7, 0.75, 0.55, 0.15][r] : 0.1) * mound
+            + [-0.25, -0.08, 0.02, 0.05, 0.15][r] - [0.45, 0.45, 0.45, 0.25, 0][r] * sunk) / mm;
+          out[i * 3] = lerp(out[i * 3], cx + dir.x * d, red); out[i * 3 + 1] = lerp(out[i * 3 + 1], cy + dir.y * d, red); out[i * 3 + 2] = lerp(out[i * 3 + 2], cz + dir.z * d, red);
+          paint[i * 3 + 1] = (k.s < 0.5 ? 0.45 + 0.4 * mound : 0.30) * red;
+          paint[i * 3 + 2] = (k.s < 0.5 ? 0.45 * (1 - smoothstep(past, 0.02, 0.14)) : 0.85) * red;     // in the shade of the lids
+        }
+        for (let n = 1; n <= OUTER; n++) {
+          const t = lerp(k.joins, BASE - 1, n / OUTER), a = Math.min(BASE - 2, Math.floor(t)), i = (base + c * LID_ROWS + LID_ROWS - OUTER + n - 1) * 3;
+          for (let x = 0; x < 3; x++) out[i + x] = lerp(places[(c * BASE + a) * 3 + x], places[(c * BASE + a + 1) * 3 + x], t - a);
+        }
+        // The skin between the roots of the upper lashes is dark, by the hairs in it and beside it
+        if (k.upper) for (let n = 0; n < TURN; n++) paint[(base + c * LID_ROWS + FIRST_SKIN - TURN + n) * 3 + 2] = 0.8 * smoothstep(k.s, 0.08, 0.35);
+        for (let n = 0; n < SKIN; n++) {
+          // Under the lip of the fold it is dark, and the lid below it is in its shade
+          const q = ((n + 1) / SKIN) * (POLYGON - 1);
+          const shade = q < 5 ? 0.35 * smoothstep(q, 0.2, 2.6) + 0.65 * smoothstep(q, 1.8, 4.4) : 1 - smoothstep(q, 5.5, 10);
+          paint[(base + c * LID_ROWS + FIRST_SKIN + n) * 3 + 2] = amount * shade * (1 - 0.65 * closed);
+        }
+        side.line[k.upper ? 'upper' : 'lower'].push([az, el]);
+        side.edge[k.upper ? 'upper' : 'lower'].push({ s: k.s, point: base + c * LID_ROWS + LASH_ROW, e: E.toArray(), u: U.toArray() });
+      }
+      side.edge.lower.reverse(); side.line.lower.reverse();
+    }
+  }
+
+  for (const side of sides) for (let c = 0; c < COLS; c++) for (let r = 0; r < LID_ROWS; r++) {
+    const i = (side.first + c * LID_ROWS + r) * 3, turn = r - INSIDE - TEARS - EDGE;
+    paint[i] = turn < 0 ? lerp(1, 0.75, Math.max(0, turn + EDGE) / EDGE) : Math.max(0, 0.75 - (turn + 1) * 0.15);
+    paint[i + 1] = r >= INSIDE + TEARS && r < INSIDE + TEARS + EDGE ? 0.5 * col[c].nose : 0;
+  }
+
+  // The learned skin is dark round the eyes, since a scan's lashes and its lids run into each other there. The lid takes
+  // its colour from further out: where on the map that is, and how much of it
+  function skinFrom(uv) {
+    const from = new Float32Array((first + 2 * POINTS) * 3);
+    for (const side of sides) for (let c = 0; c < COLS; c++) for (let r = 0; r < LID_ROWS; r++) {
+      const i = side.first + c * LID_ROWS + r, edge = side.first + c * LID_ROWS + LID_ROWS - 1;
+      from[i * 3] = uv[edge * 2]; from[i * 3 + 1] = uv[edge * 2 + 1];
+      from[i * 3 + 2] = 1 - smoothstep(station(r, c), 4, BASE - 1);
+    }
+    return from;
+  }
+
+  /** Lets the normals of the outermost rows run into those of the skin round the ring, so that no seam shows. */
+  function blendNormals(n, skinNormals) {
+    for (const side of sides) for (let c = 0; c < COLS; c++) for (let q = 1; q <= OUTER; q++) {
+      const r = LID_ROWS - OUTER + q - 1, i = (side.first + c * LID_ROWS + r) * 3, w = smoothstep(q / OUTER, 0, 0.9);
+      const at = Math.min(BASE - 1.001, station(r, c)), lo = Math.floor(at);
+      let x = 0, y = 0, z = 0;
+      for (const [row, f] of [[lo, 1 - (at - lo)], [lo + 1, at - lo]]) {
+        const m = c * BASE + row;
+        for (let k = start[m]; k < start[m + 1]; k++) { const v = side.mix[k] * 3, g = f * share[k]; x += g * skinNormals[v]; y += g * skinNormals[v + 1]; z += g * skinNormals[v + 2]; }
+      }
+      v1.set(lerp(n[i], x, w), lerp(n[i + 1], y, w), lerp(n[i + 2], z, w)).normalize().toArray(n, i);
+    }
+  }
+
+  return { count: 2 * POINTS, blendNormals, skinFrom, index, own, paint, sides, spread, shape };
+}

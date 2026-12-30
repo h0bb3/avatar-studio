@@ -4,7 +4,7 @@ import path from 'node:path';
 
 // Something in every part, so that a setting left out of the recipes shows
 const CHANGES = `
-  s.setSemanticSliders({ jawWidth: 0.7, noseLength: 0.6, lipFullness: -1.4, age: 0.5 });
+  s.setSemanticSliders({ jawWidth: 0.7, noseLength: 0.6, lipFullness: -1.4, lidFold: -0.8, age: 0.5 });
   s.setIdentityDetail(Array.from({ length: 64 }, (_, k) => Math.sin(k * 1.7)));
   s.setAsymmetry({ faceSeed: 44, faceVariation: 0.9, mouthAsym: 0.5 });
   s.setAppearance({ skinTone: 0.55, freckles: 0.6, wrinkles: 0.5, eyeColor: '#33aa66', eyeCenterColor: '#aa7733', lipOpacity: 0.5, lipColor: '#aa3355', eyeliner: 0.4,

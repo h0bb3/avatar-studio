@@ -955,7 +955,7 @@ def build_anchors(
     tris: np.ndarray,
     vg_map: dict[str, np.ndarray],
 ) -> dict:
-    """Compute anatomical anchors on canonical GNM vertices/triangles for hair, brows, lashes, beard."""
+    """Compute anatomical anchors on canonical GNM vertices/triangles for hair, brows and beard."""
     skin_ext = vg_map["skin_exterior"]
     x, y, z = verts[:, 0], verts[:, 1], verts[:, 2]
     ax = np.abs(x)
@@ -1094,48 +1094,7 @@ def build_anchors(
         raw_chain.sort(key=lambda vi: abs(float(verts[vi, 0])))
         brow_anchors[name] = raw_chain
 
-    # 3. Eyelash rim loops — step to the 2-ring OUTER skin lid margin so every lash vertex
-    # sits cleanly outside the eyeball sphere (zero interior waterline penetration!)
-    skin_ext_adj: dict[int, set[int]] = {}
-    for t_tri in skin_ext_tris:
-        for k_i in range(3):
-            a_v, b_v = int(t_tri[k_i]), int(t_tri[(k_i + 1) % 3])
-            skin_ext_adj.setdefault(a_v, set()).add(b_v)
-            skin_ext_adj.setdefault(b_v, set()).add(a_v)
-
-    eye_loops = extract_boundary_loops(skin_ext_tris, lambda i: verts[i, 1] >= 0.275 and verts[i, 2] > 0.085)
-    lash_loops = {}
-    for lp in eye_loops:
-        if len(lp) < 16:
-            continue
-        pts = verts[lp]
-        cx = pts[:, 0].mean()
-        side_name = "left" if cx > 0 else "right"
-        yc = pts[:, 1].mean()
-        rim_set = set(lp)
-        ring1 = set()
-        for vi in rim_set:
-            ring1.update(skin_ext_adj.get(vi, set()))
-        ring1 -= rim_set
-        ring2 = set()
-        for vi in ring1:
-            ring2.update(skin_ext_adj.get(vi, set()))
-        ring2 -= (rim_set | ring1)
-        # Verify strictly outside eyeball sphere; fallback to closest outside neighbor if ever needed
-        ec = np.array(eye_centers[side_name]["center"], dtype=np.float32)
-        er = float(eye_centers[side_name]["radius"])
-        outer_rim = [int(i) for i in ring2 if float(np.linalg.norm(verts[i] - ec)) >= er]
-        if len(outer_rim) < 16:
-            outer_rim = [int(i) for i in ring2]
-        # Split into upper and lower rims, ordered from inner corner (small |x|) to outer corner (large |x|)
-        upper = [i for i in outer_rim if verts[i, 1] >= yc - 0.0005]
-        lower = [i for i in outer_rim if verts[i, 1] < yc + 0.0005]
-        upper.sort(key=lambda i: abs(verts[i, 0]))
-        lower.sort(key=lambda i: abs(verts[i, 0]))
-        lash_loops[f"upper_{side_name}"] = upper
-        lash_loops[f"lower_{side_name}"] = lower
-
-    # 4. Beard & Mustache triangles (uniform area-weighted / Poisson-disc sampling, strictly ear-free!)
+    # 3. Beard & Mustache triangles (uniform area-weighted / Poisson-disc sampling, strictly ear-free!)
     jaw_line_t = 0.242 + 0.030 * smoothstep(0.035, 0.076, tax) - 0.006 * smoothstep(0.0, 0.025, tax)
     lip_mask_v = vg_map["upper_lip"] | vg_map["lower_lip"] | vg_map["mouth_sock"]
     tri_has_lip = lip_mask_v[skin_ext_tris].any(axis=1)
@@ -1191,7 +1150,6 @@ def build_anchors(
         "scalp": scalp_anchors,
         "scalpTris": scalp_tris_orig,
         "brows": brow_anchors,
-        "lashes": lash_loops,
         "eyeCenters": eye_centers,
         "beard": beard_anchors,
         "beardTris": beard_tris,
@@ -1344,7 +1302,7 @@ def main() -> None:
     exp_header, exp_data = pack_expressions(exp_names, exp_basis)
     (OUT_DIR / "gnm_expressions.bin").write_bytes(exp_data)
 
-    # 6. Anchors for hair, eyebrows, eyelashes, beard, landmarks
+    # 6. Anchors for hair, eyebrows, beard, landmarks
     anchors = build_anchors(verts, normals, tris, vg_map)
     (OUT_DIR / "anchors.json").write_text(json.dumps(anchors))
 
@@ -1380,7 +1338,6 @@ def main() -> None:
     print(f"  {'TOTAL':32s}: {total / (1024 * 1024):8.2f} MB")
     print(f"\nBounding box: {meta['bboxMin']} .. {meta['bboxMax']}")
     print(f"Scalp anchors: {len(anchors['scalp'])}, scalpTris: {len(anchors['scalpTris'])}")
-    print(f"Lash loops: { {k: len(v) for k, v in anchors['lashes'].items()} }")
     print(f"Beard anchors: { {k: len(v) for k, v in anchors['beard'].items()} }")
     print(f"Sparse expression entries: {entry_cursor}")
     print("DONE.")
