@@ -100,6 +100,15 @@ def patchwork(people, field, valid, cell, seed, size=S, energy=True, tame=0):
     return np.where(tot > 0, out, 0), tot > 0
 
 
+def fill_far(x, known, src):
+    """Where nobody shows bare skin (round the brows, most of the scalp), repeat grain from the forehead."""
+    ys, xs = np.where(src); y0, y1, x0, x1 = ys.min(), ys.max(), xs.min(), xs.max()
+    h, b = (y1 - y0) // 6, (x1 - x0) // 6; t = x[y0 + h:y1 - h, x0 + b:x1 - b]; t = np.concatenate([t, t[::-1]]); t = np.concatenate([t, t[:, ::-1]], 1)
+    tile = np.tile(t, (S // t.shape[0] + 1, S // t.shape[1] + 1))[:S, :S]
+    w = np.clip(blur(known.astype(np.float32), 8) * 2 - 1, 0, 1)
+    return x * w + tile * np.sqrt(np.clip(1 - w * w, 0, 1))
+
+
 def uneven(Z, skin):
     """Uneven tone wider than a pore, up to some two centimetres, from ordinary people."""
     z = np.load(ava.CACHE / 'uneven.npz'); left = z['left'].astype(np.float32); hold = z['known']
@@ -174,8 +183,8 @@ def main():
     even = rank('pores', few, lo=True); coarse = [p for p in rank('pores', few * 3) if any(p is ppl[i] for i in calm)][:few] or rank('pores', few)
     print(n, 'people; pores', {k: round(float(np.median([float(p['pores']) for p in v])), 4) for k, v in (('even', even), ('coarse', coarse))})
 
-    a, _ = patchwork(even, 'relief', 'known', 70, 1, tame=1.8)
-    b, _ = patchwork(coarse, 'relief', 'known', 70, 2, tame=1.8)
+    a, ka = patchwork(even, 'relief', 'known', 70, 1, tame=1.8); a = fill_far(a, ka, big['forehead'])
+    b, kb = patchwork(coarse, 'relief', 'known', 70, 2, tame=1.8); b = fill_far(b, kb, big['forehead'])
     # Creases run on: larger patches, and what lies wider than a pore
     c, kc = patchwork([ppl[i] for i in wr[-few:]], 'crease', 'known', 330, 3, tame=2.2)
     skin = not_hair()
