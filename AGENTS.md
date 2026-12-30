@@ -311,7 +311,7 @@ avatar-studio/
 - **`identityDetail` in a preset** is what the named sliders cannot hold (`splitIdentity`), so the sliders show true values and can be moved.
 - **Light:** the fill light casts no shadow and shines through the nose, which draws a pale streak beside it in profile, on every avatar. These three have it weak (`PORTRAIT` in `presets.js`) and a lower scatter (`sssStrength` 0.35), which else draws a pink band across the cheek. The older avatars still have the streak.
 - **Teeth:** `teethShade` over about 0.5 turns yellow on dark skin. 0.36 to 0.48 is neither white nor yellow.
-- **Brows (`browStyle: 'soft'`):** a feathered start, a low arch and a tail that keeps 60 % of its width. Thinner tails look drawn on. The painted pigment under them is 0.18 instead of 0.52.
+- **Brows (`browStyle: 'soft'`):** a feathered start, a low arch and a tail that narrows to 40 % of its width. Thinner tails look drawn on. The painted pigment under them is 0.18 instead of 0.52.
 - **Hair:** `softWaves` (`long_style` with `together`, `flare`, `frame`), `lowBun` and `curls`, all from the round hairline. The flare is widest at the ears (y 0.275), as Tobias asked in `t1508`. Hair must part before and behind the shoulder at z -0.025, and what still lands on it is cut there, or its ends stand up as bristles.
 - **The parting of the bun:** locks beside it must not be gathered in tufts, or it opens as a row of teeth.
 - **Pale streaks down the back of the head** come from the locks over the crown (`crown_patch`): they lie 10 to 14 mm off the scalp, the hair around them 1 to 9, so they get four times the light. In `softWaves` they lie in the hair. Medium Wavy still has them.
