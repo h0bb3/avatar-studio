@@ -1979,14 +1979,14 @@ async function init() {
     /**
      * For the checks: the edges of both eyes' lids from nose to temple, and the roots and tips of the lashes, in metres.
      * `above`: the skin above each point of the upper edge, row by row: how far up along the eyeball and how far out from it
-     * in millimetres (with the head held straight). `sees`: where along each lid one stops seeing the eyeball, in millimetres
-     * from its middle (towards the temple, up) and out from its surface, and how red the lid is there.
+     * in millimetres. `sees`: where along each lid one stops seeing the eyeball, in millimetres from its middle (towards the
+     * temple, up) and out from its surface, and how red the lid is from there in. Both with the head held straight.
      */
     getEyelids: () => {
       const { eyes, points, paint } = gnmModel.getLashLines();
       const sees = (k, [x, y, z, radius]) => {
-        const i = (k.point + FILM_ROW - LASH_ROW) * 3, d = [points[i] - x, points[i + 1] - y, points[i + 2] - z];
-        return { x: Math.abs(d[0]) * Math.sign(d[0] * x) * 1000, y: d[1] * 1000, out: (Math.hypot(...d) - radius) * 1000, red: paint[i + 1] };
+        const first = k.point - LASH_ROW, i = (first + FILM_ROW) * 3, d = [points[i] - x, points[i + 1] - y, points[i + 2] - z];
+        return { x: Math.abs(d[0]) * Math.sign(d[0] * x) * 1000, y: d[1] * 1000, out: (Math.hypot(...d) - radius) * 1000, red: Math.max(...Array.from({ length: FILM_ROW + 1 }, (_, r) => paint[(first + r) * 3 + 1])) };
       };
       const edge = (line, ball) => line.map((k) => ({ s: k.s, at: [...points.subarray(k.point * 3, k.point * 3 + 3)], sees: sees(k, ball) }));
       const above = (k) => Array.from({ length: LID_ROWS - LASH_ROW }, (_, r) => [k.u, k.e].map((axis) =>

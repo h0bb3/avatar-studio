@@ -96,10 +96,8 @@ export function createLids(buffer, { basePos, renderToOrig, indices, eyes }) {
     const height = upper ? 0.80 + 0.20 * side + 0.45 * smoothstep(s, 0.8, 1) : 1.25;
     const mid = smoothstep(side, 0.15, 0.85);
     const joins = lerp(s < 0.5 ? 10.2 : 7.4, upper ? 9 : 4.6, mid);
-    // The corner by the nose: 1 in the middle of it
-    const nose = Math.max(0, 1 - s / 0.2);
     const epicanthus = 1 - (upper ? smoothstep(s, 0.12, 0.40) : smoothstep(s, 0, 0.14));
-    return { upper, s, side, thick, tilt: lerp(-0.12, upper ? -0.22 : -0.40, mid), fold, height, joins, nose: nose * nose * (3 - 2 * nose), epicanthus };
+    return { upper, s, side, thick, tilt: lerp(-0.12, upper ? -0.22 : -0.40, mid), fold, height, joins, epicanthus };
   });
 
   // The share of the way from the front corner of the lid to where the head's own skin takes over, for the texture
@@ -470,7 +468,8 @@ export function createLids(buffer, { basePos, renderToOrig, indices, eyes }) {
 
   /** Lets the normals of the outermost rows run into those of the skin round the ring, so that no seam shows. */
   function blendNormals(n, skinNormals) {
-    // The red tissue by the nose is one surface, though its two halves only lie edge over edge. Small lumps make it glint
+    // The halves of the red tissue by the nose lie edge over edge. Their inner rows, some of them folded in, take the direction
+    // of the row outside them, or a black line shows down the middle. Small lumps make it glint
     for (const side of sides) for (let c = 0; c < COLS; c++) {
       const i = (side.first + c * LID_ROWS + INSIDE + 1) * 3;
       if (!(paint[i + 1] > 0)) continue;

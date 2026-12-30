@@ -917,7 +917,7 @@ async function main() {
       const shut = (v, more = {}) => ({ eyes_closed_l: v, eyes_closed_r: v, cheek_raiser_l: 0, cheek_raiser_r: 0, ...more });
       const states = { rest: shut(0), half: shut(0.5), shut: shut(1), squint: shut(1, { cheek_raiser_l: 1, cheek_raiser_r: 1 }) };
       const heads = [{}, ...['lidFold', 'eyeSize', 'eyeTilt', 'eyeDepth', 'browRidge'].flatMap((id) => [{ [id]: -1 }, { [id]: 1 }])];
-      const worst = { gapMm: 0, crossMm: 0, depthMm: 0, rootMm: 0, backMm: 0, states: 0, met: 0, lashes: 0, broken: 0, lowerOutMm: 9, lowerSteep: 0, pocketMm: 0, cornerMm: [99, 0], cornerOutMm: 0, cornerRed: 0, lowerMm: [99, 0] };
+      const worst = { gapMm: 0, crossMm: 0, depthMm: 0, rootMm: 0, backMm: 0, states: 0, met: 0, lashes: 0, broken: 0, lowerOutMm: 9, lowerSteep: 0, pocketMm: 0, cornerMm: [99, 0], cornerOutMm: 0, cornerRed: 0, noseRed: [99, 0], lowerMm: [99, 0] };
       const most = (key, v) => { worst[key] = Math.max(worst[key], v); };
       const range = (key, v) => { worst[key] = [Math.min(worst[key][0], v), Math.max(worst[key][1], v)]; };
       s.setGaze(0, 0);
@@ -949,10 +949,11 @@ async function main() {
             // By the temple the lids meet on the eyeball, 10 to 12 mm from the pupil (8.8 on the smallest eyes) and without red tissue. The lower lid
             // passes 4.5 to 6.2 mm below the pupil, as on photos
             for (const { upper, lower } of eyes) {
-              range('cornerMm', lower.at(-1).sees.x);
+              range('cornerMm', Math.max(upper.at(-1).sees.x, lower.at(-1).sees.x));
+              range('noseRed', Math.max(...upper.map((k) => k.sees.red))); // the measure does see red where there should be some
               if (!Object.keys(sliders).length) range('lowerMm', -Math.min(...lower.map((k) => k.sees.y)));
               for (const { s: along, sees } of [...upper, ...lower]) {
-                if (along > 0.75) most('cornerOutMm', sees.out);
+                if (along > 0.75) most('cornerOutMm', Math.abs(sees.out));
                 if (along > 0.4) most('cornerRed', sees.red);
               }
             }
@@ -988,7 +989,7 @@ async function main() {
     assertCheck('lids_meet_and_lashes_sit_in_the_edge', !lids.broken && lids.met > 5000 && lids.lashes > 100000
       && lids.gapMm < 0.5 && lids.crossMm < 0.8 && lids.depthMm < 1.5 && lids.backMm < 0.08 && lids.rootMm < 0.9
       && lids.lowerOutMm > 1.7 && lids.lowerSteep < 45 && lids.pocketMm < 0.15
-      && lids.cornerMm[0] > 8.5 && lids.cornerMm[1] < 12.8 && lids.cornerOutMm < 0.5 && lids.cornerRed === 0
+      && lids.cornerMm[0] > 8.5 && lids.cornerMm[1] < 12.8 && lids.cornerOutMm < 0.5 && lids.cornerRed === 0 && lids.noseRed[0] > 0.5
       && lids.lowerMm[0] > 4.5 && lids.lowerMm[1] < 6.2, lids);
 
     // 13c. Swedish decimal & spaced-thousands expansion assertion

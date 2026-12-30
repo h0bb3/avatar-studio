@@ -784,6 +784,8 @@ export function createSkinMaterial(textures = {}, opts = {}) {
           reflectedLight.indirectDiffuse += diffuseColor.rgb * vec3(0.42, 0.29, 0.25) * vLid.z;
           // The thin skin of the lids hardly shines
           lipShade *= (1.0 - 0.75 * vLidSkin.z * (1.0 - max(vLid.x, vLid.y))) * (1.0 - 0.8 * vLid.z);
+          // The rounded front of the wet edge caught the lamps from the side as a hard white wire
+          lipShade *= 1.0 - 0.6 * smoothstep(0.0, 0.3, vLid.x) * (1.0 - vLid.y);
           reflectedLight.directSpecular *= lipShade * lipShade;
           reflectedLight.indirectSpecular *= lipShade * lipShade;
           #ifdef USE_CLEARCOAT
