@@ -316,7 +316,7 @@ avatar-studio/
 - **The parting of the bun:** locks beside it must not be gathered in tufts, or it opens as a row of teeth.
 - **Pale streaks down the back of the head** come from the locks over the crown (`crown_patch`): they lie 10 to 14 mm off the scalp, the hair around them 1 to 9, so they get four times the light. In `softWaves` they lie in the hair. Medium Wavy still has them.
 - **GLB:** hairs shorter than 3 cm are written with five points. Baby hairs had as many as the longest lock, and curls passed the limit of 23 MiB over MCP. Largest now, with density 1.4, glasses and all morphs: curls 20.3 MiB, soft waves 20.1, low bun 16.8.
-- **Pictures on a busy GPU:** the app draws fewer hairs when frames are slow. `setHairShare(1)` before a picture, or styles look thinner than they are.
+- **Pictures on a busy GPU:** the app draws fewer hairs when frames come slowly, so styles look thinner in a picture than they are. The scripts behind the sheets of `t1535` let `performance.now` run a thousand times too fast, so every gap looks like a pause and none like a slow frame (`pace` in `groomHair.js`).
 - **Known leftovers:** from above the scalp shows where Elin's parting ends (as on Medium Wavy) and Leila's parting is ragged; the ends of Elin's hair are spiky in profile.
 
 ## Avatar Recipes (`t1470`, 2026-12-29)
