@@ -132,10 +132,10 @@ def uneven(Z, skin):
     save(.5 + un * 2, 'uneven.webp', 92, 512)
 
 
-def grain(z):
-    """Fine and coarse pores and the finest lines as a square of skin that repeats (skinShader.js lays it on the surface)."""
-    x = back.tile(dict(even=z['even'], pores=z['pores']), GRAIN_WIDE, 1024)
-    x = np.concatenate([x, .16 * back.lines(GRAIN_WIDE, 1024)[..., None]], -1)
+def grain():
+    """Fine and coarse pores (pores.py) and the finest lines as a square of skin that repeats (skinShader.js lays it on the surface)."""
+    z = np.load(ava.CACHE / 'pores.npz')
+    x = np.stack([z['even'], z['pores'], .16 * back.lines(GRAIN_WIDE, 1024)], -1)
     print('grain, sd', x.std((0, 1)).round(4))
     # Under each other: as the colours of one picture they would be blurred into each other
     x = np.concatenate(list(np.moveaxis(x, -1, 0)))
@@ -144,7 +144,7 @@ def grain(z):
 
 def finish(z):
     """The pores, wrinkles and blotches of the face over the whole head, and all fine layers as pictures."""
-    grain(z)
+    grain()
     # Creases without the pores between them, and without the lashes and the edges of the lids by the corner of the eye:
     # they run together there in the scans, and every head draws the map out most there
     P = back.head(S)['P']; corner = np.hypot((np.abs(P[..., 0]) - .0475) / 1.25, P[..., 1] - .300)
@@ -174,7 +174,7 @@ def main():
     if '--uneven' in sys.argv:
         return uneven(Z, not_hair())
     if '--grain' in sys.argv:
-        return grain(np.load(ava.CACHE / 'layers.npz'))
+        return grain()
     if '--back' in sys.argv:
         return finish(np.load(ava.CACHE / 'layers.npz'))
     big = {k: up(v) > .5 for k, v in Z.items()}

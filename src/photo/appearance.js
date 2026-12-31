@@ -145,7 +145,7 @@ export function readAppearance(photos) {
       lips: balance(medianColor(LIPS.map((i) => patch(img, pts[i], eyeWidth * 0.05)))),
       // The iris lies in the same shade as the white around it. The gain and the
       // corneal haze come from tools/verify-appearance.mjs.
-      iris: medianColor(eyes.map((e) => e.iris.map((v) => Math.max(0.004, (v / Math.max(luminance(e.white), 1e-3)) * 0.68 - 0.008)))),
+      iris: medianColor(eyes.map((e) => e.iris.map((v) => Math.max(0.004, (v / Math.max(luminance(e.white), 1e-3)) * 0.85 + 0.008)))),
       brow: brows.length ? median(brows.map((b) => b.amount)) : null,
       browColor: brows.some((b) => b.colors.length) ? balance(medianColor(brows.flatMap((b) => b.colors))) : null,
     });

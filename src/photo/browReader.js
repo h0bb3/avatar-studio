@@ -119,7 +119,8 @@ export function readBrowLine(photos, poses, gnmData, { sliders, identityDetail, 
     let [last, slope, misses] = [middle, 0, 0];
     for (let i = first + step; i >= 0 && i < X.length && misses < 3; i += step) {
       const band = bandAt(map[i], last.y + slope, 2.5);
-      if (band.strength < middle.strength * 0.55) {
+      // It begins at once by the nose and thins out to a few hairs at the tail
+      if (band.strength < middle.strength * (step > 0 ? 0.40 : 0.62)) {
         misses++;
         continue;
       }

@@ -297,22 +297,6 @@ export async function loadGnmModel(textures, onProgress) {
 
   // Create materials via Worker A's exact contract
   const skinMatCtrl = createSkinMaterial(textures, { side: THREE.FrontSide });
-  const usualBrowLine = []; // eight [x, y, half height] in metres, from the nose outwards
-  {
-    // Centre line of the brow at rest, smoothed like the strands in hairSystem.js
-    const pts = (anchors?.brows?.left || []).map((v) => [Math.abs(basePos[v * 3]), basePos[v * 3 + 1]]);
-    for (let pass = 0; pass < 4; pass++) {
-      for (let i = 1; i < pts.length - 1; i++) pts[i] = [0, 1].map((q) => 0.25 * pts[i - 1][q] + 0.5 * pts[i][q] + 0.25 * pts[i + 1][q]);
-    }
-    if (pts.length > 1) {
-      for (let k = 0; k < 8; k++) {
-        const u = (k / 7) * (pts.length - 1);
-        const i = Math.min(pts.length - 2, Math.floor(u));
-        const [x, y] = [0, 1].map((q) => pts[i][q] + (pts[i + 1][q] - pts[i][q]) * (u - i));
-        usualBrowLine.push([x, y, 0.0029 * Math.max(0.24, smoothstep(0, 0.16, k / 7) * (1 - smoothstep(0.46, 1, k / 7) * 0.72))]);
-      }
-    }
-  }
   const bustMatCtrl = createBustPedestalMaterial();
   const eyeLeftInnerCtrl = createEyeInnerMaterial(textures, 'left');
   const eyeRightInnerCtrl = createEyeInnerMaterial(textures, 'right');
@@ -2173,7 +2157,6 @@ export async function loadGnmModel(textures, onProgress) {
     clearPhotoAlbedo,
     getPhotoAlbedoState,
     getPhotoFitData,
-    getUsualBrowLine: () => usualBrowLine,
     bindSkinPoint: (x, y) => bindFrontPoint(basePos, partMeta.skin.renderToOrig, partMeta.skin.indices, x, y),
     exportGLB,
     dispose,

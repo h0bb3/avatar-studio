@@ -94,6 +94,7 @@ export function createSkinMaterial(textures = {}, opts = {}) {
     uSSS: { value: 0.62 },
     uRoughnessOffset: { value: 0.0 },
     uPoreStrength: { value: opts.poreStrength ?? 0.65 },
+    uWrinkles: { value: 0.3 },
     uLipColor: { value: new THREE.Color('#b56468') },
     uLipOpacity: { value: 0.42 },
     uLipGloss: { value: 0.40 },
@@ -228,6 +229,7 @@ export function createSkinMaterial(textures = {}, opts = {}) {
         uniform float uSSS;
         uniform float uRoughnessOffset;
         uniform float uPoreStrength;
+        uniform float uWrinkles;
         uniform vec3 uLipColor;
         uniform float uLipOpacity;
         uniform float uLipGloss;
@@ -313,6 +315,20 @@ export function createSkinMaterial(textures = {}, opts = {}) {
           float here = 0.25 + 0.75 * smoothstep(0.30, 0.70, valueNoise(p.xy * 330.0 + 5.0));
           return mix((smoothstep(0.45, 1.0, a) * 0.6 + smoothstep(0.4, 1.0, b) * 0.4) * here, 0.2, thin);
         }
+
+        // The fine creases of the thin skin round the eye (0 to 1 deep). They run along the lids, on the upper lid from
+        // the lashes to past the fold and below the eye nine millimetres down, most of them from the corners
+        float lidLines(vec3 p) {
+          vec2 q = vec2(abs(p.x) - 0.0316, p.y - 0.3015) * 1000.0;      // mm from the middle of the eye
+          float bow = q.y > 0.0 ? 0.030 : 0.024, far = q.y > 0.0 ? q.y + bow * q.x * q.x : -q.y + bow * q.x * q.x * (q.x > 0.0 ? 0.55 : 1.1);
+          float here = smoothstep(2.6, 4.6, far) * (1.0 - smoothstep(9.0, 15.0, far)) * (1.0 - smoothstep(17.0, 26.0, abs(q.x))) * smoothstep(0.3, 2.5, abs(q.y)) * step(0.03, p.z);
+          if (here < 0.004) return 0.0;
+          float seed = uSkinSeed * 1.7 + (p.x > 0.0 ? 0.0 : 23.0) + (q.y > 0.0 ? 0.0 : 51.0);
+          float at = far * 0.62 + 0.9 * (valueNoise(q * 0.19 + seed) - 0.5);
+          float ridge = 1.0 - abs(valueNoise(vec2(q.x * 0.06 + seed, at)) * 2.0 - 1.0);
+          return here * smoothstep(0.35, 1.0, ridge) * (0.2 + 0.8 * smoothstep(0.30, 0.75, valueNoise(q * vec2(0.17, 0.30) + seed + 7.0)));
+        }
+        vec3 lidLine;      // how deep they are here, and one pixel to the right and up
 
         // The grain of the skin, laid on the person's own head from the sides it faces, so that it is as dense and as even
         // in all directions everywhere. Nine sides: with three, skin halfway between two is drawn out 1.4 times. No more
@@ -508,7 +524,14 @@ export function createSkinMaterial(textures = {}, opts = {}) {
 
         // Pores are darker than the skin between them, and more red
         skinGrain = grainAt();
-        baseCol *= exp(vec3(0.80, 1.10, 1.22) * skinGrain.w);
+        baseCol *= exp(vec3(0.77, 1.07, 1.37) * skinGrain.w);
+        vec3 toX = dFdx(vSkinRestPos), toY = dFdy(vSkinRestPos);
+        lidLine = vec3(lidLines(vSkinRestPos), 0.0, 0.0);
+        if (lidLine.x > 0.0) {
+          lidLine.yz = vec2(lidLines(vSkinRestPos + toX), lidLines(vSkinRestPos + toY));
+          lidLine *= (1.0 - max(vLid.x, vLid.y)) * (0.5 + 0.5 * uWrinkles);
+          baseCol *= exp(vec3(-0.10, -0.15, -0.17) * lidLine.x);
+        }
 
         // 3d. Asymmetric organic birthmark patch (cafeAuLait, portWine, cheekPatch, foreheadMark)
         if (uBirthmarkType > 0 && uBirthmarkStrength > 0.005) {
@@ -636,7 +659,7 @@ export function createSkinMaterial(textures = {}, opts = {}) {
         baseCol *= 1.0 - clamp(wrinkleDepth * 0.09, 0.0, 0.13);
 
         // 9b. The wet rim of the eyelids and the red corner by the nose
-        baseCol = mix(baseCol, baseCol * vec3(0.86, 0.66, 0.63), 0.50 * vLid.x);
+        baseCol = mix(baseCol, baseCol * vec3(0.80, 0.58, 0.56), 0.60 * vLid.x);
         // (on photos hardly redder than the skin: a pale fold beside the white, then the caruncle)
         float blood = mix(0.5, 1.0, smoothstep(0.02, 0.35, baseCol.r));
         baseCol = mix(baseCol, mix(vec3(0.29, 0.205, 0.180), vec3(0.27, 0.132, 0.115), smoothstep(0.3, 0.9, vLid.y)) * blood, 0.8 * smoothstep(0.0, 0.3, vLid.y));
@@ -667,11 +690,14 @@ export function createSkinMaterial(textures = {}, opts = {}) {
             float d = length(off);
             if (d < best) { best = d; across = off.y; along = (float(i) + t) / 7.0; halfBand = uBrowHalf * mix(uBrowLine[i].z, uBrowLine[i + 1].z, t); }
           }
+          // Densest a third of the way out and thin at both ends, as the hairs are (browDensity in hairSystem.js)
           vec2 grain = vec2((bp.x - across * 0.9) * 2600.0, (bp.y + bp.x * 0.45) * 420.0);
           float hairs = valueNoise(grain) * 0.6 + valueNoise(grain * 2.1 + 7.0) * 0.4;
-          float band = 1.0 - smoothstep(0.55, 1.18, best / halfBand + (hairs - 0.5) * 0.7);
-          band *= smoothstep(-0.02, 0.10, along + hairs * 0.05) * (1.0 - smoothstep(0.93, 1.0, along));
-          baseCol = mix(baseCol, uBrowColor * mix(0.42, 0.95, hairs), band * uBrowFill);
+          float dense = smoothstep(-0.02, 0.26, along) * mix(1.0, 0.05, clamp((along - 0.32) / 0.62, 0.0, 1.0));
+          float band = dense * exp(-pow(best / halfBand, 2.0) * 1.1) * (0.8 + 0.4 * hairs);
+          // Skin seen between hairs, in their shade: it takes their colour and gets darker
+          vec3 under = baseCol * mix(vec3(1.0), uBrowColor / max(max(uBrowColor.r, uBrowColor.g), 1e-3), 0.45) * 0.42;
+          baseCol = mix(baseCol, min(under, baseCol), clamp(band * uBrowFill * 2.1, 0.0, 0.95));
         }
 
         baseCol *= mix(1.0, 0.05, nostrilDark);
@@ -718,7 +744,7 @@ export function createSkinMaterial(textures = {}, opts = {}) {
         // Moist inner mouth cavity
         roughnessFactor = mix(roughnessFactor, 0.24, smoothstep(0.15, 0.8, vMouthSock));
 
-        roughnessFactor = mix(roughnessFactor, 0.36, smoothstep(0.78, 1.0, max(vLid.x, vLid.y)));
+        roughnessFactor = mix(roughnessFactor, 0.22, smoothstep(0.70, 1.0, max(vLid.x, vLid.y)));
         roughnessFactor = clamp(roughnessFactor, 0.10, 0.98);
         `
       )
@@ -760,6 +786,7 @@ export function createSkinMaterial(textures = {}, opts = {}) {
           float hx = texture2D(uSkinMap, vSkinUv + dFdx(vSkinUv)).a - h0;
           float hy = texture2D(uSkinMap, vSkinUv + dFdy(vSkinUv)).a - h0;
           normal = perturbByHeight(normal, -vViewPosition, hx + dot(skinGrain.xyz, dFdx(vGrain)), hy + dot(skinGrain.xyz, dFdy(vGrain)), 0.0005 * uPoreStrength * (1.0 - mouthM));
+          if (lidLine.x > 0.0) normal = perturbByHeight(normal, -vViewPosition, lidLine.x - lidLine.y, lidLine.x - lidLine.z, 0.00008);
 
           vec4 wSmoothN = evalSmoothWrinkles(vCrease);
           vec4 wWeightsN = uWrinkleExpr * vec4(0.22, 0.07, 0.28, 0.13);
@@ -801,11 +828,10 @@ export function createSkinMaterial(textures = {}, opts = {}) {
           // Where the lips lie against each other hardly any light gets in
           float lipShade = 1.0 - vLipNear.y * (0.55 * (1.0 - smoothstep(-0.2, 1.2, vLipNear.x)) + 0.10 * (1.0 - smoothstep(-0.2, 3.0, vLipNear.x)));
           // Under the hanging skin of the upper eyelid neither
-          lipShade *= 1.0 - 0.6 * vLid.z;
-          reflectedLight.directDiffuse *= lipShade;
-          reflectedLight.indirectDiffuse *= lipShade;
           // ... but what does passes on through the thin skin, so the fold is brown and not black
-          reflectedLight.indirectDiffuse += diffuseColor.rgb * vec3(0.42, 0.29, 0.25) * vLid.z;
+          vec3 foldShade = mix(vec3(1.0), vec3(0.21, 0.12, 0.09), vLid.z);
+          reflectedLight.directDiffuse *= lipShade * foldShade;
+          reflectedLight.indirectDiffuse *= lipShade * foldShade;
           // The thin skin of the lids hardly shines
           lipShade *= (1.0 - 0.75 * vLidSkin.z * (1.0 - max(vLid.x, vLid.y))) * (1.0 - 0.8 * vLid.z);
           // The rounded front of the wet edge caught the lamps from the side as a hard white wire
@@ -822,7 +848,8 @@ export function createSkinMaterial(textures = {}, opts = {}) {
           reflectedLight.directDiffuse *= mix(1.0, 0.18, nostrilS);
           reflectedLight.indirectDiffuse *= mix(1.0, 0.18, nostrilS);
           // Folds and hollows see less of the room, but skin shines back into them, red most of all
-          float open = mix(texture2D(uShineMap, vSkinUv).g, 1.0, mouthS);
+          // (the lids are shaded by themselves: the map has a scan's own lids there, half shut)
+          float open = mix(mix(texture2D(uShineMap, vSkinUv).g, mix(mix(0.86, 0.50, vLid.x), 0.42, vLid.y) * texture2D(uShineMap, vLidSkin.xy).g, vLidSkin.z), 1.0, mouthS);
           reflectedLight.indirectDiffuse *= open / (1.0 - min(diffuseColor.rgb * 1.25, vec3(0.9)) * (1.0 - open));
           reflectedLight.indirectSpecular *= open * open;
           if (uDebugScalpMagenta > 0.5 && mix(hMaskS.r, hMaskS.g, uHairlineLong) > 0.93) {
@@ -986,7 +1013,7 @@ export function createSkinMaterial(textures = {}, opts = {}) {
       const lidTight = 0.5 * (exprVal(exprState, 'lid_tightener_l') + exprVal(exprState, 'lid_tightener_r'));
       const noseWrinkle = 0.5 * (exprVal(exprState, 'nose_wrinkler_l') + exprVal(exprState, 'nose_wrinkler_r'));
 
-      if (appearanceState.wrinkles !== undefined) creased = THREE.MathUtils.clamp(appearanceState.wrinkles, 0, 1);
+      if (appearanceState.wrinkles !== undefined) uniforms.uWrinkles.value = creased = THREE.MathUtils.clamp(appearanceState.wrinkles, 0, 1);
       uniforms.uWrinkleExpr.value.set(
         THREE.MathUtils.clamp(browRaise * 1.15, 0, 1.2) * THREE.MathUtils.lerp(0.55, 1.15, creased),
         // Crow's feet come with age: young skin only folds a little

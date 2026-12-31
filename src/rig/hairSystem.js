@@ -57,14 +57,14 @@ const EXPORT_UV_U1 = 0.20;
 const EXPORT_UV_V0 = 0.78;
 const EXPORT_UV_V1 = 0.98;
 
-const BROW_SEGMENTS = 3;
+const BROW_SEGMENTS = 5;
 const BROW_VERTS = (BROW_SEGMENTS + 1) * 2;
-const BROW_COUNT_PER_SIDE = 520;
+const BROW_COUNT_PER_SIDE = 1300;
 
 const LASH_SEGMENTS = 9;
 const LASH_VERTS = (LASH_SEGMENTS + 1) * 2;
-const UPPER_LASH_COUNT = 165;
-const LOWER_LASH_COUNT = 112;
+const UPPER_LASH_COUNT = 200;
+const LOWER_LASH_COUNT = 118;
 const LASH_SHADE = 0.44;            // how dark the shadow of a lower lash is on the skin, times the key light's share of the light
 
 const _vpSize = new THREE.Vector2();
@@ -111,6 +111,7 @@ function makeStrandMaterial(opts = {}) {
   const ambientGain = opts.ambientGain ?? 0.84;
   const colorJitter = opts.colorJitter ?? 0.24;
   const isLash = Boolean(opts.isLash);
+  const tipLight = opts.tipLight ?? 0;
   const initVP = typeof window !== 'undefined'
     ? Math.max(240, (window.innerHeight || 720) * Math.min(window.devicePixelRatio || 1, 2))
     : 900;
@@ -143,6 +144,7 @@ function makeStrandMaterial(opts = {}) {
       uAmbientGain: { value: ambientGain },
       uColorJitter: { value: colorJitter },
       uIsLash: { value: isLash ? 1.0 : 0.0 },
+      uTipLight: { value: tipLight },
     },
     vertexShader: /* glsl */ `
       attribute vec3 aCenter;
@@ -167,11 +169,12 @@ function makeStrandMaterial(opts = {}) {
       varying float vCovScale;
 
       void main() {
-        vec3 T = aTangent;
+        vec3 centre = (modelMatrix * vec4(aCenter, 1.0)).xyz;
+        vec3 T = mat3(modelMatrix) * aTangent;
         float tLen = length(T);
         T = tLen > 1e-5 ? (T / tLen) : vec3(0.0, -1.0, 0.0);
 
-        vec3 toCam = cameraPosition - aCenter;
+        vec3 toCam = cameraPosition - centre;
         vec3 viewDir = toCam / max(length(toCam), 1e-4);
         vec3 rightDir = cross(T, viewDir);
         float rLen = length(rightDir);
@@ -181,16 +184,16 @@ function makeStrandMaterial(opts = {}) {
         }
         rightDir /= rLen;
 
-        vec4 clipCenter = projectionMatrix * viewMatrix * vec4(aCenter, 1.0);
+        vec4 clipCenter = projectionMatrix * viewMatrix * vec4(centre, 1.0);
         float projY = max(abs(projectionMatrix[1][1]), 1e-4);
         float worldPerPx = (2.0 * max(clipCenter.w, 1e-4)) / (projY * max(uViewportHeight, 120.0));
         float minW = worldPerPx * uMinPxWidth;
         float effW = max(aWidth, minW);
         vCovScale = clamp(aWidth / max(effW, 1e-6), uMinCovScale, 1.0);
 
-        vec3 worldPos = aCenter + rightDir * (aSideSign * effW * 0.5);
+        vec3 worldPos = centre + rightDir * (aSideSign * effW * 0.5);
         vWorldPos = worldPos;
-        vMacroNorm = normalize(length(normal) > 1e-5 ? normal : vec3(0.0, 1.0, 0.0));
+        vMacroNorm = normalize(length(normal) > 1e-5 ? mat3(modelMatrix) * normal : vec3(0.0, 1.0, 0.0));
         vTangentW = T;
         vAcross = aSideSign;
         vT = aRootToTip;
@@ -217,6 +220,7 @@ function makeStrandMaterial(opts = {}) {
       uniform float uAmbientGain;
       uniform float uColorJitter;
       uniform float uIsLash;
+      uniform float uTipLight;
 
       varying vec3 vWorldPos;
       varying vec3 vMacroNorm;
@@ -246,8 +250,8 @@ function makeStrandMaterial(opts = {}) {
         float rootAO = mix(uRootDarken, 1.0, smoothstep(0.0, 0.52, vT));
         float volAO = mix(0.68, 1.04, clamp(vTipAO, 0.0, 1.0));
         vec3 baseCol = uColor * lumJitter * rootAO * volAO;
-        // Light passes through the thin end of a lash: brown, not black
-        baseCol += uIsLash * smoothstep(0.25, 1.0, vT) * (baseCol * 0.9 + vec3(0.016, 0.008, 0.005));
+        // Light passes through the thin end of a hair: brown, not black
+        baseCol += uTipLight * smoothstep(0.25, 1.0, vT) * (baseCol * 0.9 + vec3(0.016, 0.008, 0.005));
 
         float graySeed = fract(vStrandRand * 19.37 + h2 * 0.23);
         float graySoft = smoothstep(uGray + 0.04, uGray - 0.05, graySeed);
@@ -283,14 +287,6 @@ function makeStrandMaterial(opts = {}) {
     }
   };
   return mat;
-}
-
-function dedupeSequential(indices) {
-  const out = [];
-  for (let i = 0; i < indices.length; i++) {
-    if (out.length === 0 || out[out.length - 1] !== indices[i]) out.push(indices[i]);
-  }
-  return out;
 }
 
 function sampleSplinePolyline(pts, norms, u, outP, outN, outT) {
@@ -401,11 +397,18 @@ function writeVertexPair(posArr, ctrArr, normArr, tanArr, widArr, vIdx, pCenter,
   widArr[vIdx + 1] = fullW;
 }
 
-export function createHairSystem(argA, argB) {
-  const aIsModel = Boolean(argA && (argA.anchors || argA.scalp));
-  const anchorsOrModel = aIsModel ? argA : argB;
-  const anchors = anchorsOrModel?.anchors ?? anchorsOrModel;
+/**
+ * Eight knots of [x, y, half height] in mm on the resting head, from the nose outwards. The usual brow is the median of
+ * 90 scanned people. The soft one is drawn: it starts further out, rises to the arch and ends in a fine tail.
+ */
+const USUAL_BROW = [[11, 316.6, 4.2], [16.5, 318.0, 4.8], [22, 319.2, 5.0], [27.5, 320.1, 5.0], [33, 320.7, 4.7], [38.5, 320.7, 4.0], [44, 320.1, 3.2], [50, 318.9, 2.3]];
+const SOFT_BROW = [[15.3, 319.9, 2.7], [20.6, 319.9, 3.5], [26, 320.5, 3.7], [31.4, 321, 3.7], [36.5, 320.9, 3.7], [41.4, 320, 3.0], [46.1, 319.7, 2.0], [50.7, 319.3, 1.5]];
+export const usualBrow = (style) => (style === 'soft' ? SOFT_BROW : USUAL_BROW);
 
+/** How dense a brow is at `u` along it (0 by the nose, 1 at the end of the tail), 1 at most */
+const browDensity = (u) => smoothstep(-0.05, 0.22, u) * mixNum(1, 0.16, clamp((u - 0.32) / 0.62, 0, 1));
+
+export function createHairSystem() {
   const group = new THREE.Group();
   group.name = 'hairSystem';
 
@@ -416,15 +419,15 @@ export function createHairSystem(argA, argB) {
 
   // Approved strand materials for eyebrows & eyelashes
   const browMat = makeStrandMaterial({
-    name: 'browStrandsSoft', opacity: 0.74, rootDarken: 0.80, rootFade: 0.10,
-    tipFadeStart: 0.55, tipFadeStrength: 0.92, sheen: 0.18, trtGain: 0.22, ttGain: 0.12,
-    minPxWidth: 1.9, minCovScale: 0.16, diffuseGain: 0.84, ambientGain: 0.84, colorJitter: 0.24,
+    name: 'browStrandsSoft', opacity: 0.80, rootDarken: 0.85, rootFade: 0.12,
+    tipFadeStart: 0.30, tipFadeStrength: 0.95, sheen: 0.10, trtGain: 0.22, ttGain: 0.12,
+    minPxWidth: 1.9, minCovScale: 0.10, diffuseGain: 0.84, ambientGain: 0.84, colorJitter: 0.45, tipLight: 0.8,
   });
   const lashMat = makeStrandMaterial({
-    name: 'lashStrandsSoft', opacity: 0.66, rootDarken: 0.85, rootFade: 0.10,
+    name: 'lashStrandsSoft', opacity: 0.80, rootDarken: 0.85, rootFade: 0.10,
     tipFadeStart: 0.30, tipFadeStrength: 0.92, sheen: 0.20, trtGain: 0.14, ttGain: 0.08,
     minPxWidth: 1.9, minCovScale: 0.17, diffuseGain: 0.72, ambientGain: 0.68, colorJitter: 0.14,
-    isLash: true,
+    isLash: true, tipLight: 1,
   });
 
   let lastDeformVersion = -1;
@@ -440,8 +443,8 @@ export function createHairSystem(argA, argB) {
   const arcTan = new THREE.Vector3();
   const side = new THREE.Vector3();
   const surfNorm = new THREE.Vector3();
-  const flowDir = new THREE.Vector3();
   const headQuat = new THREE.Quaternion();
+  const toHead = new THREE.Matrix4();
   const upVec = new THREE.Vector3(0, 1, 0);
   const upDir = new THREE.Vector3();
   const tmpA = new THREE.Vector3();
@@ -462,33 +465,49 @@ export function createHairSystem(argA, argB) {
   })();
 
   // ---------------------------------------------------------------------------
-  // Kept: Approved 520 feathered eyebrow strands
+  // Eyebrows. Where they lie and how dense they are is the median of 90 scanned people (USUAL_BROW):
+  // darkest a third of the way out, then thinner and thinner to a tail of single hairs. Low hairs grow up and out,
+  // high ones out and down, and they meet along a ridge a little above the middle.
   // ---------------------------------------------------------------------------
   const browMeshRef = { mesh: null };
   const browStrokes = [];
-  const browVertsL = dedupeSequential(anchors?.brows?.left || []);
-  const browVertsR = dedupeSequential(anchors?.brows?.right || []);
-  const browPtsL = browVertsL.map(() => new THREE.Vector3());
-  const browNormsL = browVertsL.map(() => new THREE.Vector3());
-  const browPtsR = browVertsR.map(() => new THREE.Vector3());
-  const browNormsR = browVertsR.map(() => new THREE.Vector3());
+  const browBound = { line: null, at: null };
+  const [browPtsL, browPtsR, browNormsL, browNormsR] = [0, 1, 2, 3].map(() => Array.from({ length: 14 }, () => new THREE.Vector3()));
 
   function initBrows() {
-    if (browVertsL.length < 2 && browVertsR.length < 2) return;
-    const rng = mulberry32(4242);
-    for (const [sideIdx, len] of [[0, browVertsL.length], [1, browVertsR.length]]) {
-      if (len < 2) continue;
+    const rng = mulberry32(4242), either = () => rng() + rng() - 1;      // -1 to 1, mostly near 0
+    // Share of the hairs that grow inside each place along the brow
+    const grown = [0];
+    for (let k = 1; k <= 200; k++) grown.push(grown[k - 1] + browDensity((k - 0.5) / 200));
+    for (const sideIdx of [0, 1]) {
+      let left = 0, tuft = null, tufts = rng();
       for (let i = 0; i < BROW_COUNT_PER_SIDE; i++) {
-        const r = rng();
-        const u = 0.93 * clamp(Math.pow((i + r * 0.85) / BROW_COUNT_PER_SIDE, 1.22), 0.0, 1.0); // sparser towards the temple
-        const vJitter = clamp((rng() + rng() - 1.0) * 1.15, -1.0, 1.0);
+        // They stand in tufts of a few hairs that lean the same way
+        if (left-- <= 0) {
+          left = Math.floor(7 * rng() ** 1.5);
+          // (one golden step from the last, not by chance alone, which left bare gaps)
+          tufts = (tufts + 0.618034) % 1;
+          const want = tufts * grown[200], k = grown.findIndex((g) => g >= want);
+          tuft = { u: Math.max(0, k - rng()) / 200, v: (rng() + rng() + rng() - 1.5) * 0.95, tilt: 0.20 * either(), bend: either() };
+        }
+        const stray = rng() < 0.10 ? 1 : 0, young = rng() < 0.35 ? 0.35 + 0.45 * rng() : 1;
+        const u = clamp(tuft.u + 0.028 * either(), 0, 1), v = tuft.v + 0.22 * either() + stray * 0.8 * either();
+        // The angle to the brow's own line: the first hairs stand up, and further out the low ones still rise to meet the high
+        const low = mixNum(1.32, mixNum(0.72, 0.12, smoothstep(0.35, 1.0, u)), smoothstep(0.02, 0.30, u));
+        const high = mixNum(1.05, -0.10, smoothstep(0.02, 0.34, u));
+        const turn = mixNum(low, high, smoothstep(-0.55, 0.75, v)) + tuft.tilt + 0.26 * either() + 0.5 * stray * either();
+        const bend = 0.7 * tuft.bend + 0.5 * either();
         browStrokes.push({
-          sideIdx, u, vJitter,
-          rLen: 0.7 + rng() * 0.8,
-          width: mixNum(0.00008, 0.00019, rng()),
-          rTilt: (rng() + rng() - 1) * 0.42,
+          sideIdx, u, v,
+          length: 0.0092 * mixNum(0.62, 1, smoothstep(0, 0.25, u)) * (1 - 0.22 * smoothstep(0.62, 1, u)) * (0.66 + 0.40 * rng()) * young * (1 - 0.45 * stray),
+          width: mixNum(0.000055, 0.000110, rng()) * (0.6 + 0.4 * young) * (1 - 0.45 * stray),
+          // Which way each bit of it goes, along the line and across it: they bow over towards the line, some more than others
+          ways: Array.from({ length: BROW_SEGMENTS + 1 }, (_, s) => {
+            const t = s / BROW_SEGMENTS, angle = turn * (1 - 0.45 * t) + 0.22 * bend * (t - 0.3);
+            return [Math.cos(angle), Math.sin(angle), 0.10 - 0.22 * t, mixNum(1, 0.18, t ** 1.4)];
+          }),
           rand: rng(),
-          tipAO: mixNum(0.76, 1.0, Math.abs(vJitter) * 0.35 + rng() * 0.65),
+          tipAO: mixNum(0.76, 1.0, rng()),
         });
       }
     }
@@ -498,6 +517,8 @@ export function createHairSystem(argA, argB) {
     }
     const mesh = new THREE.Mesh(geom, browMat);
     mesh.name = 'eyebrows';
+    mesh.matrixAutoUpdate = false;
+    mesh.frustumCulled = false;
     mesh.castShadow = false;
     mesh.receiveShadow = false;
     mesh.renderOrder = 3;
@@ -506,59 +527,41 @@ export function createHairSystem(argA, argB) {
   }
   initBrows();
 
-  function updateBrows(origPos, origNorm, style, thickness, headMatrix, shape = [0, 0, 0], line = null, bind = null) {
+  function updateBrows(origPos, origNorm, style, thickness, headMatrix, shape = [0, 0, 0], line, bind, anew) {
     const browMesh = browMeshRef.mesh;
     if (!browMesh || browStrokes.length === 0) return;
     if (!browMesh.visible) return;
-    headQuat.setFromRotationMatrix(headMatrix);
-    upDir.copy(upVec).applyQuaternion(headQuat).normalize();
+    // They stand in the axes of the head, so that only a brow that moves on it has to be reckoned again
+    browMesh.matrix.copy(headMatrix);
+    browMesh.updateMatrixWorld(true);
+    toHead.copy(headMatrix).invert();
+    upDir.copy(upVec);
 
-    for (let i = 0; i < browVertsL.length; i++) {
-      const o3 = browVertsL[i] * 3;
-      browPtsL[i].set(origPos[o3], origPos[o3 + 1], origPos[o3 + 2]);
-      browNormsL[i].set(origNorm[o3], origNorm[o3 + 1], origNorm[o3 + 2]).normalize();
+    if (browBound.line !== line) {
+      browBound.line = line;
+      browBound.at = [1, -1].map((side) => browPtsL.map((_, i, { length }) => {
+        const f = (i / (length - 1)) * (line.length - 1), k = Math.min(line.length - 2, Math.floor(f));
+        const [x, y] = [0, 1].map((q) => 0.001 * mixNum(line[k][q], line[k + 1][q], f - k));
+        return bind(side * x, y);
+      }));
     }
-    for (let i = 0; i < browVertsR.length; i++) {
-      const o3 = browVertsR[i] * 3;
-      browPtsR[i].set(origPos[o3], origPos[o3 + 1], origPos[o3 + 2]);
-      browNormsR[i].set(origNorm[o3], origNorm[o3 + 1], origNorm[o3 + 2]).normalize();
-    }
-
-    const smoothBrowArc = (pts) => {
-      const n = pts.length;
-      if (n < 3) return;
-      for (let iter = 0; iter < 4; iter++) {
-        for (let i = 1; i < n - 1; i++) {
-          pts[i].set(
-            0.25 * pts[i - 1].x + 0.5 * pts[i].x + 0.25 * pts[i + 1].x,
-            0.25 * pts[i - 1].y + 0.5 * pts[i].y + 0.25 * pts[i + 1].y,
-            0.25 * pts[i - 1].z + 0.5 * pts[i].z + 0.25 * pts[i + 1].z
-          );
-        }
-      }
-    };
-    if (line) {
-      // A brow read from photos grows along its own line on the skin
-      for (const [pts, norms, side] of [[browPtsL, browNormsL, 1], [browPtsR, browNormsR, -1]]) {
-        pts.forEach((p, i) => {
-          const f = (i / (pts.length - 1)) * (line.length - 1);
-          const k = Math.min(line.length - 2, Math.floor(f));
-          const [x, y] = [0, 1].map((q) => 0.001 * mixNum(line[k][q], line[k + 1][q], f - k));
-          const at = bind(side * x, y);
-          if (!at) return;
-          p.set(0, 0, 0);
-          norms[i].set(0, 0, 0);
-          at.verts.forEach((v, j) => {
-            p.addScaledVector(tmpA.fromArray(origPos, v * 3), at.weights[j]);
-            norms[i].addScaledVector(tmpA.fromArray(origNorm, v * 3), at.weights[j]);
-          });
-          norms[i].normalize();
+    for (const [pts, norms, bound] of [[browPtsL, browNormsL, browBound.at[0]], [browPtsR, browNormsR, browBound.at[1]]]) {
+      bound.forEach((at, i) => {
+        if (!at) return;
+        pts[i].set(0, 0, 0);
+        norms[i].set(0, 0, 0);
+        at.verts.forEach((v, j) => {
+          pts[i].addScaledVector(tmpA.fromArray(origPos, v * 3), at.weights[j]);
+          norms[i].addScaledVector(tmpA.fromArray(origNorm, v * 3), at.weights[j]);
         });
-      }
-    } else {
-      smoothBrowArc(browPtsL);
-      smoothBrowArc(browPtsR);
+        pts[i].applyMatrix4(toHead);
+        norms[i].transformDirection(toHead);
+      });
     }
+    const knots = [...browPtsL, ...browPtsR], ways = [...browNormsL, ...browNormsR];
+    if (!anew && knots.every((p, i) => p.distanceTo(browBound.knots[i]) < 0.00006 && ways[i].distanceTo(browBound.ways[i]) < 0.01)) return;
+    browBound.knots = knots.map((p) => p.clone());
+    browBound.ways = ways.map((n) => n.clone());
     // Height of the hair against the head model at the inner, middle and outer brow, in mm
     for (const [pts, norms] of [[browPtsL, browNormsL], [browPtsR, browNormsR]]) {
       pts.forEach((p, i) => {
@@ -587,44 +590,30 @@ export function createHairSystem(argA, argB) {
       const u = st.u;
       sampleSplinePolyline(pts, norms, u, pRoot, nRoot, arcTan);
 
-      const bandEnv = smoothstep(0.0, 0.16, u) * (1.0 - smoothstep(0.46, 1.0, u) * 0.52);
-      const k = line ? Math.min(line.length - 2, Math.floor(u * (line.length - 1))) : 0;
-      const halfBand = thickMul * (line
-        ? 0.00085 * mixNum(line[k][2], line[k + 1][2], u * (line.length - 1) - k)
-        // Soft: full from a feathered start to the arch, then narrowing to a fine tail
-        : soft ? 0.0037 * mixNum(0.72, 1, smoothstep(0, 0.2, u)) * (1 - 0.60 * smoothstep(0.55, 1.0, u))
-        : 0.0036 * Math.max(0.42, bandEnv));
-      const archLift = style === 'arched' ? Math.sin(u * Math.PI) * 0.0034 * smoothstep(0.10, 0.88, u)
-        : soft ? 0.0017 * smoothstep(0.05, 0.60, u) + 0.0012 * smoothstep(0.72, 1.0, u) - 0.0008 * (1 - smoothstep(0, 0.35, u)) : 0.0;
+      const k = Math.min(line.length - 2, Math.floor(u * (line.length - 1)));
+      const halfBand = thickMul * 0.001 * mixNum(line[k][2], line[k + 1][2], u * (line.length - 1) - k);
+      const archLift = style === 'arched' ? Math.sin(u * Math.PI) * 0.0034 * smoothstep(0.10, 0.88, u) : 0.0;
 
       tmpA.crossVectors(nRoot, arcTan);
       if (tmpA.lengthSq() < 1e-6) tmpA.copy(upDir); else tmpA.normalize();
       if (tmpA.dot(upDir) < 0) tmpA.negate();
 
-      pRoot.addScaledVector(nRoot, 0.00085);
-      pRoot.addScaledVector(tmpA, st.vJitter * halfBand);
+      pRoot.addScaledVector(nRoot, 0.0003);
+      pRoot.addScaledVector(tmpA, st.v * halfBand);
       pRoot.addScaledVector(upDir, archLift);
 
-      const innerHead = 1.0 - smoothstep(0.0, 0.24, u);
-      const lowerEdge = clamp(-st.vJitter, 0.0, 1.0);
-      const upperEdge = clamp(st.vJitter, 0.0, 1.0);
-      const upWeight = innerHead * 0.92 + (1.0 - innerHead) * (lowerEdge * 0.44 - upperEdge * 0.36 - smoothstep(0.55, 1.0, u) * 0.12) + st.rTilt;
-      const outWeight = mixNum(0.32, 1.0, smoothstep(0.0, 0.28, u));
-      flowDir.copy(arcTan).multiplyScalar(outWeight).addScaledVector(tmpA, upWeight).normalize();
-
-      const strokeLen = 0.0066 * mixNum(0.68, 1.0, smoothstep(0.0, 0.22, u)) * (1.0 - smoothstep(0.62, 1.0, u) * 0.28) * st.rLen * (style === 'thick' ? 1.16 : 1.0);
+      const step = (st.length * (style === 'thick' ? 1.16 : 1)) / BROW_SEGMENTS;
+      // The first hairs of a soft brow are sparse and fine, so it has no blunt inner edge
+      const start = soft ? mixNum(st.rand < 0.45 ? 0 : 0.45, 1, smoothstep(0, 0.17, u + (st.rand - 0.5) * 0.05)) : 1;
       const vBase = c * BROW_VERTS;
-
+      pCur.copy(pRoot);
       for (let s = 0; s <= BROW_SEGMENTS; s++) {
-        const t = s / BROW_SEGMENTS;
-        tangent.copy(flowDir).lerp(arcTan, t * mixNum(0.28, 0.56, smoothstep(0.0, 0.4, u))).normalize();
-        pCur.copy(pRoot).addScaledVector(tangent, t * strokeLen);
-        pCur.addScaledVector(nRoot, Math.sin(t * Math.PI) * 0.00028);
+        const [along, across, off, thin] = st.ways[s];
+        tangent.copy(arcTan).multiplyScalar(along).addScaledVector(tmpA, across).addScaledVector(nRoot, off).normalize();
+        if (s > 0) pCur.addScaledVector(tangent, step);
         side.crossVectors(tangent, nRoot);
         if (side.lengthSq() < 1e-6) side.copy(upDir); else side.normalize();
-        // The first hairs of a soft brow are sparse and fine, so it has no blunt inner edge
-        const start = soft ? mixNum(st.rand < 0.45 ? 0 : 0.45, 1, smoothstep(0, 0.17, u + (st.rand - 0.5) * 0.05)) : 1;
-        const fullW = start * st.width * mixNum(0.95, 0.20, Math.pow(t, 0.9));
+        const fullW = start * st.width * thin;
         writeVertexPair(posArr, ctrArr, normArr, tanArr, widArr, vBase + s * 2, pCur, side, fullW * 0.5, fullW, nRoot, tangent);
       }
     }
@@ -633,7 +622,6 @@ export function createHairSystem(argA, argB) {
     geom.attributes.normal.needsUpdate = true;
     geom.attributes.aTangent.needsUpdate = true;
     geom.attributes.aWidth.needsUpdate = true;
-    geom.computeBoundingSphere();
   }
 
   // ---------------------------------------------------------------------------
@@ -668,10 +656,10 @@ export function createHairSystem(argA, argB) {
           lean: (along(T.middle) - s) * (stray ? -0.6 : T.gather) * (upper ? 1 : 0.8),
           row: (upper ? 2.5 : 1.9) * rng() - 1,  // they stand in two or three uneven rows
           sweep: 0.12 * T.sweep + (upper ? 0.09 : 0.16) * either() + 0.40 * stray * either(),
-          bow: (upper ? 0.16 : 0.26) * either(),      // bent sideways
+          bow: (upper ? 0.16 : 0.42) * either(),      // bent sideways
           curl: (1 + 0.22 * T.curl + 0.28 * either()) * (0.55 + 0.45 * young),
           start: 0.15 * T.start + (upper ? 0.20 : 0.14) * either() + 0.10 * stray * either(),
-          width: (upper ? 0.000150 : 0.000085) * thick,
+          width: (upper ? 0.000180 : 0.000072) * thick,
           rand: rng(), tipAO: mixNum(0.88, 1.0, rng()),
         });
       }
@@ -714,7 +702,7 @@ export function createHairSystem(argA, argB) {
       lashU.fromArray(a.u).lerp(tmpA.fromArray(b.u), f).applyQuaternion(headQuat).normalize();
 
       const mid = Math.sin(Math.PI * ls.s), outer = smoothstep(0.42, 0.78, ls.s);
-      const long = length * ls.long * (ls.upper ? 1 : 0.45 + 0.55 * smoothstep(0.2, 0.45, ls.s)) * (ls.upper ? 0.0046 + 0.0036 * mid + 0.0024 * ls.s : 0.0036 + 0.0026 * mid + 0.0016 * ls.s);
+      const long = length * ls.long * (ls.upper ? 1 : 0.45 + 0.55 * smoothstep(0.2, 0.45, ls.s)) * (ls.upper ? 0.0046 + 0.0036 * mid + 0.0024 * ls.s : 0.0046 + 0.0032 * mid + 0.0024 * ls.s);
       const step = long / LASH_SEGMENTS;
       const sweep = mixNum(-0.42, 0.62, ls.s) - (ls.upper ? 0.16 * outer * (1 - smoothstep(0.80, 0.95, ls.s)) : 0) + ls.sweep * (1 + 0.8 * outer);
       for (let s = 0; s <= LASH_SEGMENTS; s++) {
@@ -888,7 +876,7 @@ export function createHairSystem(argA, argB) {
     const browKeyChanged = nextBrowKey !== currentBrowKey;
 
     if (meshDeformed || browKeyChanged) {
-      updateBrows(origPos, origNorm, browStyle, browThickness, headMatrix, browShape, browLine, gnmModel.bindSkinPoint);
+      updateBrows(origPos, origNorm, browStyle, browThickness, headMatrix, browShape, browLine ?? usualBrow(browStyle), gnmModel.bindSkinPoint, browKeyChanged);
       currentBrowKey = nextBrowKey;
     }
     const lashLength = clamp(hairState?.lashLength ?? 1, 0.2, 1.5);

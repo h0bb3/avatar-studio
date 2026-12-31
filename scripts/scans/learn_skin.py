@@ -146,6 +146,13 @@ def spread(x, known):
     return out + far * (1 - np.clip(lead, 0, 1))[..., None]
 
 
+def without_tail(v, P, px, reach=(.0088, .0040)):
+    """Lashes and the end of the fold left a dark tail beyond the outer corner of the eye. Both are drawn as they are, so the skin gets the colour round it."""
+    d = np.hypot((np.abs(P[..., 0]) - .0496) / reach[0], (P[..., 1] - .3015) / reach[1]) + 9 * (P[..., 2] < .02)
+    far = spread(v, px & (d > 1.15)); w = .8 * np.clip((1.3 - d) / .8, 0, 1)[..., None]
+    return v + (far - v) * (w * w * (3 - 2 * w))
+
+
 def main():
     OUT.mkdir(exist_ok=True)
     Z, P, cover = zones()
@@ -225,7 +232,7 @@ def main():
     maps = np.stack([calm(m) for m in maps]).astype(np.float32)
     np.savez(ava.CACHE / 'skin_model.npz', mean=np.float32(mu), maps=np.float32(maps), px=px, controls=keys, tm=tm, ts=ts, attributes=T, ids=ids[train])
     shine = shine_map([data[i] for i in ids[train]], px); np.save(ava.CACHE / 'shine.npy', shine)
-    export(mu, maps, px, keys, T, shine, Z)
+    export(mu, maps, px, keys, T, shine, Z, zones()[1])
 
     show = lambda v: (bake.srgb(np.exp(img(v, -9)))[70:440, 60:452] * 255).astype(np.uint8)
     sheet = np.concatenate([np.concatenate([show(mu + s * c)[90:300:2, 80:312:2] for s in (-2.5, -1.2, 0, 1.2, 2.5)], 1) for c in C])
@@ -252,7 +259,7 @@ def lip_red(v, Z):
     return v + more[..., None] * np.float32([.5, -.5, -.2])
 
 
-def export(mu, maps, px, keys, T, shine, Z):
+def export(mu, maps, px, keys, T, shine, Z, P):
     """The browser's copy: the mean as a picture and one sheet with a map per control and per variation."""
     import back
     dst = ava.ROOT / 'public' / 'assets' / 'skin'; dst.mkdir(parents=True, exist_ok=True)
@@ -263,7 +270,9 @@ def export(mu, maps, px, keys, T, shine, Z):
     # takes the tone of the face whatever the settings. The cheeks are redder than a scalp
     face = lambda v: np.median(v[Z['cheek']], 0) * .2 + np.median(v[Z['forehead']], 0) * .8
     whole = lambda v, rest: back.gutter(back.carry(v, rest))
-    v = spread(lip_red(unmask(mu, px), Z), px)
+    v = without_tail(spread(lip_red(unmask(mu, px), Z), px), P, px)
+    # Where the photos are lighter or darker than the rig drawn from the same camera (twins.py)
+    v += np.load(ava.CACHE / 'photo_fix.npy')
     # Without loss, or the two sides of the seam come out up to 3.5 % apart; it costs 30 kB
     save(bake.srgb(np.exp(whole(v, lambda V: face(v) + back.smooth(.24, .32, V[:, 1:2]) * np.array(SCALP)))), 'mean.webp', 100)
     sheet = np.zeros((rows * S, cols * S, 3), np.float32) + .5; scales = []
@@ -290,6 +299,6 @@ def unmask(v, px):
 if __name__ == '__main__':
     if '--export' in sys.argv:
         z = np.load(ava.CACHE / 'skin_model.npz'); px = z['px']
-        export(z['mean'], z['maps'], px, [str(k) for k in z['controls']], z['attributes'], np.load(ava.CACHE / 'shine.npy'), {k: v & px for k, v in zones()[0].items()})
+        export(z['mean'], z['maps'], px, [str(k) for k in z['controls']], z['attributes'], np.load(ava.CACHE / 'shine.npy'), {k: v & px for k, v in zones()[0].items()}, zones()[1])
     else:
         main()

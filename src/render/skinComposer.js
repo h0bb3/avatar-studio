@@ -148,8 +148,8 @@ const GRAIN_FRAG = /* glsl */ `
     vec3 g = vec3(texture2D(uGrain, vec2(at.x, (2.0 + y) / 3.0)).r, texture2D(uGrain, vec2(at.x, (1.0 + y) / 3.0)).r, texture2D(uGrain, vec2(at.x, y / 3.0)).r) - 0.5;
     // Uncorrelated grain adds in energy: keep the contrast while blending
     float p = clamp(uPores, 0.0, 1.0);
-    // As uneven as the median of the scanned people at 0.35; half of this looks like wax
-    return (g.r * (1.0 - p) + g.g * p) / sqrt((1.0 - p) * (1.0 - p) + p * p) * (0.95 + 1.15 * uPores) + g.b * ${GRAIN_LINES.toFixed(2)};
+    // As uneven as on the photos it comes from
+    return (g.r * (1.0 - p) + g.g * p) / sqrt((1.0 - p) * (1.0 - p) + p * p) * (1.05 + 0.55 * uPores) + g.b * ${GRAIN_LINES.toFixed(2)};
   }
 
   void main() {

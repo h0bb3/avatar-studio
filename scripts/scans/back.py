@@ -236,59 +236,9 @@ def sew(layers, radius=.017, seed=5):
     return {n: full[..., a:b] if layers[n][0].ndim == 3 else full[..., a] for n, a, b in zip(names, at, at[1:])}
 
 
-def streaks(v):
-    """How far grain is from looking the same in all directions and all over: pores do, smeared photos and hairs do not."""
-    v = v - blur(v, 4); gy, gx = np.gradient(v); s = v.shape[0] / 12
-    a, b, c = (blur(q, s) for q in (gx * gx, gx * gy, gy * gy)); e = a + c + 1e-12
-    y, x = np.mgrid[:v.shape[0], :v.shape[0]] - v.shape[0] / 2; r = np.hypot(x, y) < v.shape[0] * .4
-    return np.percentile(np.sqrt((a - c) ** 2 + 4 * b * b)[r] / e[r], 80) + e[r].std() / e[r].mean() + .05 * np.percentile(np.abs(v[r]), 99.9) / v[r].std()
-
-
-def tile(maps, across, size, radius=.008, seed=3):
-    """A square of skin, `across` metres wide, that goes on into itself on all sides: {name: map} -> (size, size, layers).
-    From the pieces of the maps where the grain is the least drawn out, turned every way and all as strong."""
-    rng = np.random.default_rng(seed); step = across / size; out = []
-    source, disc = pieces({k: (v, True) for k, v in maps.items()}, radius, rng, (300, 0), step, .00005); m = len(disc) // 2
-    dy, dx = np.mgrid[-m:m + 1, -m:m + 1]
-    for c in range(len(maps)):
-        best = sorted((s[1:] for s in source), key=lambda s: streaks(s[0][..., c]))[:30]
-        print(list(maps)[c], 'drawn out: used up to', round(float(streaks(best[-1][0][..., c])), 2), 'of', round(float(max(streaks(s[1][..., c]) for s in source)), 2))
-        usual = np.median([v[..., c][disc < 1].std() for _, v, _ in source]) / .75      # as strong as in the face (`pieces` calms it)
-        acc, sq = np.zeros((2, size, size), np.float32)
-        n = int(np.ceil(across / (.55 * radius)))
-        for gy, gx in np.ndindex(n, n):
-            v, hold = best[rng.integers(len(best))]; v = v[..., c] * usual / v[..., c][disc < 1].std()
-            ragged = cv2.resize(rng.normal(size=(7, 7)).astype(np.float32), disc.shape, interpolation=cv2.INTER_CUBIC)
-            win = np.clip(1 - disc, 0, 1) * np.exp(.5 * ragged) * hold
-            turn, flip = rng.uniform(0, 2 * np.pi), rng.choice([-1, 1]); cs, sn = np.cos(turn), np.sin(turn)
-            at = np.stack([sn * dx + cs * dy + m, flip * (cs * dx - sn * dy) + m])
-            w = map_coordinates(win, at, order=1).astype(np.float32) ** 4
-            r, k = (((np.array([gy, gx]) + rng.uniform(-.3, .3, 2)) * size / n)).astype(int)
-            to = np.ix_((r + dy[:, 0]) % size, (k + dx[0]) % size)
-            acc[to] += w * map_coordinates(v, at, order=3); sq[to] += w * w
-        out.append(alike(acc / np.sqrt(np.maximum(sq, 1e-12)), rng))
-    return np.stack(out, -1)
-
-
-def alike(x, rng, rounds=12):
-    """Noise made into grain like x (Heeger & Bergen 1995): at every scale the same spread of dark and light, but no
-    direction and nothing of the skin it came from."""
-    f = np.hypot(np.fft.fftfreq(len(x))[:, None], np.fft.fftfreq(len(x))[None])
-    edges = [0, .008, .016, .032, .064, .128, 1]
-    bands = [(f >= a) & (f < b) for a, b in zip(edges, edges[1:])]
-    def match(v, like):
-        out = np.empty(v.size, np.float32); out[np.argsort(v, axis=None)] = np.sort(like, axis=None); return out.reshape(v.shape)
-    F = np.fft.fft2(x); want = [np.fft.ifft2(F * b).real for b in bands]
-    y = rng.normal(size=x.shape)
-    for _ in range(rounds):
-        y = match(y, x); G = np.fft.fft2(y)
-        y = sum(match(np.fft.ifft2(G * b).real, w) for b, w in zip(bands, want))
-    return y.astype(np.float32)
-
-
 def lines(across, size, seed=4):
     """The net of fine lines that skin is parted into, finer than any scan shows: furrows between cells about half a
-    millimetre wide, here deeper, there gone. Goes on into itself like `tile`."""
+    millimetre wide, here deeper, there gone. Goes on into itself on all sides."""
     rng = np.random.default_rng(seed); out = np.zeros((size, size), np.float32)
     y, x = (np.mgrid[:size, :size] + .5) * across / size
     waves = lambda n, lo: sum(rng.normal() * np.cos(2 * np.pi * (rng.integers(-lo, lo + 1) * x + rng.integers(-lo, lo + 1) * y) / across + rng.uniform(0, 7)) for _ in range(n)) / np.sqrt(n / 2)

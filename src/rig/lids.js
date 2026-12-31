@@ -51,6 +51,12 @@ const CORNERS = [
   { row: 0, shift: [-2.8, -1.4, 3.0], leaves: null, upper: [0.58, (q) => 1 - q ** 1.15], lower: [0.46, (q) => 1 - q ** 2.1] },
 ];
 
+// The shade of the fold along the skin of the lid: just under its lip, on the hanging skin (-1 before it), and on that skin under a heavy brow
+const along = Array.from({ length: SKIN }, (_, n) => ((n + 1) / SKIN) * (POLYGON - 1));
+const UNDER = along.map((q) => 0.4 * smoothstep(q, 1.35, 1.9));
+const HANGS = along.map((q) => (q < 5 ? -1 : 1 - smoothstep(q, 5.5, 8.9)));
+const ROOFED = along.map((q) => 1 - 0.55 * smoothstep(q, 5.5, 8.5));
+
 /** The same number between -0.5 and 0.5 every time for the same place on the ring. */
 const chance = (c, r, side) => { const x = Math.sin(c * 12.9898 + r * 78.233 + side * 37.7) * 43758.5453; return x - Math.floor(x) - 0.5; };
 
@@ -59,10 +65,10 @@ function foldShape(v) {
   const at = (low, mid, high) => (v < 0 ? lerp(mid, low, -v) : lerp(mid, high, v));
   return {
     amount: smoothstep(v, -0.95, -0.45),            // 0: the skin runs smoothly down to the lashes
-    shows: v < -0.5 ? 1.0 : v < 0 ? lerp(1.0, 2.4, (v + 0.5) * 2) : lerp(2.4, 4.6, v),
-    nose: at(0.15, 0.62, 0.8),                      // how much of that is left towards the nose
-    over: at(0.7, 0.9, 1.2),                        // mm the fold hangs over the crease
-    full: at(0.8, 1.35, 0.9),                       // mm the fold stands out from the lid
+    shows: v < -0.5 ? 1.0 : v < 0 ? lerp(1.0, 3.6, (v + 0.5) * 2) : lerp(3.6, 4.7, v),
+    nose: at(0.15, 0.85, 0.9),                      // how much of that is left towards the nose
+    over: at(0.7, 0.6, 0.8),                        // mm the fold hangs over the crease
+    full: at(0.8, 0.85, 0.8),                       // mm the fold stands out from the lid
     deep: at(0.3, 0.45, 0.7),                        // mm the crease goes in
     hollow: Math.max(0, v) * 1.3,                   // mm the skin above sinks in under the brow
     puffy: smoothstep(-v, 0.2, 1) * 0.9,            // mm the skin of a lid without a fold is rounder
@@ -93,7 +99,7 @@ export function createLids(buffer, { basePos, renderToOrig, indices, eyes }) {
     const side = Math.sin(Math.min(1, s) * Math.PI);
     const thick = lerp(lerp(THICK.nose, THICK.temple, s), upper ? THICK.upper : THICK.lower, Math.pow(side, 0.6));
     // The fold begins beside the nose, runs along the lid and fades out beyond the outer corner
-    const fold = upper ? smoothstep(s, 0.05, 0.24) * (1 - smoothstep(s, 0.76, 1)) : 0;
+    const fold = upper ? smoothstep(s, 0.02, 0.18) * (1 - smoothstep(s, 0.76, 1)) : 0;
     const height = upper ? 0.80 + 0.20 * side + 0.45 * smoothstep(s, 0.8, 1) : 1.25;
     const mid = smoothstep(side, 0.15, 0.85);
     const joins = lerp(s < 0.5 ? 10.2 : 7.4, upper ? 9 : 4.6, mid);
@@ -225,6 +231,7 @@ export function createLids(buffer, { basePos, renderToOrig, indices, eyes }) {
   const pa = new Float32Array(LID_ROWS), ph = new Float32Array(LID_ROWS);
   const qa = new Float32Array(POLYGON), qh = new Float32Array(POLYGON);
   const roll = new Float32Array(COLS);
+  let creased = 0;     // of the last profile: how many mm of the lid show below the crease
   let roofed = 0;      // of the last profile: how far a heavy brow lies over the skin after its fold (0 to 1)
 
   /**
@@ -260,14 +267,16 @@ export function createLids(buffer, { basePos, renderToOrig, indices, eyes }) {
     // With the fold: the lid's own skin up to the crease, back under the hanging skin, and out over its lip
     const amount = fold.amount * k.fold * (1 - 0.7 * smoothstep(closed, 0.55, 1));
     roofed = 0;
+    creased = fold.shows * k.height * lerp(fold.nose, 1, smoothstep(k.s, 0.02, 0.50));
     if (amount > 0) {
       const open = 1 - 0.85 * closed;
       const deep = fold.deep * (1 - 0.6 * closed);
       // How much of the lid shows. Near the brow it gives way softly
       const y0 = a0 * C + h0 * S, yj = aj * C + hj * S, zj = hj * C - aj * S;
-      const want = Math.max(0.6, fold.shows * k.height * lerp(fold.nose, 1, smoothstep(k.s, 0.02, 0.50)) + restless);
+      const want = Math.max(0.6, creased + restless);
       const room = Math.max(1.1, yj - y0 - 0.7), shows = (want * room) / (want ** 4 + room ** 4) ** 0.25;
       const aC = a0 + shows;
+      creased = lerp(creased, shows, amount);
       // The skin above stands out from the lid. Under a heavy brow it hangs down from it, instead of running in under it
       const hangs = C * (zj - 0.7 * Math.max(0, yj - y0 - shows) + aC * S + (h0 * S * S) / C) - h0;
       const least = fold.full * (0.35 + 0.65 * open), full = (least + hangs * open + Math.hypot(least - hangs * open, 0.9)) / 2, aK = aC + 0.45 * open;
@@ -463,12 +472,17 @@ export function createLids(buffer, { basePos, renderToOrig, indices, eyes }) {
           for (let x = 0; x < 3; x++) out[i + x] = lerp(places[(c * BASE + a) * 3 + x], places[(c * BASE + a + 1) * 3 + x], t - a);
         }
         // The skin between the roots of the upper lashes is dark, by the hairs in it and beside it
-        if (k.upper) for (let n = 0; n < TURN; n++) paint[(base + c * LID_ROWS + FIRST_SKIN - TURN + n) * 3 + 2] = 0.8 * smoothstep(k.s, 0.08, 0.35);
+        if (k.upper) for (let n = 0; n < TURN; n++) paint[(base + c * LID_ROWS + FIRST_SKIN - TURN + n) * 3 + 2] = 0.72 * smoothstep(k.s, 0.08, 0.35);
+        // Under the lip of the fold it is dark, and the lid below it is in its shade. Beyond both ends of the hanging skin
+        // its line goes on as a fine crease, on photos from the red corner to a few millimetres past the outer one
+        const dim = 1 - 0.65 * closed, faint = 1 - 0.45 * smoothstep(closed, 0.05, 0.6), end = smoothstep(k.s, 0.78, 0.92);
+        const line = k.upper ? lerp(0.85, 0.60, end) * fold.amount * (1 - k.fold) * smoothstep(k.s, 0.02, 0.10) * (1 - smoothstep(k.s, 0.93, 1)) : 0;
+        const wide = lerp(0.42, 0.95, end), further = 2.4 * smoothstep(k.s, 0.84, 1);
         for (let n = 0; n < SKIN; n++) {
-          // Under the lip of the fold it is dark, and the lid below it is in its shade
-          const q = ((n + 1) / SKIN) * (POLYGON - 1);
-          const shade = q < 5 ? 0.35 * smoothstep(q, 0.2, 2.6) + 0.65 * smoothstep(q, 1.8, 4.4) : lerp(1 - smoothstep(q, 5.5, 10), 1 - 0.55 * smoothstep(q, 5.5, 8.5), roofed);
-          paint[(base + c * LID_ROWS + FIRST_SKIN + n) * 3 + 2] = amount * shade * (1 - 0.65 * closed);
+          const below = creased - pa[FIRST_SKIN + n] + pa[FIRST_SKIN - 1];      // mm to the crease
+          const shade = amount <= 0 ? 0 : HANGS[n] < 0 ? (0.6 * (1 - smoothstep(below, 0.2, 3.2)) + UNDER[n]) * faint : lerp(HANGS[n], ROOFED[n], roofed);
+          const crease = line > 0 ? line * Math.exp(-(((below + further) / wide) ** 2)) : 0;
+          paint[(base + c * LID_ROWS + FIRST_SKIN + n) * 3 + 2] = Math.max(amount * shade, crease) * dim;
         }
         // Under a heavy brow all of the skin out to the head's own is shaded so, or its rim is a dark line
         for (let n = 1; n <= OUTER; n++) paint[(base + c * LID_ROWS + LID_ROWS - OUTER + n - 1) * 3 + 2] = amount * roofed * 0.45 * (1 - smoothstep(n / OUTER, 0, 1)) * (1 - 0.65 * closed);

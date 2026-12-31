@@ -60,7 +60,7 @@ export function createEyeInnerMaterial(textures = {}, side = 'left') {
     envMapIntensity: 0.38,
   });
 
-  material.customProgramCacheKey = () => `avatar-studio-eye-inner-v10-${side}`;
+  material.customProgramCacheKey = () => `avatar-studio-eye-inner-v11-${side}`;
 
   material.onBeforeCompile = (shader) => {
     Object.assign(shader.uniforms, uniforms);
@@ -264,8 +264,11 @@ export function createEyeInnerMaterial(textures = {}, side = 'left') {
           reflectedLight.directDiffuse += min(uEyeColor * uKeyLightColor * caustic * lift * 0.07, uEyeColor * 0.15);
           // The wet film above mirrors the lamps; the white itself is dull, and the corners see lids instead of the room
           reflectedLight.directSpecular *= 0.30 * lidShade;
-          reflectedLight.indirectSpecular *= 0.6 * lidShade * lidShade;
-          reflectedLight.indirectDiffuse += diffuseColor.rgb * vec3(0.40, 0.33, 0.30) * (1.0 - lidShade) * (1.0 - irisMask);
+          reflectedLight.indirectSpecular *= 0.6 * lidShade * lidShade * (1.0 - 0.92 * irisMask);       // the iris lies behind the clear front, which does the mirroring
+          // The eye lies back between the lids and sees half of the room: on photos in even light the white is about as
+          // bright as the cheek
+          reflectedLight.indirectDiffuse *= mix(vec3(0.84, 0.81, 0.76), vec3(0.62), irisMask);
+          reflectedLight.indirectDiffuse += diffuseColor.rgb * vec3(0.27, 0.235, 0.215) * (1.0 - lidShade) * (1.0 - irisMask);
           // Suppress inner iris specular sheet so cornea catchlights stay crisp over deep iris color
           reflectedLight.directSpecular *= mix(1.0, 0.28, irisRing);
         }
@@ -336,7 +339,7 @@ export function createEyeOuterMaterial(upperLid) {
     envMapIntensity: 0.75,
   });
 
-  material.customProgramCacheKey = () => 'avatar-studio-eye-outer-v9';
+  material.customProgramCacheKey = () => 'avatar-studio-eye-outer-v10';
 
   material.onBeforeCompile = (shader) => {
     Object.assign(shader.uniforms, upperLid);
@@ -399,7 +402,7 @@ export function createEyeOuterMaterial(upperLid) {
         float fres = pow(1.0 - ndv, 5.0);
         float peak = max(outgoingLight.r, max(outgoingLight.g, outgoingLight.b));
         // The room is a faint veil, the lamps are clear
-        vec3 mirrored = outgoingLight * mix(0.22, 1.0, smoothstep(0.08, 0.45, peak));
+        vec3 mirrored = outgoingLight * mix(0.08, 1.0, smoothstep(0.08, 0.45, peak));
         // In the corners the lids stand between the eye and the room
         mirrored *= 1.0 - 0.92 * smoothstep(0.30, 0.62, 1.0 - ndv);
         // Hardly dark at all: a stronger rim turned the white of the eye charcoal towards the corners

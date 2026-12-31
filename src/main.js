@@ -13,6 +13,7 @@ import { createSkinComposer, skinSettings, faceColor } from './render/skinCompos
 import { personalExpression } from './anim/personal.js';
 import {
   createHairSystem,
+  usualBrow,
   HAIR_STYLES,
   HAIR_COLORS,
   BROW_STYLES,
@@ -505,7 +506,7 @@ async function init() {
 
   // Build sculpted hair-card + brow/lash/beard system (82% -> 94%)
   setProgress(86, 'Loading sculpted hair, brows, lashes & beard…');
-  hairSystem = createHairSystem(textures, gnmModel);
+  hairSystem = createHairSystem();
   if (hairSystem?.group) {
     studioScene.scene.add(hairSystem.group);
   }
@@ -640,9 +641,9 @@ async function init() {
       cardBeard: isCardBeard,
       // The painted brow of the head model has a fixed place, so a brow with its own line goes without
       // The painted brow has the natural shape
-      browTint: hs.browLine ? 0 : state.appearance.browTint ?? (hs.browStyle === 'soft' ? 0.18 : 0.52),
+      browTint: hs.browLine || hs.browStyle !== 'soft' ? 0 : state.appearance.browTint ?? 0.18,
       browShape: hs.browShape,
-      browLine: hs.browLine?.map((knot) => knot.map((v) => v * 0.001)) ?? gnmModel.getUsualBrowLine(),
+      browLine: (hs.browLine ?? usualBrow(hs.browStyle)).map((knot) => knot.map((v) => v * 0.001)),
       browThickness: Math.min(1.6, hs.browThickness ?? 1) * ({ thick: 1.38, thin: 0.58 }[hs.browStyle] ?? 1),
       stubbleColor: isCardBeard
         ? (hs.beardColor || hs.color || state.appearance.stubbleColor)
