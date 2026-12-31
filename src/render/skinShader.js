@@ -519,12 +519,14 @@ export function createSkinMaterial(textures = {}, opts = {}) {
         // The learned map is dark with lashes near the eyes: the lids take the tone of the skin further out, a little redder
         if (vLidSkin.z > 0.001) {
           vec3 here = pow(textureLod(uSkinMap, vSkinUv, 2.0).rgb, vec3(2.2)), there = pow(textureLod(uSkinMap, vLidSkin.xy, 4.0).rgb, vec3(2.2));
+          baseCol *= pow(here / max(baseCol, vec3(0.004)), vec3(0.6 * vLidSkin.z));      // what is painted there was a scan's lid, and blotches
           baseCol *= mix(vec3(1.0), there / max(here, vec3(0.004)) * mix(vec3(0.88, 0.84, 0.84), vec3(1.10, 1.09, 1.07), max(-vLid.z, 0.0)), 0.90 * vLidSkin.z);
         }
 
         // Pores are darker than the skin between them, and more red
         skinGrain = grainAt();
-        baseCol *= exp(vec3(0.77, 1.07, 1.37) * skinGrain.w);
+        // (the skin of the lids is thin and finer: there they are blotches)
+        baseCol *= exp(vec3(0.77, 1.07, 1.37) * skinGrain.w * (1.0 - 0.6 * vLidSkin.z));
         vec3 toX = dFdx(vSkinRestPos), toY = dFdy(vSkinRestPos);
         lidLine = vec3(lidLines(vSkinRestPos), 0.0, 0.0);
         if (lidLine.x > 0.0) {
@@ -833,8 +835,8 @@ export function createSkinMaterial(textures = {}, opts = {}) {
           // (below nothing it says how far the lid is shut: then it is a dome out in the light)
           float lidShade = max(vLid.z, 0.0), lidShut = max(-vLid.z, 0.0);
           vec3 foldShade = mix(vec3(1.0), vec3(0.21, 0.12, 0.09), lidShade);
-          // The lamps throw shadows of their own on the lid: of their light only the crease itself is without
-          reflectedLight.directDiffuse *= lipShade * mix(vec3(1.0), vec3(0.21, 0.12, 0.09), 0.7 * smoothstep(0.45, 1.0, lidShade));
+          // (a little less of the lamps' light, which throws shadows of its own)
+          reflectedLight.directDiffuse *= lipShade * mix(vec3(1.0), vec3(0.21, 0.12, 0.09), 0.75 * lidShade);
           reflectedLight.indirectDiffuse *= lipShade * foldShade;
           // The thin skin of the lids hardly shines
           lipShade *= (1.0 - 0.75 * vLidSkin.z * (1.0 - max(vLid.x, vLid.y))) * (1.0 - 0.8 * lidShade);

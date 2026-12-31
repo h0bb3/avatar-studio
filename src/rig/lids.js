@@ -53,7 +53,6 @@ const CORNERS = [
 
 // The shade of the fold along the skin of the lid: just under its lip, on the hanging skin (-1 before it), and on that skin under a heavy brow
 const along = Array.from({ length: SKIN }, (_, n) => ((n + 1) / SKIN) * (POLYGON - 1));
-const UNDER = along.map((q) => 0.4 * smoothstep(q, 1.35, 1.9));
 const HANGS = along.map((q) => (q < 5 ? -1 : 1 - smoothstep(q, 5.5, 8.9)));
 const ROOFED = along.map((q) => 1 - 0.55 * smoothstep(q, 5.5, 8.5));
 
@@ -484,9 +483,13 @@ export function createLids(buffer, { basePos, renderToOrig, indices, eyes }) {
         const dim = 1 - 0.65 * closed, faint = 1 - 0.45 * smoothstep(closed, 0.05, 0.6), end = smoothstep(k.s, 0.78, 0.92);
         const line = k.upper ? lerp(0.85, 0.45, end) * fold.amount * (1 - k.fold) * (1 - drawn) * smoothstep(k.s, 0.02, 0.10) * (1 - smoothstep(k.s, 0.93, 1)) : 0;
         const wide = lerp(0.42, 0.95, end), further = 2.4 * smoothstep(k.s, 0.84, 1);
+        // It goes softly over into the skin on both sides of the lip: measured on photos, twice as far above it as below
+        let brim = Infinity;
+        for (let n = 0; n < SKIN; n++) if (HANGS[n] >= 0) brim = Math.min(brim, pa[FIRST_SKIN + n]);
         for (let n = 0; n < SKIN; n++) {
           const below = creased - pa[FIRST_SKIN + n] + pa[FIRST_SKIN - 1];      // mm to the crease
-          const shade = amount <= 0 ? 0 : HANGS[n] < 0 ? Math.min(0.9, 0.75 * (1 - smoothstep(below, 0, 1.4)) + 0.22 * (1 - smoothstep(below, 0.6, 3.6)) + UNDER[n]) : lerp(HANGS[n], ROOFED[n], roofed);
+          const off = pa[FIRST_SKIN + n] - brim, dark = 0.72 * Math.exp(-(off > 0 ? (off / 0.85) ** 1.15 : (-off / 0.62) ** 1.2));
+          const shade = amount <= 0 ? 0 : HANGS[n] < 0 ? (off > 0 ? 0.9 : dark) : lerp(Math.max(HANGS[n], dark), ROOFED[n], roofed);
           const crease = line > 0 ? line * Math.exp(-(((below + further) / wide) ** 2)) : 0;
           paint[(base + c * LID_ROWS + FIRST_SKIN + n) * 3 + 2] = Math.max(amount * shade * faint, crease) * dim - dome * (1 - smoothstep(n, SKIN * 0.25, SKIN));
         }
