@@ -1976,6 +1976,12 @@ async function init() {
       renderFrameNow(0);
     },
     getEyeForwardVectors: () => gnmModel.getEyeForwardVectors?.(),
+    /** For the checks: the skin's triangles, and where their corners lie, face and have their grain. `inner`: wet or in the mouth. */
+    getSkin: () => {
+      const { index, attributes: a } = gnmModel.getSkinSurface();
+      const inner = Array.from({ length: a.position.count }, (_, i) => a.mouthSock.getX(i) > 0.05 || Math.max(a.aLid.getX(i), a.aLid.getY(i)) > 0.05);
+      return { index: index.array, position: a.position.array, normal: a.normal.array, grain: a.aGrain.array, inner };
+    },
     /**
      * For the checks: the edges of both eyes' lids from nose to temple, and the roots and tips of the lashes, in metres.
      * `above`: the skin above each point of the upper edge, row by row: how far up along the eyeball and how far out from it

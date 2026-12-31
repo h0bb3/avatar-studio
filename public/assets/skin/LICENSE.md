@@ -20,5 +20,5 @@ They may not be used commercially.
 ## Changes
 
 The scans of about 240 people were turned into statistics: an average head, 64 directions in which heads differ, an average skin colour and the
-ways it varies. The rig's expressions were corrected with what the movements of 244 of them have in common. Fine skin layers (pores, creases, stubble, uneven tone) are sewn from small patches of many people. Freckles and sun
+ways it varies. The rig's expressions were corrected with what the movements of 244 of them have in common. Fine skin layers (pores, creases, stubble, uneven tone) are sewn from small patches of many people; the pores are then evened out to a pattern without a place. Freckles and sun
 spots are drawn. No file holds the face of one person, and none of the people in the data is offered as an avatar.

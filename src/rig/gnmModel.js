@@ -4,6 +4,7 @@ import * as THREE from 'three';
 import { GLTFExporter } from 'three/examples/jsm/exporters/GLTFExporter.js';
 import { sparseMorphs } from './sparseMorphs.js';
 import { createTeeth } from './teeth.js';
+import { calmNormals, splitEdges } from './finer.js';
 import { BARE_ROWS, createLids, LID_ROWS } from './lids.js';
 import { createSkinMaterial, createBustPedestalMaterial } from '../render/skinShader.js';
 import { createEyeInnerMaterial, createEyeOuterMaterial, LID_REACH } from '../render/eyeShader.js';
@@ -368,25 +369,40 @@ export async function loadGnmModel(textures, onProgress) {
     }])),
   });
 
+  /** Which edges of the skin get a point in the middle: those that bend on the average head, finest in the face. */
+  function finerSkin(info, renderToOrig, first) {
+    const inMouth = new Uint8Array(numOrig), sock = readTypedSlice(meshBuf, info.attrs.mouthSock);
+    renderToOrig.forEach((o, i) => { if (sock[i] > 0.3) inMouth[o] = 1; });
+    const inFace = (o) => meanPos[o * 3 + 2] > 0.02 && meanPos[o * 3 + 1] > 0.19;
+    const skin = lidRing.index.subarray(0, lidRing.index.length - lidRing.own[0].length - lidRing.own[1].length);
+    const finer = splitEdges(skin, (v) => renderToOrig[v], meanPos, (a, b, bends) => !(inMouth[a] && inMouth[b]) && bends > (inFace(a) && inFace(b) ? 0.00004 : 0.00012), first);
+    const index = new Uint32Array(finer.index.length + lidRing.own[0].length * 2);
+    index.set(finer.index); index.set(lidRing.own[0], finer.index.length); index.set(lidRing.own[1], finer.index.length + lidRing.own[0].length);
+    return { ...finer, index };
+  }
+
   for (const name of partOrder) {
     const info = meta.parts[name];
     if (!info) continue;
     const renderToOrig = readTypedSlice(meshBuf, info.renderToOrig);
     const indices = readTypedSlice(meshBuf, info.indices);
     // The ring of the eyelids comes after the skin's own points and takes its values from the skin round it
-    const total = info.numVerts + (name === 'skin' ? lidRing.count : 0);
+    // and after that ring the points that round off the skin
+    const own = info.numVerts + (name === 'skin' ? lidRing.count : 0);
+    const finer = name === 'skin' ? finerSkin(info, renderToOrig, own) : null;
+    const total = own + (finer?.count ?? 0);
     const withLids = (values, size) => {
       if (name !== 'skin') return values;
       const all = new Float32Array(total * size);
       all.set(values);
-      return lidRing.spread(values, size, all);
+      return finer.mean(lidRing.spread(values, size, all), size);
     };
 
     const geom = new THREE.BufferGeometry();
     geom.setAttribute('position', new THREE.BufferAttribute(new Float32Array(total * 3), 3));
     geom.setAttribute('normal', new THREE.BufferAttribute(new Float32Array(total * 3), 3));
     geom.setAttribute('uv', new THREE.BufferAttribute(withLids(readTypedSlice(meshBuf, info.uvs), 2), 2));
-    geom.setIndex(new THREE.BufferAttribute(name === 'skin' ? lidRing.index : indices, 1));
+    geom.setIndex(new THREE.BufferAttribute(finer?.index ?? indices, 1));
 
     // Attach canonical rest position attribute so skin/mouth shaders anchor
     // freckles, blush, makeup, wrinkles, nostril depth, and molars with zero sliding.
@@ -401,10 +417,15 @@ export async function loadGnmModel(textures, onProgress) {
       }
       geom.setAttribute('aRestPos', new THREE.BufferAttribute(withLids(restPos, 3), 3));
       if (name === 'skin') {
-        geom.setAttribute('aLid', new THREE.BufferAttribute(lidRing.paint, 3));
-        geom.setAttribute('aLidSkin', new THREE.BufferAttribute(lidRing.skinFrom(geom.attributes.uv.array), 3));
+        geom.boundingSphere = new THREE.Sphere(new THREE.Vector3(0, 0.27, 0), 0.4);
+        // (what belongs to the lids is nothing on the new points)
+        const lidsOnly = (values) => { const all = new Float32Array(total * 3); all.set(values); return all; };
+        geom.setAttribute('aLid', new THREE.BufferAttribute(lidsOnly(lidRing.paint), 3));
+        geom.setAttribute('aLidSkin', new THREE.BufferAttribute(lidsOnly(lidRing.skinFrom(geom.attributes.uv.array)), 3));
         geom.setAttribute('aCrease', new THREE.BufferAttribute(withLids(creasePositions(basePos, meanPos, indices, renderToOrig), 3), 3));
         geom.setAttribute('aLipNear', new THREE.BufferAttribute(new Float32Array(total * 2), 2));
+        geom.setAttribute('aGrain', new THREE.BufferAttribute(new Float32Array(total * 3), 3));
+        geom.setAttribute('aGrainWay', new THREE.BufferAttribute(new Float32Array(total * 3), 3));
       }
     }
 
@@ -435,10 +456,11 @@ export async function loadGnmModel(textures, onProgress) {
     }
 
     parts[name] = mesh;
-    partMeta[name] = { renderToOrig, indices, numVerts: info.numVerts, geom };
+    partMeta[name] = { renderToOrig, indices, numVerts: info.numVerts, geom, finer };
     group.add(mesh);
   }
 
+  const calmSkin = calmNormals(partMeta.skin.indices.map((v) => partMeta.skin.renderToOrig[v]), meanPos);
   const shapeTeeth = createTeeth({ upper: partMeta.upper_teeth, lower: partMeta.lower_teeth }, basePos);
   const teethState = { crooked: 0, size: 0 };
 
@@ -607,6 +629,7 @@ export async function loadGnmModel(textures, onProgress) {
         deformedNormals[ix + 2] = 0;
       }
     }
+    calmSkin(deformedNormals);
   }
 
   function updateBustCap() {
@@ -680,12 +703,52 @@ export async function loadGnmModel(textures, onProgress) {
   const shapeLids = (now, out, shut) => lidRing.shape({
     now, out, shut, rest: canonicalRest, joints: jointPos, gaze: eyeGazeQuat, fold: semanticValues.lidFold, restChanged: lidsRestMoved,
   });
+  const DOZING = 0.3;   // how far the lids are shut when the grain is laid
+  /** Moves the points of a head as one of the expressions does. */
+  function addExpression(points, e, weight) {
+    const { scale, offset, count } = expressions[e], s = (weight * scale) / 32767;
+    for (let i = offset, d = offset * 3; i < offset + count; i++, d += 3) {
+      const o = exprIndices[i] * 3;
+      points[o] += s * exprDeltas[d]; points[o + 1] += s * exprDeltas[d + 1]; points[o + 2] += s * exprDeltas[d + 2];
+    }
+  }
+  /**
+   * Where every point of the skin lies on this person's resting head and which way it faces: the grain is laid by that.
+   * The lids are a third shut then. Laid on open lids, the skin rolled up in the fold came out in long streaks when they shut.
+   */
+  function layGrain() {
+    const { geom, numVerts, renderToOrig, finer } = partMeta.skin, { aGrain, aGrainWay } = geom.attributes;
+    const p = aGrain.array, out = aGrainWay.array, head = canonicalRest.slice();
+    for (const side of ['l', 'r']) addExpression(head, expressionNames.indexOf(`eyes_closed_${side}`), DOZING);
+    shapeLids(head, p, [DOZING, DOZING]);
+    for (let i = 0; i < numVerts; i++) for (let a = 0; a < 3; a++) p[i * 3 + a] = head[renderToOrig[i] * 3 + a];
+    // (points that the map holds twice, at its seams, face the same way)
+    const n = new Float32Array((numOrig + lidRing.count) * 3), own = (v) => (v < numVerts ? renderToOrig[v] : numOrig + v - numVerts) * 3;
+    for (let t = 0; t < lidRing.index.length; t += 3) {
+      const [i, j, k] = [lidRing.index[t], lidRing.index[t + 1], lidRing.index[t + 2]], a = i * 3, b = j * 3, c = k * 3;
+      const ux = p[b] - p[a], uy = p[b + 1] - p[a + 1], uz = p[b + 2] - p[a + 2];
+      const vx = p[c] - p[a], vy = p[c + 1] - p[a + 1], vz = p[c + 2] - p[a + 2];
+      const x = uy * vz - uz * vy, y = uz * vx - ux * vz, z = ux * vy - uy * vx;
+      for (const v of [own(i), own(j), own(k)]) { n[v] += x; n[v + 1] += y; n[v + 2] += z; }
+    }
+    for (let i = 0; i < numVerts + lidRing.count; i++) {
+      const o = own(i), len = Math.hypot(n[o], n[o + 1], n[o + 2]) || 1;
+      for (let a = 0; a < 3; a++) out[i * 3 + a] = n[o + a] / len;
+    }
+    finer.mean(p, 3); finer.mean(out, 3);
+    aGrain.needsUpdate = aGrainWay.needsUpdate = true;
+  }
+
   /** Shapes the eyelids on the head as it is now, and lays them into the drawn skin after its own points. */
   function placeLids() {
     if (lidsMoved) {
+      if (lidsRestMoved) layGrain();
       shapeLids(canonicalExpr, lidPos, ['l', 'r'].map((side) => clamp(exprDict[`eyes_closed_${side}`] || 0, 0, 1)));
       lidsMoved = lidsRestMoved = false;
-      partMeta.skin.geom.attributes.aLid.needsUpdate = true;
+      const { aLid } = partMeta.skin.geom.attributes, from = partMeta.skin.numVerts * 3;
+      aLid.array.set(lidRing.paint.subarray(from), from);
+      aLid.clearUpdateRanges(); aLid.addUpdateRange(from, lidRing.count * 3);
+      aLid.needsUpdate = true;
     }
     const { geom } = partMeta.skin;
     const start = partMeta.skin.numVerts, end = start + lidRing.count;
@@ -709,6 +772,7 @@ export async function loadGnmModel(textures, onProgress) {
       n[i] /= len; n[i + 1] /= len; n[i + 2] /= len;
     }
     lidRing.blendNormals(n, deformedNormals);
+    partMeta.skin.finer.curve(p, n);
     geom.attributes.position.needsUpdate = geom.attributes.normal.needsUpdate = true;
   }
 
@@ -901,6 +965,7 @@ export async function loadGnmModel(textures, onProgress) {
         }
       }
     }
+    partMeta.skin.finer.mean(lipNear.array, 2);
     lipNear.needsUpdate = true;
   }
 
@@ -1071,17 +1136,7 @@ export async function loadGnmModel(textures, onProgress) {
       canonicalExpr.set(canonicalRest);
       for (let e = 0; e < numExpr; e++) {
         const weight = exprWeights[e] * lidsLeft(expressionNames[e]);
-        if (Math.abs(weight) < 1e-6) continue;
-        const info = expressions[e];
-        const s = (weight * info.scale) / 32767;
-        const end = info.offset + info.count;
-        for (let i = info.offset; i < end; i++) {
-          const o3 = exprIndices[i] * 3;
-          const d3 = i * 3;
-          canonicalExpr[o3] += s * exprDeltas[d3];
-          canonicalExpr[o3 + 1] += s * exprDeltas[d3 + 1];
-          canonicalExpr[o3 + 2] += s * exprDeltas[d3 + 2];
-        }
+        if (Math.abs(weight) >= 1e-6) addExpression(canonicalExpr, e, weight);
       }
       // Fuller lips have more to stretch: a smile, a wide or a pursed mouth thins them
       const mean = (n) => ((exprDict[`${n}_l`] || 0) + (exprDict[`${n}_r`] || 0)) / 2;
@@ -1177,13 +1232,12 @@ export async function loadGnmModel(textures, onProgress) {
         }
         posAttr.needsUpdate = true;
         normAttr.needsUpdate = true;
-        if (geom !== partMeta.skin.geom) geom.computeBoundingSphere(); // that one waits for its lids
+        if (geom !== partMeta.skin.geom) geom.computeBoundingSphere(); // that one has room for every head and pose
       }
 
       updateBustCap();
       updateEyeTransforms();
       placeLids();
-      partMeta.skin.geom.computeBoundingSphere();
       updateLids();
 
       poseDirty = false;
@@ -1257,7 +1311,7 @@ export async function loadGnmModel(textures, onProgress) {
     const all = rim.map((o) => lipDrawn.get(o).map((i) => [uv.getX(i), uv.getY(i)]));
     const mid = [0, 1].map((a) => all.flat().map((q) => q[a]).sort((x, y) => x - y)[Math.floor(all.flat().length / 2)]);
     composer.setLipEdge(all.map((qs) => qs.reduce((best, q) => (Math.hypot(q[0] - mid[0], q[1] - mid[1]) < Math.hypot(best[0] - mid[0], best[1] - mid[1]) ? q : best))));
-    skinMatCtrl.setSkinMaps(composer.texture, composer.shine);
+    skinMatCtrl.setSkinMaps(composer.texture, composer.shine, composer.grain);
   }
 
   function getIdentityDetail() {
@@ -1699,6 +1753,9 @@ export async function loadGnmModel(textures, onProgress) {
       const cloneGeom = srcGeom.clone();
       tempGeometries.push(cloneGeom);
       if (partName === 'skin') {
+        // Without the points that round off the skin: with all expressions they would double the file
+        for (const [name, { array, itemSize }] of Object.entries(cloneGeom.attributes)) cloneGeom.setAttribute(name, new THREE.BufferAttribute(array.slice(0, (pm.numVerts + lidRing.count) * itemSize), itemSize));
+        cloneGeom.setIndex(new THREE.BufferAttribute(lidRing.index, 1));
         // The baked picture of the skin has no room for the red corner by the nose and the film of tears
         const { paint, count } = lidRing, colors = new Uint8Array((pm.numVerts + count) * 4).fill(255);
         for (let i = pm.numVerts; i < pm.numVerts + count; i++) if ((i - pm.numVerts) % LID_ROWS < BARE_ROWS) {
@@ -2103,6 +2160,8 @@ export async function loadGnmModel(textures, onProgress) {
     getDeformedOrigNormals,
     getBaseOrigVertices: () => basePos,
     /** The lines the lashes grow from: per eye and lid the points from nose to temple, with the way out (e) and away from the eye (u) in the head's axes. */
+    /** The skin as it is drawn, for the checks. */
+    getSkinSurface: () => partMeta.skin.geom,
     getLashLines: () => ({ eyes: lidRing.sides.map((side) => ({ ...side.edge, ball: side.ballNow })), paint: lidRing.paint, points: partMeta.skin.geom.attributes.position.array, normals: partMeta.skin.geom.attributes.normal.array }),
     getLandmarksWorld,
     getHeadMatrix,

@@ -2,6 +2,7 @@
 """Mixes the fine layers of the skin (pores, wrinkles, freckles, sun spots, blotches, stubble) from many scans.
 
   .venv/bin/python scripts/scans/learn_fine.py     writes public/assets/skin/*.webp and a contact sheet; --uneven only that map,
+                                                   --grain only the repeating square of pores,
                                                    --back only what back.py does, from the last run
 
 A layer is sewn from small patches of the people who show the trait most (or least), half of them mirrored,
@@ -21,6 +22,7 @@ from learn_shape import HELD_OUT
 from spots import freckles, sun_spots
 
 S = 2048
+GRAIN_WIDE = .072      # metres the square of grain is wide (GRAIN_WIDE in skinShader.js)
 WIDE = 24      # texels of 512: what is wider belongs to the colour model
 DST = ava.ROOT / 'public' / 'assets' / 'skin'
 TMP = ava.CACHE / 'fine'
@@ -130,15 +132,29 @@ def uneven(Z, skin):
     save(.5 + un * 2, 'uneven.webp', 92, 512)
 
 
+def grain(z):
+    """Fine and coarse pores and the finest lines as a square of skin that repeats (skinShader.js lays it on the surface)."""
+    x = back.tile(dict(even=z['even'], pores=z['pores']), GRAIN_WIDE, 1024)
+    x = np.concatenate([x, .16 * back.lines(GRAIN_WIDE, 1024)[..., None]], -1)
+    print('grain, sd', x.std((0, 1)).round(4))
+    # Under each other: as the colours of one picture they would be blurred into each other
+    x = np.concatenate(list(np.moveaxis(x, -1, 0)))
+    Image.fromarray(((.5 + np.clip(x, -.45, .45)) * 255 + .5).astype(np.uint8)).save(DST / 'grain.webp', quality=88, method=6)
+
+
 def finish(z):
     """The pores, wrinkles and blotches of the face over the whole head, and all fine layers as pictures."""
-    x = back.sew(dict(even=(z['even'], True), pores=(z['pores'], True), creases=(z['creases'], True), blotches=(z['blotches'], False)))
+    grain(z)
+    # Creases without the pores between them, and without the lashes and the edges of the lids by the corner of the eye:
+    # they run together there in the scans, and every head draws the map out most there
+    P = back.head(S)['P']; corner = np.hypot((np.abs(P[..., 0]) - .0475) / 1.25, P[..., 1] - .300)
+    creases = blur(z['creases'], 1.2) * np.where(P[..., 2] > .05, back.smooth(.0055, .0125, corner), 1)
+    x = back.sew(dict(creases=(np.float32(creases), True), blotches=(z['blotches'], False)))
     # Hardly any creases run over a scalp, some over a nape
     T = up(back.trust())
     x['creases'] *= T + (1 - T) * .7 * back.smooth(.250, .215, back.head(S)['P'][..., 1])
     x = {k: back.gutter(v) for k, v in x.items()}
-    for k, n in (('even', 'even'), ('pores', 'pores'), ('creases', 'wrinkles')):
-        save(.5 + np.clip(x[k], -.45, .45), f'{n}.webp', 84)
+    save(.5 + np.clip(x['creases'], -.45, .45), 'wrinkles.webp', 84)
     spots = [freckles(), sun_spots(), cv2.resize(np.clip(x['blotches'], 0, None) * 3, (1024, 1024), interpolation=cv2.INTER_AREA)]
     save(back.gutter(np.float32(np.stack(spots, -1))), 'spots.webp', 90, 1024)
 
@@ -157,6 +173,8 @@ def main():
     Z, P, cover = L.zones()
     if '--uneven' in sys.argv:
         return uneven(Z, not_hair())
+    if '--grain' in sys.argv:
+        return grain(np.load(ava.CACHE / 'layers.npz'))
     if '--back' in sys.argv:
         return finish(np.load(ava.CACHE / 'layers.npz'))
     big = {k: up(v) > .5 for k, v in Z.items()}

@@ -4,6 +4,7 @@
  * Tongue material provides moist organic papillae micro-relief and midline groove.
  */
 import * as THREE from 'three';
+import { NOISE } from './noise.js';
 
 function exprVal(expr, name) {
   if (!expr) return 0;
@@ -78,22 +79,7 @@ export function createTeethGumsMaterial(opts = {}) {
           return smoothstep(0.25, 0.75, vToothMask) * smoothstep(-0.03, 0.03, vTooth.y - line);
         }
 
-        float toothHash(vec2 p) {
-          p = fract(p * vec2(123.34, 456.21));
-          p += dot(p, p + 45.32);
-          return fract(p.x * p.y);
-        }
-
-        float toothNoise(vec2 p) {
-          vec2 i = floor(p);
-          vec2 f = fract(p);
-          vec2 u = f * f * (3.0 - 2.0 * f);
-          return mix(
-            mix(toothHash(i), toothHash(i + vec2(1.0, 0.0)), u.x),
-            mix(toothHash(i + vec2(0.0, 1.0)), toothHash(i + vec2(1.0, 1.0)), u.x),
-            u.y
-          );
-        }
+        ${NOISE}
         `
       )
       .replace(
@@ -106,7 +92,7 @@ export function createTeethGumsMaterial(opts = {}) {
         // Subtle enamel warmth near gumline & cool translucent ivory at incisal edges
         float cervical = smoothstep(0.75, 0.05, vTooth.y);
         float own = floor(vTooth.z + 0.5);
-        float cloud = toothNoise(vec2(vTooth.x * 1.7 + own * 7.3, vTooth.y * 3.1)) - 0.5;
+        float cloud = valueNoise(vec2(vTooth.x * 1.7 + own * 7.3, vTooth.y * 3.1)) - 0.5;
         vec3 enamel = mix(
           uEnamelColor * vec3(0.96, 0.97, 1.01),
           uEnamelColor * vec3(1.02, 0.94, 0.80),
@@ -124,7 +110,7 @@ export function createTeethGumsMaterial(opts = {}) {
         // Healthy stippled wet oral mucosa gums (smoothly filtered to avoid shimmer)
         vec2 stipUv = vRestPos.xz * 420.0 + vRestPos.y * 280.0;
         float stipFw = max(fwidth(stipUv.x), fwidth(stipUv.y));
-        float stipple = mix(toothNoise(stipUv) - 0.5, 0.0, smoothstep(0.3, 0.85, stipFw));
+        float stipple = mix(valueNoise(stipUv) - 0.5, 0.0, smoothstep(0.3, 0.85, stipFw));
         vec3 gum = uGumColor * (1.0 + stipple * 0.10);
         gum = mix(gum, gum * vec3(0.76, 0.58, 0.62), gumSeam * 0.35);
 
@@ -135,7 +121,7 @@ export function createTeethGumsMaterial(opts = {}) {
         vec3 cavityTint = mix(vec3(0.16, 0.07, 0.06), vec3(0.44, 0.30, 0.26), openLift);
         col = mix(col * cavityTint, col, mix(0.20, 1.0, frontVis));
         // Every tooth is its own shade, and the row darkens towards the corners of the mouth
-        col *= mix(vec3(1.0), mix(vec3(0.88, 0.85, 0.79), vec3(1.03), toothHash(vec2(own * 0.37, 3.1))), tm);
+        col *= mix(vec3(1.0), mix(vec3(0.88, 0.85, 0.79), vec3(1.03), lattice(ivec2(own, 3))), tm);
         col *= 1.0 - 0.45 * smoothstep(0.010, 0.026, abs(vRestPos.x));
         // Slight upper-lip cast shadow darkening upper tooth crowns subtly
         float upperShade = smoothstep(0.232, 0.244, vRestPos.y);
@@ -256,28 +242,12 @@ export function createTongueMaterial(opts = {}) {
         uniform vec3 uTongueColor;
         varying vec3 vRestPos;
 
-        float tHash(vec2 p) {
-          p = fract(p * vec2(127.1, 311.7));
-          p += dot(p, p + 34.5);
-          return fract(p.x * p.y);
-        }
-
-        float tNoise(vec2 p) {
-          vec2 i = floor(p);
-          vec2 f = fract(p);
-          vec2 u = f * f * (3.0 - 2.0 * f);
-          return mix(
-            mix(tHash(i), tHash(i + vec2(1.0, 0.0)), u.x),
-            mix(tHash(i + vec2(0.0, 1.0)), tHash(i + vec2(1.0, 1.0)), u.x),
-            u.y
-          );
-        }
-
+        ${NOISE}
         // Smooth fwidth-antialiased papillae noise (zero pixel shimmer at any distance)
         float aaPapillae(vec2 p, float freq) {
           vec2 sp = p * freq;
           float fw = max(fwidth(sp.x), fwidth(sp.y));
-          float n = tNoise(sp);
+          float n = valueNoise(sp);
           return mix(n, 0.5, smoothstep(0.25, 0.85, fw));
         }
         `
@@ -293,7 +263,7 @@ export function createTongueMaterial(opts = {}) {
 
         vec3 col = uTongueColor * (0.72 + pap * 0.50);
         // Thin pale coating on the back, darker towards the edges where the teeth shade it
-        col = mix(col, vec3(0.42, 0.27, 0.25), 0.28 * tNoise(vRestPos.xz * 160.0) * smoothstep(0.014, 0.004, abs(vRestPos.x)));
+        col = mix(col, vec3(0.42, 0.27, 0.25), 0.28 * valueNoise(vRestPos.xz * 160.0) * smoothstep(0.014, 0.004, abs(vRestPos.x)));
         col *= 1.0 - 0.72 * smoothstep(0.005, 0.020, abs(vRestPos.x));
         // Slightly paler pink dorsal surface, deeper ruby underside/groove
         col = mix(col, col * vec3(1.12, 0.98, 1.0), smoothstep(0.224, 0.236, vRestPos.y) * 0.35);

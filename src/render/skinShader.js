@@ -4,6 +4,8 @@
  * and hair roots), how it shines, and how light travels through it.
  */
 import * as THREE from 'three';
+import { GRAIN_SLOPE } from './skinComposer.js';
+import { NOISE } from './noise.js';
 
 const _tmpCol = new THREE.Color();
 
@@ -76,9 +78,11 @@ export function createSkinMaterial(textures = {}, opts = {}) {
     uHairlineMask: { value: hairlineMaskTex },
     uPhotoAlbedo: { value: photoAlbedoFallback },
     uPhotoAlbedoStrength: { value: 0.0 },
-    // Painted by skinComposer.js: colour (sRGB) with the relief in alpha, and where a face is oily
+    // Painted by skinComposer.js: colour (sRGB) with the relief of the wrinkles in alpha, and where a face is oily
     uSkinMap: { value: makeFallbackTex(190, 150, 130, 128) },
     uShineMap: { value: makeFallbackTex(128, 128, 128, 128) },
+    // A square of pores and fine lines that repeats: slope (rg) and height (b)
+    uGrain: { value: makeFallbackTex(128, 128, 128, 128) },
     uSkinTone: { value: 0.36 },
     uMoles: { value: 0.22 },
     uSkinSeed: { value: 1.0 },
@@ -148,7 +152,7 @@ export function createSkinMaterial(textures = {}, opts = {}) {
     envMapIntensity: 0.66,
   });
 
-  material.customProgramCacheKey = () => 'avatar-studio-skin-v20';
+  material.customProgramCacheKey = () => 'avatar-studio-skin-v21';
   // By default the far sides cast the shadow, and light leaked in where the nose rests on the lip
   material.shadowSide = THREE.FrontSide;
 
@@ -167,6 +171,10 @@ export function createSkinMaterial(textures = {}, opts = {}) {
         attribute vec3 aLidSkin;
         attribute vec3 aCrease;
         attribute vec2 aLipNear;
+        attribute vec3 aGrain;
+        attribute vec3 aGrainWay;
+        varying vec3 vGrain;
+        varying vec3 vGrainWay;
         varying vec2 vLipNear;
         varying vec3 vCrease;
         varying vec3 vLid;
@@ -186,6 +194,8 @@ export function createSkinMaterial(textures = {}, opts = {}) {
         vLidSkin = aLidSkin;
         vCrease = aCrease;
         vLipNear = aLipNear;
+        vGrain = aGrain;
+        vGrainWay = aGrainWay;
         vMouthSock = mouthSock;
         `
       );
@@ -196,6 +206,9 @@ export function createSkinMaterial(textures = {}, opts = {}) {
         '#include <common>',
         /* glsl */ `
         #include <common>
+        #define GRAIN_WIDE 0.072
+        #define GRAIN_TEXELS 1024.0
+        #define GRAIN_SLOPE ${GRAIN_SLOPE.toFixed(1)}
         uniform sampler2D uSkinMasks;
         uniform sampler2D uBeardMasks;
         uniform sampler2D uHairlineMask;
@@ -203,6 +216,7 @@ export function createSkinMaterial(textures = {}, opts = {}) {
         uniform float uPhotoAlbedoStrength;
         uniform sampler2D uSkinMap;
         uniform sampler2D uShineMap;
+        uniform sampler2D uGrain;
         uniform float uSkinTone;
         uniform float uMoles;
         uniform float uSkinSeed;
@@ -249,30 +263,23 @@ export function createSkinMaterial(textures = {}, opts = {}) {
         varying vec3 vSkinRestPos;
         varying float vMouthSock;
         varying vec2 vLipNear;
+        varying vec3 vGrain;
+        varying vec3 vGrainWay;
+        vec4 skinGrain;      // the grain here: which way it rises (xyz, in the head's axes, per metre) and its height (w)
 
         // Height of the brow hair against the head model, in metres
         float browLift(float u) {
           return 0.001 * (u < 0.5 ? mix(uBrowShape.x, uBrowShape.y, u * 2.0) : mix(uBrowShape.y, uBrowShape.z, u * 2.0 - 1.0));
         }
 
-        // Compact deterministic 2D hash / value noise for freckles, mottled skin tone, stubble
+        // Compact deterministic 2D hash, for numbers drawn once per face
         float hash21(vec2 p) {
           p = fract(p * vec2(123.34, 456.21));
           p += dot(p, p + 45.32);
           return fract(p.x * p.y);
         }
 
-        float valueNoise(vec2 p) {
-          vec2 i = floor(p);
-          vec2 f = fract(p);
-          vec2 u = f * f * (3.0 - 2.0 * f);
-          return mix(
-            mix(hash21(i), hash21(i + vec2(1.0, 0.0)), u.x),
-            mix(hash21(i + vec2(0.0, 1.0)), hash21(i + vec2(1.0, 1.0)), u.x),
-            u.y
-          );
-        }
-
+        ${NOISE}
         float fbm2(vec2 p) {
           float v = 0.0;
           float a = 0.5;
@@ -307,17 +314,31 @@ export function createSkinMaterial(textures = {}, opts = {}) {
           return mix((smoothstep(0.45, 1.0, a) * 0.6 + smoothstep(0.4, 1.0, b) * 0.4) * here, 0.2, thin);
         }
 
-        // Thin skin round the eyes: a net of tiny lines, where the scans are drawn out and hold no pores (-0.5 to 0.5)
-        float eyeSkin(vec3 p) {
-          vec2 q = vec2(abs(p.x) - 0.0308, p.y - 0.302);
-          float d = length(q * vec2(0.80, 1.0));
-          float here = smoothstep(0.027, 0.017, d) * smoothstep(0.090, 0.100, p.z);
-          if (here < 0.01) return 0.0;
-          vec2 w = p.xy + 0.0007 * (vec2(valueNoise(p.xy * 600.0), valueNoise(p.xy * 600.0 + 19.0)) - 0.5);
-          vec2 a = mat2(0.86, 0.50, -0.50, 0.86) * w * vec2(2300.0, 2300.0), b = mat2(0.80, -0.60, 0.60, 0.80) * w * 2700.0;
-          float net = valueNoise(a * vec2(0.45, 1.3)) * 0.5 + valueNoise(b * vec2(0.45, 1.3) + 7.0) * 0.5;
-          float seen = 1.0 - smoothstep(0.5, 1.4, max(fwidth(a.x), fwidth(a.y)));
-          return (net - 0.5) * here * seen;
+        // The grain of the skin, laid on the person's own head from the sides it faces, so that it is as dense and as even
+        // in all directions everywhere. Nine sides: with three, skin halfway between two is drawn out 1.4 times. No more
+        // than three are read at any place. As uneven below the eyes as on photos of the scanned people, size by size
+        const vec3 GRAIN_U[9] = vec3[9](vec3(1, 0, 0), vec3(0, 0, 1), vec3(1, 0, 0), vec3(0.7071, 0, -0.7071), vec3(0.7071, 0, 0.7071), vec3(1, 0, 0), vec3(1, 0, 0), vec3(0, 0, 1), vec3(0, 0, 1));
+        const vec3 GRAIN_V[9] = vec3[9](vec3(0, 1, 0), vec3(0, 1, 0), vec3(0, 0, 1), vec3(0, 1, 0), vec3(0, 1, 0), vec3(0, 0.7071, -0.7071), vec3(0, 0.7071, 0.7071), vec3(0.7071, 0.7071, 0), vec3(-0.7071, 0.7071, 0));
+        vec4 grainAt() {
+          vec3 from = fract(uSkinSeed * vec3(0.37, 0.73, 0.19)) * GRAIN_WIDE;
+          vec3 at = (vGrain + from) / GRAIN_WIDE, ax = dFdx(vGrain) / GRAIN_WIDE, ay = dFdy(vGrain) / GRAIN_WIDE;
+          vec3 way = normalize(vGrainWay);
+          vec4 g = vec4(0.0);
+          float energy = 1e-9;
+          for (int i = 0; i < 9; i++) {
+            vec3 u = GRAIN_U[i], v = GRAIN_V[i];
+            float w = dot(way, cross(u, v));
+            w = w * w; w = max(0.0, w - 0.62); w = w * w;      // nothing from a side it is turned 38 degrees from
+            if (w == 0.0) continue;
+            vec3 t = textureGrad(uGrain, vec2(dot(at, u), dot(at, v)) + 0.37 * float(i), vec2(dot(ax, u), dot(ax, v)), vec2(dot(ay, u), dot(ay, v))).rgb - 0.5;
+            g += w * vec4(t.x * u + t.y * v, t.z);
+            energy += w * w;
+          }
+          // Grain that does not match is added in energy
+          g /= sqrt(energy);
+          g.xyz *= GRAIN_TEXELS / (GRAIN_WIDE * GRAIN_SLOPE);
+          return g * (1.0 - 0.5 * texture2D(uSkinMasks, vSkinUv).r)
+            * (1.0 - max(vLid.x, vLid.y)) * (1.0 - smoothstep(0.12, 0.78, vMouthSock));
         }
 
         // Smooth analytical facial wrinkle field (zero mesh-triangle faceting!)
@@ -482,6 +503,10 @@ export function createSkinMaterial(textures = {}, opts = {}) {
           vec3 here = pow(textureLod(uSkinMap, vSkinUv, 4.0).rgb, vec3(2.2)), there = pow(textureLod(uSkinMap, vLidSkin.xy, 4.0).rgb, vec3(2.2));
           baseCol *= mix(vec3(1.0), there / max(here, vec3(0.004)) * vec3(0.88, 0.84, 0.84), 0.80 * vLidSkin.z);
         }
+
+        // Pores are darker than the skin between them, and more red
+        skinGrain = grainAt();
+        baseCol *= exp(vec3(0.80, 1.10, 1.22) * skinGrain.w);
 
         // 3d. Asymmetric organic birthmark patch (cafeAuLait, portWine, cheekPatch, foreheadMark)
         if (uBirthmarkType > 0 && uBirthmarkStrength > 0.005) {
@@ -648,7 +673,6 @@ export function createSkinMaterial(textures = {}, opts = {}) {
         }
 
         baseCol *= mix(1.0, 0.05, nostrilDark);
-        baseCol *= 1.0 + 0.11 * eyeSkin(vSkinRestPos) * (1.0 - max(vLid.x, vLid.y));
 
         // 11. Inner mouth socket (deep warm oral mucosa that opens naturally with jaw_drop)
         if (mouthSockMask > 0.005) {
@@ -673,7 +697,7 @@ export function createSkinMaterial(textures = {}, opts = {}) {
 
         // Where a face is usually oily and where it is dry; the floor of a pore is duller than its rim
         roughnessFactor -= 0.01 + (texture2D(uShineMap, vSkinUv).r - 0.5) * 0.36;
-        roughnessFactor -= (texture2D(uSkinMap, vSkinUv).a - 0.5) * 0.30;
+        roughnessFactor -= (texture2D(uSkinMap, vSkinUv).a - 0.5 + skinGrain.w) * 0.30;
 
         // Matte roughness on the root-shadowed scalp (zero glossy skin shine under hair)
         float scalpUnderR = evalScalpUnder(hMaskR, vSkinRestPos, mouthR, uHairlineTint);
@@ -733,7 +757,7 @@ export function createSkinMaterial(textures = {}, opts = {}) {
           float h0 = texture2D(uSkinMap, vSkinUv).a;
           float hx = texture2D(uSkinMap, vSkinUv + dFdx(vSkinUv)).a - h0;
           float hy = texture2D(uSkinMap, vSkinUv + dFdy(vSkinUv)).a - h0;
-          normal = perturbByHeight(normal, -vViewPosition, hx, hy, 0.0005 * uPoreStrength * (1.0 - mouthM));
+          normal = perturbByHeight(normal, -vViewPosition, hx + dot(skinGrain.xyz, dFdx(vGrain)), hy + dot(skinGrain.xyz, dFdy(vGrain)), 0.0005 * uPoreStrength * (1.0 - mouthM));
 
           vec4 wSmoothN = evalSmoothWrinkles(vCrease);
           vec4 wWeightsN = uWrinkleExpr * vec4(0.22, 0.07, 0.28, 0.13);
@@ -742,8 +766,6 @@ export function createSkinMaterial(textures = {}, opts = {}) {
           float mBump = max(evalProceduralMoles(vSkinRestPos, uSkinSeed, uMoles).y, evalCustomMarkBump(vSkinRestPos));
           wH += mBump * 0.42 * (1.0 - mouthM);
           normal = perturbByHeight(normal, -vViewPosition, dFdx(wH), dFdy(wH), 0.014 * (1.0 - mouthM));
-          float net = eyeSkin(vSkinRestPos) * (1.0 - vLid.x);
-          normal = perturbByHeight(normal, -vViewPosition, dFdx(net), dFdy(net), 0.00006);
           float lipM = texture2D(uSkinMasks, vSkinUv).r * (1.0 - mouthM);
           if (lipM > 0.01) {
             float lipH = -lipFolds(vSkinRestPos);
@@ -983,7 +1005,8 @@ export function createSkinMaterial(textures = {}, opts = {}) {
   }
 
   /** The maps of skinComposer.js. */
-  function setSkinMaps(skin, shine) {
+  function setSkinMaps(skin, shine, grain) {
+    uniforms.uGrain.value = grain;
     uniforms.uSkinMap.value = skin;
     uniforms.uShineMap.value = shine;
   }

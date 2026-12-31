@@ -4,7 +4,11 @@
  *
  * Two passes, run only when a control changes:
  *   1. colour: mean + a map per control + maps of how people otherwise differ, in log space (512 px)
- *   2. skin:   colour x fine layers (pores, wrinkles, freckles, stubble) (2048 px, relief in alpha)
+ *   2. skin:   colour x fine layers (wrinkles, freckles, stubble) (2048 px, the relief of the wrinkles in alpha)
+ *   3. grain:  a square of pores and fine lines that repeats, as slopes and height, for this person's strength of pores
+ *
+ * The grain is not in the map: every head draws the map out in its own way, most round the eyes (at the outer corner
+ * three times as long as wide), and pores became strokes like fur. skinShader.js lays the square on the skin itself.
  *
  * The colour maps have a texel per millimetre, so the red of the lips ended in a blur three millimetres wide: lips
  * without an edge, and thin lips without any red, which look sucked in. The mesh knows where the red ends (the scans
@@ -16,6 +20,10 @@ import * as THREE from 'three';
 
 const DIR = './assets/skin';
 const COLOR_SIZE = 512;
+const GRAIN_SIZE = 1024;
+const GRAIN_LINES = 0.35;              // how much of the net of fine lines is seen beside the pores
+/** The slope of the grain is stored this many times as steep. */
+export const GRAIN_SLOPE = 4;
 const LIP_POINTS = 58;                 // round the red of both lips
 // Measured across the lip edge on 120 scanned people's own maps (four texels a millimetre): about half of the change
 // in colour lies within a millimetre at the edge, the rest comes gradually over the next three. So the lip colour is
@@ -51,8 +59,6 @@ const COLOR_FRAG = (k, cols, rows) => /* glsl */ `
 const SKIN_FRAG = /* glsl */ `
   precision highp float;
   uniform sampler2D uColor;
-  uniform sampler2D uEven;
-  uniform sampler2D uCoarse;
   uniform sampler2D uCreases;
   uniform sampler2D uSpots;     // r: freckles, g: sun spots, b: blotches
   uniform sampler2D uStubbleMap;
@@ -60,7 +66,6 @@ const SKIN_FRAG = /* glsl */ `
   uniform sampler2D uUneven;
   uniform float uMottling;
   uniform float uFlip;
-  uniform float uPores;
   uniform float uWrinkles;
   uniform float uFreckles;
   uniform float uAgeSpots;
@@ -101,15 +106,8 @@ const SKIN_FRAG = /* glsl */ `
   void main() {
     // Half of the people have the fine layers the other way round, so faces do not share their marks
     vec2 at = vec2(uFlip > 0.5 ? 1.0 - vUv.x : vUv.x, vUv.y);
-    vec3 fine = vec3(texture2D(uEven, at).r, texture2D(uCoarse, at).r, texture2D(uCreases, at).r) - 0.5;
     vec3 zones = texture2D(uZones, vUv).rgb;
-    // Uncorrelated grain adds in energy: keep the contrast while blending
-    float p = clamp(uPores, 0.0, 1.0);
-    float grain = (fine.r * (1.0 - p) + fine.g * p) / sqrt((1.0 - p) * (1.0 - p) + p * p);
-    // Shaven hair left its marks in the scans; the beard zone and the lips get less of them
-    // As uneven as the median of the scanned people at 0.35, scale by scale; half of this looks like wax
-    grain *= (0.95 + 1.15 * uPores) * (1.0 - 0.45 * zones.r * (1.0 - 0.6 * uStubble)) * (1.0 - 0.5 * zones.g);
-    float relief = grain + fine.b * uWrinkles * mix(0.85, 1.6, smoothstep(0.57, 0.66, vUv.y));
+    float relief = (texture2D(uCreases, at).r - 0.5) * uWrinkles * mix(0.85, 1.6, smoothstep(0.57, 0.66, vUv.y));
 
     vec3 spots = texture2D(uSpots, at).rgb;
     vec3 logCol = texture2D(uColor, vUv).rgb;
@@ -133,6 +131,31 @@ const SKIN_FRAG = /* glsl */ `
     col = mix(col, uStubbleColor, clamp(hair, 0.0, 0.92));
 
     gl_FragColor = vec4(toSRGB(col), clamp(0.5 + relief, 0.0, 1.0));
+  }
+`;
+
+// The square of grain: how it slopes (rg, over one texel) and how high it lies (b)
+const GRAIN_FRAG = /* glsl */ `
+  precision highp float;
+  uniform sampler2D uGrain;     // below each other: the pores of fine skin, those of coarse skin, and the net of fine lines
+  uniform float uPores;
+  varying vec2 vUv;
+
+  float height(vec2 at) {
+    at = fract(at);
+    // Half a texel in from the edge, or the pictures above and below come along
+    float y = clamp(at.y, 0.5 / ${GRAIN_SIZE}.0, 1.0 - 0.5 / ${GRAIN_SIZE}.0);
+    vec3 g = vec3(texture2D(uGrain, vec2(at.x, (2.0 + y) / 3.0)).r, texture2D(uGrain, vec2(at.x, (1.0 + y) / 3.0)).r, texture2D(uGrain, vec2(at.x, y / 3.0)).r) - 0.5;
+    // Uncorrelated grain adds in energy: keep the contrast while blending
+    float p = clamp(uPores, 0.0, 1.0);
+    // As uneven as the median of the scanned people at 0.35; half of this looks like wax
+    return (g.r * (1.0 - p) + g.g * p) / sqrt((1.0 - p) * (1.0 - p) + p * p) * (0.95 + 1.15 * uPores) + g.b * ${GRAIN_LINES.toFixed(2)};
+  }
+
+  void main() {
+    vec2 e = vec2(1.0 / ${GRAIN_SIZE}.0, 0.0);
+    vec2 slope = 0.5 * vec2(height(vUv + e.xy) - height(vUv - e.xy), height(vUv + e.yx) - height(vUv - e.yx));
+    gl_FragColor = vec4(0.5 + ${GRAIN_SLOPE.toFixed(1)} * slope, 0.5 + height(vUv), 1.0);
   }
 `;
 
@@ -226,8 +249,8 @@ export async function createSkinComposer(renderer, size = 2048) {
     if (!r.ok) throw new Error(`Failed to fetch ${DIR}/skin.json: ${r.status}`);
     return r.json();
   });
-  const [mean, maps, even, pores, wrinkles, spots, stubble, zones, shine, uneven] = await Promise.all(
-    ['mean.webp', 'maps.webp', 'even.webp', 'pores.webp', 'wrinkles.webp', 'spots.webp', 'stubble.webp', 'zones.webp', 'shine.webp', 'uneven.webp'].map((n) => loadMap(n)));
+  const [mean, maps, grain, wrinkles, spots, stubble, zones, shine, uneven] = await Promise.all(
+    ['mean.webp', 'maps.webp', 'grain.webp', 'wrinkles.webp', 'spots.webp', 'stubble.webp', 'zones.webp', 'shine.webp', 'uneven.webp'].map((n) => loadMap(n)));
   const k = meta.scales.length;
   const names = Object.keys(meta.controls);
   const coef = new Float32Array(k);
@@ -248,12 +271,20 @@ export async function createSkinComposer(renderer, size = 2048) {
   const skinMat = new THREE.ShaderMaterial({
     vertexShader: QUAD_VERT, fragmentShader: SKIN_FRAG, depthTest: false, toneMapped: false, blending: THREE.NoBlending,
     uniforms: {
-      uColor: { value: colorTarget.texture }, uEven: { value: even }, uCoarse: { value: pores }, uCreases: { value: wrinkles }, uSpots: { value: spots },
+      uColor: { value: colorTarget.texture }, uCreases: { value: wrinkles }, uSpots: { value: spots },
       uStubbleMap: { value: stubble }, uZones: { value: zones }, uUneven: { value: uneven }, uMottling: { value: 1 }, uFlip: { value: 0 },
-      uPores: { value: 0.3 }, uWrinkles: { value: 0 }, uFreckles: { value: 0 }, uAgeSpots: { value: 0 },
+      uWrinkles: { value: 0 }, uFreckles: { value: 0 }, uAgeSpots: { value: 0 },
       uBlemishes: { value: 0 }, uStubble: { value: 0 }, uStubbleColor: { value: new THREE.Color('#2d221a') },
       uLipEdge: { value: Array.from({ length: LIP_POINTS }, () => new THREE.Vector2()) }, uLipBox: { value: new THREE.Vector4() },
     },
+  });
+  const grainTarget = new THREE.WebGLRenderTarget(GRAIN_SIZE, GRAIN_SIZE, {
+    depthBuffer: false, generateMipmaps: true, minFilter: THREE.LinearMipmapLinearFilter, anisotropy: 4,
+    wrapS: THREE.RepeatWrapping, wrapT: THREE.RepeatWrapping,
+  });
+  const grainMat = new THREE.ShaderMaterial({
+    vertexShader: QUAD_VERT, fragmentShader: GRAIN_FRAG, depthTest: false, toneMapped: false, blending: THREE.NoBlending,
+    uniforms: { uGrain: { value: grain }, uPores: { value: 0.3 } },
   });
   const quad = new THREE.Mesh(new THREE.PlaneGeometry(2, 2), colorMat);
   quad.frustumCulled = false;
@@ -303,7 +334,7 @@ export async function createSkinComposer(renderer, size = 2048) {
     const s = skinMat.uniforms;
     s.uFlip.value = Math.round(Number(seed) || 0) % 2;
     s.uMottling.value = f.mottling ?? 1;
-    s.uPores.value = f.pores ?? 0.3;
+    grainMat.uniforms.uPores.value = f.pores ?? 0.3;
     s.uWrinkles.value = f.wrinkles ?? 0;
     s.uFreckles.value = f.freckles ?? 0;
     s.uAgeSpots.value = f.ageSpots ?? 0;
@@ -319,6 +350,9 @@ export async function createSkinComposer(renderer, size = 2048) {
     renderer.render(scene, camera);
     quad.material = skinMat;
     renderer.setRenderTarget(target);
+    renderer.render(scene, camera);
+    quad.material = grainMat;
+    renderer.setRenderTarget(grainTarget);
     renderer.render(scene, camera);
     renderer.setRenderTarget(keep);
     renderer.toneMapping = tone;
@@ -383,5 +417,5 @@ export async function createSkinComposer(renderer, size = 2048) {
     return out;
   }
 
-  return { texture: target.texture, shine, sampleModel, meta, render, bake, setLipEdge };
+  return { texture: target.texture, grain: grainTarget.texture, shine, sampleModel, meta, render, bake, setLipEdge };
 }

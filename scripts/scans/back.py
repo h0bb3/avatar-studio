@@ -162,18 +162,15 @@ def spaced(P, gap, rng):
     return np.array(out)
 
 
-def sew(layers, radius=.017, seed=5):
-    """layers: maps (square, or with channels) of one kind of skin each, as {name: (map, energy)}. Where the scans
-    are not trusted they get patches (`radius` in metres) of the forehead, the cheeks and the front of the neck. `energy` keeps the contrast
-    of grain that does not match where patches meet; without it they are averaged."""
+def pieces(layers, radius, rng, many, step, grain):
+    """Round pieces of clean skin (`radius` in metres) from the forehead, the cheeks and the front of the neck, read `step`
+    metres apart on the surface: [(of the neck, piece, how much of it is there), ...]"""
     import learn_skin as L
-    size = len(next(iter(layers.values()))[0]); step = STEP * 1024 / size; h = head(size); rng = np.random.default_rng(seed)
+    size = len(next(iter(layers.values()))[0]); h = head(size)
     T = cv2.resize(trust(), (size, size), interpolation=cv2.INTER_LINEAR)
-    todo = np.flatnonzero((h['ok'] & (T < .995) & (h['outer'] > .5)).ravel())
     P, N = h['P'].reshape(-1, 3), h['N'].reshape(-1, 3)
-    names = list(layers); stack = [np.atleast_3d(layers[n][0]) for n in names]; width = [s.shape[2] for s in stack]
-    stack = np.concatenate(stack, 2).astype(np.float32); keep = np.concatenate([[layers[n][1]] * w for n, w in zip(names, width)])
-    # Clean skin to take from
+    names = list(layers); stack = [np.atleast_3d(layers[n][0]) for n in names]
+    keep = np.concatenate([[layers[n][1]] * s.shape[2] for n, s in zip(names, stack)]); stack = np.concatenate(stack, 2).astype(np.float32)
     Z, _, _ = L.zones(); big = lambda m: cv2.resize(m.astype(np.uint8), (size, size), interpolation=cv2.INTER_NEAREST) > 0
     y, z = h['P'][..., 1], h['P'][..., 2]
     face, neck = big(Z['cheek']) | big(Z['forehead']), big(Z['neck']) & (y < .165) & (y > .10) & (np.abs(h['P'][..., 0]) < .045)
@@ -183,9 +180,9 @@ def sew(layers, radius=.017, seed=5):
     source = []
     def soft(v, s):
         w = blur(v, s); return .75 * w * v[disc < 1].std(0) / np.maximum(w[disc < 1].std(0), 1e-9)
-    for where, many in ((face, 26), (neck, 26)):
+    for where, n in zip((face, neck), many):
         ids = np.flatnonzero((where & clean).ravel())
-        for i in rng.permutation(ids[spaced(P[ids][::3], .005, rng) * 3])[:many]:
+        for i in rng.permutation(ids[spaced(P[ids][::3], .005, rng) * 3])[:n]:
             (a,), (b,) = frames(N[i][None], np.zeros(1))
             q = P[i] + gx[..., None] * a + gy[..., None] * b
             # Onto the surface, and into the map between the texels nearest there
@@ -197,10 +194,24 @@ def sew(layers, radius=.017, seed=5):
             off = np.linalg.norm(near - to[:, None], axis=-1).min(1).reshape(gx.shape)
             v = np.stack([(stack[ry, rx, c] * w).sum(1).reshape(gx.shape) for c in range(stack.shape[2])], -1)
             # The map is skewed at the back: finer grain than this it draws as strokes, that turn at the seam
-            v = np.where(keep, soft(v, GRAIN / step), v - v[disc < .7].mean(0))      # and the rest is uneven, not darker
-            on = off < 3.3 * step
+            v = np.where(keep, soft(v, grain / step), v - v[disc < .7].mean(0))      # and the rest is uneven, not darker
+            on = off < max(3.3 * step, .00045)
             if on[disc < 1].mean() > .6:
                 source.append((where is neck, v, np.clip(blur(on.astype(np.float32), .0014 / step) * 2 - 1, 0, 1)))
+    return source, disc
+
+
+def sew(layers, radius=.017, seed=5):
+    """layers: maps (square, or with channels) of one kind of skin each, as {name: (map, energy)}. Where the scans
+    are not trusted they get patches (`radius` in metres) of the forehead, the cheeks and the front of the neck. `energy` keeps the contrast
+    of grain that does not match where patches meet; without it they are averaged."""
+    size = len(next(iter(layers.values()))[0]); step = STEP * 1024 / size; h = head(size); rng = np.random.default_rng(seed)
+    T = cv2.resize(trust(), (size, size), interpolation=cv2.INTER_LINEAR)
+    todo = np.flatnonzero((h['ok'] & (T < .995) & (h['outer'] > .5)).ravel())
+    P, N = h['P'].reshape(-1, 3), h['N'].reshape(-1, 3)
+    names = list(layers); stack = [np.atleast_3d(layers[n][0]) for n in names]; width = [s.shape[2] for s in stack]
+    stack = np.concatenate(stack, 2).astype(np.float32); keep = np.concatenate([[layers[n][1]] * w for n, w in zip(names, width)])
+    source, disc = pieces(layers, radius, rng, (26, 26), step, GRAIN); m = len(disc) // 2
     acc = np.zeros((len(todo), stack.shape[2]), np.float32); tot, sq = np.zeros(len(todo), np.float32), np.zeros(len(todo), np.float32)
     Q, M = P[todo], N[todo]; reach = cKDTree(Q)
     mid = spaced(Q[::3], .6 * radius, rng) * 3
@@ -210,7 +221,7 @@ def sew(layers, radius=.017, seed=5):
         rel = Q[t] - Q[i]; u, v = rel @ A[j], rel @ B[j]
         pick = [s for s in source if s[0] == (rng.random() > smooth(.17, .24, Q[i, 1]))]; _, tex, hold = pick[rng.integers(len(pick))]
         flip = rng.choice([-1, 1]); at = np.stack([v / step + m, flip * u / step + m])
-        ragged = cv2.resize(rng.normal(size=(7, 7)).astype(np.float32), gx.shape[::-1], interpolation=cv2.INTER_CUBIC)
+        ragged = cv2.resize(rng.normal(size=(7, 7)).astype(np.float32), disc.shape[::-1], interpolation=cv2.INTER_CUBIC)
         win = np.clip(1 - disc, 0, 1) * np.exp(.5 * ragged) * hold
         w = map_coordinates(win, at, order=1).astype(np.float32) ** 4
         for c in range(acc.shape[1]):
@@ -223,3 +234,69 @@ def sew(layers, radius=.017, seed=5):
     full[todo] = np.where(keep, full[todo] * np.sqrt(t) + sewn * np.sqrt(1 - t), full[todo] * t + sewn * (1 - t))
     full = full.reshape(stack.shape); at = np.cumsum([0] + width)
     return {n: full[..., a:b] if layers[n][0].ndim == 3 else full[..., a] for n, a, b in zip(names, at, at[1:])}
+
+
+def streaks(v):
+    """How far grain is from looking the same in all directions and all over: pores do, smeared photos and hairs do not."""
+    v = v - blur(v, 4); gy, gx = np.gradient(v); s = v.shape[0] / 12
+    a, b, c = (blur(q, s) for q in (gx * gx, gx * gy, gy * gy)); e = a + c + 1e-12
+    y, x = np.mgrid[:v.shape[0], :v.shape[0]] - v.shape[0] / 2; r = np.hypot(x, y) < v.shape[0] * .4
+    return np.percentile(np.sqrt((a - c) ** 2 + 4 * b * b)[r] / e[r], 80) + e[r].std() / e[r].mean() + .05 * np.percentile(np.abs(v[r]), 99.9) / v[r].std()
+
+
+def tile(maps, across, size, radius=.008, seed=3):
+    """A square of skin, `across` metres wide, that goes on into itself on all sides: {name: map} -> (size, size, layers).
+    From the pieces of the maps where the grain is the least drawn out, turned every way and all as strong."""
+    rng = np.random.default_rng(seed); step = across / size; out = []
+    source, disc = pieces({k: (v, True) for k, v in maps.items()}, radius, rng, (300, 0), step, .00005); m = len(disc) // 2
+    dy, dx = np.mgrid[-m:m + 1, -m:m + 1]
+    for c in range(len(maps)):
+        best = sorted((s[1:] for s in source), key=lambda s: streaks(s[0][..., c]))[:30]
+        print(list(maps)[c], 'drawn out: used up to', round(float(streaks(best[-1][0][..., c])), 2), 'of', round(float(max(streaks(s[1][..., c]) for s in source)), 2))
+        usual = np.median([v[..., c][disc < 1].std() for _, v, _ in source]) / .75      # as strong as in the face (`pieces` calms it)
+        acc, sq = np.zeros((2, size, size), np.float32)
+        n = int(np.ceil(across / (.55 * radius)))
+        for gy, gx in np.ndindex(n, n):
+            v, hold = best[rng.integers(len(best))]; v = v[..., c] * usual / v[..., c][disc < 1].std()
+            ragged = cv2.resize(rng.normal(size=(7, 7)).astype(np.float32), disc.shape, interpolation=cv2.INTER_CUBIC)
+            win = np.clip(1 - disc, 0, 1) * np.exp(.5 * ragged) * hold
+            turn, flip = rng.uniform(0, 2 * np.pi), rng.choice([-1, 1]); cs, sn = np.cos(turn), np.sin(turn)
+            at = np.stack([sn * dx + cs * dy + m, flip * (cs * dx - sn * dy) + m])
+            w = map_coordinates(win, at, order=1).astype(np.float32) ** 4
+            r, k = (((np.array([gy, gx]) + rng.uniform(-.3, .3, 2)) * size / n)).astype(int)
+            to = np.ix_((r + dy[:, 0]) % size, (k + dx[0]) % size)
+            acc[to] += w * map_coordinates(v, at, order=3); sq[to] += w * w
+        out.append(alike(acc / np.sqrt(np.maximum(sq, 1e-12)), rng))
+    return np.stack(out, -1)
+
+
+def alike(x, rng, rounds=12):
+    """Noise made into grain like x (Heeger & Bergen 1995): at every scale the same spread of dark and light, but no
+    direction and nothing of the skin it came from."""
+    f = np.hypot(np.fft.fftfreq(len(x))[:, None], np.fft.fftfreq(len(x))[None])
+    edges = [0, .008, .016, .032, .064, .128, 1]
+    bands = [(f >= a) & (f < b) for a, b in zip(edges, edges[1:])]
+    def match(v, like):
+        out = np.empty(v.size, np.float32); out[np.argsort(v, axis=None)] = np.sort(like, axis=None); return out.reshape(v.shape)
+    F = np.fft.fft2(x); want = [np.fft.ifft2(F * b).real for b in bands]
+    y = rng.normal(size=x.shape)
+    for _ in range(rounds):
+        y = match(y, x); G = np.fft.fft2(y)
+        y = sum(match(np.fft.ifft2(G * b).real, w) for b, w in zip(bands, want))
+    return y.astype(np.float32)
+
+
+def lines(across, size, seed=4):
+    """The net of fine lines that skin is parted into, finer than any scan shows: furrows between cells about half a
+    millimetre wide, here deeper, there gone. Goes on into itself like `tile`."""
+    rng = np.random.default_rng(seed); out = np.zeros((size, size), np.float32)
+    y, x = (np.mgrid[:size, :size] + .5) * across / size
+    waves = lambda n, lo: sum(rng.normal() * np.cos(2 * np.pi * (rng.integers(-lo, lo + 1) * x + rng.integers(-lo, lo + 1) * y) / across + rng.uniform(0, 7)) for _ in range(n)) / np.sqrt(n / 2)
+    for cell, part in ((.00062, .65), (.00036, .35)):
+        n = int(across / cell); g = np.stack(np.meshgrid(np.arange(n), np.arange(n), indexing='ij'), -1).reshape(-1, 2)
+        pts = ((g + rng.uniform(-.1, 1.1, g.shape)) * across / n) % across
+        q = np.stack([y + .22 * cell * waves(24, 50), x + .22 * cell * waves(24, 50)], -1) % across
+        d, _ = cKDTree(pts, boxsize=across).query(q.reshape(-1, 2), 2, workers=8)
+        furrow = 1 - smooth(0, .30, (d[:, 1] - d[:, 0]).reshape(size, size) / cell)
+        out -= part * furrow * (.45 + .55 * smooth(-1.5, 1.5, waves(24, 9)))
+    return out - out.mean()

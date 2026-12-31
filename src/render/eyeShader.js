@@ -6,6 +6,7 @@
  * - Eye outer: crystal-clear refractive cornea dome with Fresnel softbox catchlights.
  */
 import * as THREE from 'three';
+import { NOISE } from './noise.js';
 
 /** The lids are followed this far to each side of straight ahead (radians). */
 export const LID_REACH = 1.0;
@@ -108,22 +109,7 @@ export function createEyeInnerMaterial(textures = {}, side = 'left') {
         varying vec2 vEyeUv;
         varying vec3 vKeyLocalDir;
 
-        float eyeHash(vec2 p) {
-          p = fract(p * vec2(127.1, 311.7));
-          p += dot(p, p + 34.5);
-          return fract(p.x * p.y);
-        }
-
-        float eyeNoise(vec2 p) {
-          vec2 i = floor(p);
-          vec2 f = fract(p);
-          vec2 u = f * f * (3.0 - 2.0 * f);
-          return mix(
-            mix(eyeHash(i), eyeHash(i + vec2(1.0, 0.0)), u.x),
-            mix(eyeHash(i + vec2(0.0, 1.0)), eyeHash(i + vec2(1.0, 1.0)), u.x),
-            u.y
-          );
-        }
+        ${NOISE}
         `
       )
       .replace(
@@ -160,12 +146,12 @@ export function createEyeInnerMaterial(textures = {}, side = 'left') {
 
         // Dynamic pupil radius inside iris (scaled cleanly from user pupilSize 0..1)
         float pupilRad = mix(0.22, 0.52, clamp(uPupilSize, 0.0, 1.0));
-        float pupilMask = 1.0 - smoothstep(pupilRad - 0.045, pupilRad + 0.035, r + 0.030 * (eyeNoise(vec2(atan(irisVec.y, irisVec.x) * 4.0 + 20.0, uTurn)) - 0.5));
+        float pupilMask = 1.0 - smoothstep(pupilRad - 0.045, pupilRad + 0.035, r + 0.030 * (valueNoise(vec2(atan(irisVec.y, irisVec.x) * 4.0 + 20.0, uTurn)) - 0.5));
 
         // The ring around the pupil: uneven, without an edge
         float irisAng = atan(irisVec.y, irisVec.x);
-        float collar = r - pupilRad - 0.07 - 0.10 * eyeNoise(vec2(irisAng * 3.0 + 9.0, 1.7));
-        float collarette = exp(-collar * collar / 0.012) * (0.35 + 0.65 * eyeNoise(vec2(irisAng * 22.0, r * 3.0)));
+        float collar = r - pupilRad - 0.07 - 0.10 * valueNoise(vec2(irisAng * 3.0 + 9.0, 1.7));
+        float collarette = exp(-collar * collar / 0.012) * (0.35 + 0.65 * valueNoise(vec2(irisAng * 22.0, r * 3.0)));
 
         // Subtle radial color shift inside the iris (darker deep outer ring, brighter mid-stroma,
         // natural warm amber/hazel collarette around the pupil)
@@ -208,8 +194,8 @@ export function createEyeInnerMaterial(textures = {}, side = 'left') {
         // Slightly stronger rose tint on nasal inner corner
         float nasalMask = smoothstep(-0.25, -0.78, eyeDir.x * uSideSign);
         float ang = atan(eyeDir.y, eyeDir.x);
-        float vein = pow(eyeNoise(vec2(ang * 9.0, length(eyeDir.xy) * 14.0)), 3.2);
-        float vein2 = pow(eyeNoise(vec2(ang * 17.0 + 3.1, length(eyeDir.xy) * 22.0)), 4.0);
+        float vein = pow(valueNoise(vec2(ang * 9.0, length(eyeDir.xy) * 14.0)), 3.2);
+        float vein2 = pow(valueNoise(vec2(ang * 17.0 + 3.1, length(eyeDir.xy) * 22.0)), 4.0);
         float vessel = clamp((vein + vein2 * 0.7) * cornerMask, 0.0, 1.0);
         // Subtle warm pink lacrimal caruncle tint at inner nasal corner & delicate wet lower tear line
         float caruncleMask = smoothstep(-0.42, -0.78, eyeDir.x * uSideSign) * smoothstep(0.32, 0.0, abs(eyeDir.y));

@@ -21,6 +21,7 @@ const SKIN = 22;     // the lid's skin with the fold, up to where the head's own
 const OUTER = 6;     // the head's own skin
 const FIRST_SKIN = INSIDE + TEARS + EDGE + TURN;
 export const LID_ROWS = FIRST_SKIN + SKIN + OUTER;
+const EVEN = 8;      // rounds that even out the skin between the lid and the head's own
 const POLYGON = 14;  // corners of the curve that the rows of the skin are drawn along
 // Where the corners lie on a lid without a fold, as a share of the way
 const PLAIN = [0, 0.09, 0.18, 0.26, 0.32, 0.37, 0.41, 0.45, 0.50, 0.57, 0.66, 0.77, 0.88, 1];
@@ -92,7 +93,7 @@ export function createLids(buffer, { basePos, renderToOrig, indices, eyes }) {
     const side = Math.sin(Math.min(1, s) * Math.PI);
     const thick = lerp(lerp(THICK.nose, THICK.temple, s), upper ? THICK.upper : THICK.lower, Math.pow(side, 0.6));
     // The fold begins beside the nose, runs along the lid and fades out beyond the outer corner
-    const fold = upper ? smoothstep(s, 0.05, 0.24) * (1 - smoothstep(s, 0.90, 1)) : 0;
+    const fold = upper ? smoothstep(s, 0.05, 0.24) * (1 - smoothstep(s, 0.76, 1)) : 0;
     const height = upper ? 0.80 + 0.20 * side + 0.45 * smoothstep(s, 0.8, 1) : 1.25;
     const mid = smoothstep(side, 0.15, 0.85);
     const joins = lerp(s < 0.5 ? 10.2 : 7.4, upper ? 9 : 4.6, mid);
@@ -189,6 +190,34 @@ export function createLids(buffer, { basePos, renderToOrig, indices, eyes }) {
 
   // How the ring is painted: x = wet (the edge and the film of tears), y = the red corner, z = in the shade of the fold
   const paint = new Float32Array((first + 2 * POINTS) * 3);
+
+  // How much each point of the ring is evened out (0 to 1): the skin between the lid and the head's own, and all of it
+  // beyond the outer corner, where the fold ends. Not the edge of the lid, nor the fold, nor the seam to the head
+  const soft = new Float32Array(POINTS);
+  for (let c = 0; c < COLS; c++) for (let n = 0; n < SKIN + OUTER - 1; n++) {
+    const k = col[c], q = ((n + 1) / SKIN) * (POLYGON - 1);
+    const beyond = smoothstep(k.s, k.upper ? 0.76 : 0.72, 0.94) * smoothstep(n, 0, 7);
+    soft[c * LID_ROWS + FIRST_SKIN + n] = Math.max(beyond, k.upper ? smoothstep(q, 8.5, 11) : smoothstep(q, 2, 7)) * (n === SKIN + OUTER - 2 ? 0.5 : 1);
+  }
+  // Those points, each with its four neighbours, as places in the list of numbers
+  const evened = [...soft.keys()].filter((i) => soft[i]).map((i) => {
+    const c = Math.floor(i / LID_ROWS), r = i % LID_ROWS, at = (q, n) => (((q + COLS) % COLS) * LID_ROWS + n) * 3;
+    return [at(c, r), at(c + 1, r), at(c - 1, r), at(c, r - 1), at(c, r + 1)];
+  });
+  const cells = Uint32Array.from(evened.flat()), much = Float32Array.from(evened, ([i]) => soft[i / 3] * 0.75), moved = new Float32Array(evened.length * 3);
+  /** Lets every point of the ring lie as its neighbours do, as far as `soft` says. */
+  function even(out, base) {
+    const p = out.subarray(base * 3, (base + POINTS) * 3), n = much.length;
+    for (let round = 0; round < EVEN; round++) {
+      for (let k = 0, o = 0; k < n; k++) {
+        const i = cells[k * 5], a = cells[k * 5 + 1], b = cells[k * 5 + 2], c = cells[k * 5 + 3], d = cells[k * 5 + 4], w = much[k], q = w / 4;
+        moved[o++] = p[i] * (1 - w) + q * (p[a] + p[b] + p[c] + p[d]);
+        moved[o++] = p[i + 1] * (1 - w) + q * (p[a + 1] + p[b + 1] + p[c + 1] + p[d + 1]);
+        moved[o++] = p[i + 2] * (1 - w) + q * (p[a + 2] + p[b + 2] + p[c + 2] + p[d + 2]);
+      }
+      for (let k = 0, o = 0; k < n; k++) { const i = cells[k * 5]; p[i] = moved[o++]; p[i + 1] = moved[o++]; p[i + 2] = moved[o++]; }
+    }
+  }
 
   const dir = new THREE.Vector3(), E = new THREE.Vector3(), U = new THREE.Vector3(), L = new THREE.Vector3();
   const v1 = new THREE.Vector3(), v2 = new THREE.Vector3(), ahead = new THREE.Vector3();
@@ -445,6 +474,7 @@ export function createLids(buffer, { basePos, renderToOrig, indices, eyes }) {
         side.line[k.upper ? 'upper' : 'lower'].push([az, el]);
         side.edge[k.upper ? 'upper' : 'lower'].push({ s: k.s, point: base + c * LID_ROWS + LASH_ROW, e: E.toArray(), u: U.toArray() });
       }
+      even(out, base);
       side.edge.lower.reverse(); side.line.lower.reverse();
     }
   }
