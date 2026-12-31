@@ -294,9 +294,10 @@ def lines(across, size, seed=4):
     waves = lambda n, lo: sum(rng.normal() * np.cos(2 * np.pi * (rng.integers(-lo, lo + 1) * x + rng.integers(-lo, lo + 1) * y) / across + rng.uniform(0, 7)) for _ in range(n)) / np.sqrt(n / 2)
     for cell, part in ((.00062, .65), (.00036, .35)):
         n = int(across / cell); g = np.stack(np.meshgrid(np.arange(n), np.arange(n), indexing='ij'), -1).reshape(-1, 2)
-        pts = ((g + rng.uniform(-.1, 1.1, g.shape)) * across / n) % across
-        q = np.stack([y + .22 * cell * waves(24, 50), x + .22 * cell * waves(24, 50)], -1) % across
-        d, _ = cKDTree(pts, boxsize=across).query(q.reshape(-1, 2), 2, workers=8)
+        wrap = lambda v: np.where((v := v % across) < across, v, 0.)      # (the remainder of a tiny negative number is `across` itself)
+        pts = wrap((g + rng.uniform(-.1, 1.1, g.shape)) * across / n)
+        q = np.stack([y + .22 * cell * waves(24, 50), x + .22 * cell * waves(24, 50)], -1)
+        d, _ = cKDTree(pts, boxsize=across).query(wrap(q.reshape(-1, 2)), 2, workers=8)
         furrow = 1 - smooth(0, .30, (d[:, 1] - d[:, 0]).reshape(size, size) / cell)
         out -= part * furrow * (.45 + .55 * smooth(-1.5, 1.5, waves(24, 9)))
     return out - out.mean()

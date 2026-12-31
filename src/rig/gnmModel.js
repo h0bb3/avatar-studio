@@ -376,7 +376,7 @@ export async function loadGnmModel(textures, onProgress) {
     const inFace = (o) => meanPos[o * 3 + 2] > 0.02 && meanPos[o * 3 + 1] > 0.19;
     const skin = lidRing.index.subarray(0, lidRing.index.length - lidRing.own[0].length - lidRing.own[1].length);
     const finer = splitEdges(skin, (v) => renderToOrig[v], meanPos, (a, b, bends) => !(inMouth[a] && inMouth[b]) && bends > (inFace(a) && inFace(b) ? 0.00004 : 0.00012), first);
-    const index = new Uint32Array(finer.index.length + lidRing.own[0].length * 2);
+    const index = new Uint32Array(finer.index.length + lidRing.own[0].length + lidRing.own[1].length);
     index.set(finer.index); index.set(lidRing.own[0], finer.index.length); index.set(lidRing.own[1], finer.index.length + lidRing.own[0].length);
     return { ...finer, index };
   }
@@ -700,8 +700,8 @@ export async function loadGnmModel(textures, onProgress) {
   let lidsMoved = true;      // the head, its expression or the gaze is new since the lids were shaped
   let lidsRestMoved = true;
 
-  const shapeLids = (now, out, shut) => lidRing.shape({
-    now, out, shut, rest: canonicalRest, joints: jointPos, gaze: eyeGazeQuat, fold: semanticValues.lidFold, restChanged: lidsRestMoved,
+  const shapeLids = (now, out, shut, gaze = eyeGazeQuat) => lidRing.shape({
+    now, out, shut, rest: canonicalRest, joints: jointPos, gaze, fold: semanticValues.lidFold, restChanged: lidsRestMoved,
   });
   const DOZING = 0.3;   // how far the lids are shut when the grain is laid
   /** Moves the points of a head as one of the expressions does. */
@@ -720,7 +720,7 @@ export async function loadGnmModel(textures, onProgress) {
     const { geom, numVerts, renderToOrig, finer } = partMeta.skin, { aGrain, aGrainWay } = geom.attributes;
     const p = aGrain.array, out = aGrainWay.array, head = canonicalRest.slice();
     for (const side of ['l', 'r']) addExpression(head, expressionNames.indexOf(`eyes_closed_${side}`), DOZING);
-    shapeLids(head, p, [DOZING, DOZING]);
+    shapeLids(head, p, [DOZING, DOZING], new THREE.Quaternion());   // looking straight ahead, wherever the eyes are now
     for (let i = 0; i < numVerts; i++) for (let a = 0; a < 3; a++) p[i * 3 + a] = head[renderToOrig[i] * 3 + a];
     // (points that the map holds twice, at its seams, face the same way)
     const n = new Float32Array((numOrig + lidRing.count) * 3), own = (v) => (v < numVerts ? renderToOrig[v] : numOrig + v - numVerts) * 3;
@@ -2161,7 +2161,7 @@ export async function loadGnmModel(textures, onProgress) {
     getBaseOrigVertices: () => basePos,
     /** The lines the lashes grow from: per eye and lid the points from nose to temple, with the way out (e) and away from the eye (u) in the head's axes. */
     /** The skin as it is drawn, for the checks. */
-    getSkinSurface: () => partMeta.skin.geom,
+    getSkinSurface: () => ({ geom: partMeta.skin.geom, lids: [partMeta.skin.numVerts, partMeta.skin.numVerts + lidRing.count] }),
     getLashLines: () => ({ eyes: lidRing.sides.map((side) => ({ ...side.edge, ball: side.ballNow })), paint: lidRing.paint, points: partMeta.skin.geom.attributes.position.array, normals: partMeta.skin.geom.attributes.normal.array }),
     getLandmarksWorld,
     getHeadMatrix,

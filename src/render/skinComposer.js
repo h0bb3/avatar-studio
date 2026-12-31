@@ -310,8 +310,8 @@ export async function createSkinComposer(renderer, size = 2048) {
     }
   }
 
-  let lastKey = '';
-  renderer.domElement.addEventListener('webglcontextrestored', () => { lastKey = ''; });
+  let lastKey = '', grainDrawn = null;
+  renderer.domElement.addEventListener('webglcontextrestored', () => { lastKey = ''; grainDrawn = null; });
 
   /** Where the red of the lips ends in the map: points round both lips, as [u, v]. */
   function setLipEdge(points) {
@@ -351,9 +351,12 @@ export async function createSkinComposer(renderer, size = 2048) {
     quad.material = skinMat;
     renderer.setRenderTarget(target);
     renderer.render(scene, camera);
-    quad.material = grainMat;
-    renderer.setRenderTarget(grainTarget);
-    renderer.render(scene, camera);
+    if (grainDrawn !== grainMat.uniforms.uPores.value) {
+      quad.material = grainMat;
+      renderer.setRenderTarget(grainTarget);
+      renderer.render(scene, camera);
+      grainDrawn = grainMat.uniforms.uPores.value;
+    }
     renderer.setRenderTarget(keep);
     renderer.toneMapping = tone;
     return true;

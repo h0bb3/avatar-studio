@@ -320,8 +320,11 @@ export function createSkinMaterial(textures = {}, opts = {}) {
         const vec3 GRAIN_U[9] = vec3[9](vec3(1, 0, 0), vec3(0, 0, 1), vec3(1, 0, 0), vec3(0.7071, 0, -0.7071), vec3(0.7071, 0, 0.7071), vec3(1, 0, 0), vec3(1, 0, 0), vec3(0, 0, 1), vec3(0, 0, 1));
         const vec3 GRAIN_V[9] = vec3[9](vec3(0, 1, 0), vec3(0, 1, 0), vec3(0, 0, 1), vec3(0, 1, 0), vec3(0, 1, 0), vec3(0, 0.7071, -0.7071), vec3(0, 0.7071, 0.7071), vec3(0.7071, 0.7071, 0), vec3(-0.7071, 0.7071, 0));
         vec4 grainAt() {
+          float here = (1.0 - 0.5 * texture2D(uSkinMasks, vSkinUv).r)
+            * (1.0 - max(vLid.x, vLid.y)) * (1.0 - smoothstep(0.12, 0.78, vMouthSock));
           vec3 from = fract(uSkinSeed * vec3(0.37, 0.73, 0.19)) * GRAIN_WIDE;
           vec3 at = (vGrain + from) / GRAIN_WIDE, ax = dFdx(vGrain) / GRAIN_WIDE, ay = dFdy(vGrain) / GRAIN_WIDE;
+          if (here < 0.004) return vec4(0.0);     // the wet edge of the lids and the inside of the mouth
           vec3 way = normalize(vGrainWay);
           vec4 g = vec4(0.0);
           float energy = 1e-9;
@@ -337,8 +340,7 @@ export function createSkinMaterial(textures = {}, opts = {}) {
           // Grain that does not match is added in energy
           g /= sqrt(energy);
           g.xyz *= GRAIN_TEXELS / (GRAIN_WIDE * GRAIN_SLOPE);
-          return g * (1.0 - 0.5 * texture2D(uSkinMasks, vSkinUv).r)
-            * (1.0 - max(vLid.x, vLid.y)) * (1.0 - smoothstep(0.12, 0.78, vMouthSock));
+          return g * here;
         }
 
         // Smooth analytical facial wrinkle field (zero mesh-triangle faceting!)

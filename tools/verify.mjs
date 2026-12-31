@@ -993,29 +993,27 @@ async function main() {
       && lids.lowerMm[0] > 4.5 && lids.lowerMm[1] < 6.2, lids);
 
     // 13b3. The skin's grain lies evenly on every avatar's own head (in the map, some heads drew it out to three times its
-    // length and pores became fur), also when a slider has changed it, and no edge of the face stands out as a corner
+    // length and pores became fur), also when a slider or the asymmetry has changed it and when the lids shut, and wherever
+    // the eyes looked meanwhile. And no edge of the face stands out as a corner
     const skin = await page.evaluate(() => {
-      const s = window.__avatarStudio, worst = { heads: 0, triangles: 1e9, drawnOut: 0, cornerMm: 0 };
+      const s = window.__avatarStudio, worst = { heads: 0, triangles: 1e9, lidTriangles: 1e9, drawnOut: 0, lidsDrawnOut: 0, turnedAway: 0, gazeMm: 0, cornerMm: 0 };
       const at = (a, i) => [a[i * 3], a[i * 3 + 1], a[i * 3 + 2]], less = (a, b) => a.map((v, k) => (v - b[k]) * 1000);
-      const dot = (a, b) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
-      s.setExpressionPreset('neutral');
-      for (const [preset, sliders] of [...['nordicStudio', 'warmEditorial', 'silverSage', 'eastAsianPortrait', 'afroTexturedStudio', 'androgynousMinimal', 'elin', 'leila', 'amara'].map((p) => [p, {}]), ['nordicStudio', { faceWidth: 1, noseLength: 1, eyeSize: 1 }], ['elin', { faceWidth: -1, noseLength: -1, lidFold: 1 }]]) {
-        s.applyPreset(preset); s.setSemanticSliders(sliders); s.setExpressions({}); s.renderFrames(2);
-        const { index, position, normal, grain, inner } = s.getSkin();
-        let area = 0, out = 0, triangles = 0;
+      const dot = (a, b) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2], most = (key, v) => { worst[key] = Math.max(worst[key], Number.isFinite(v) ? v : Infinity); };
+      /** The share of the skin where a round spot of the grain comes out more than `limit` times as long as it is wide. */
+      const measure = ({ index, position, normal, grain, grainWay, inner, lids }, wanted, limit) => {
+        let area = 0, out = 0, away = 0, triangles = 0;
         const bends = [];
         for (let t = 0; t < index.length; t += 3) {
           const v = [index[t], index[t + 1], index[t + 2]], p = v.map((i) => at(position, i));
-          // The face, from the chin to the hairline and out to the temples; not the inside of nose and mouth or the wet edge of the lids
-          if (v.some((i) => inner[i]) || p.some(([x, y, z]) => z < 0.05 || y < 0.19 || y > 0.36)) continue;
+          if (v.some((i) => inner[i]) || !wanted(v, p, lids)) continue;
           const g = v.map((i) => at(grain, i)), [gu, gv, pu, pv] = [less(g[1], g[0]), less(g[2], g[0]), less(p[1], p[0]), less(p[2], p[0])];
           const size = Math.sqrt(Math.max(0, dot(pu, pu) * dot(pv, pv) - dot(pu, pv) ** 2)) / 2;
           if (size < 1e-4) continue;
-          // How a round spot of the grain comes out on the skin: length against breadth
           const l = Math.sqrt(dot(gu, gu)), x = dot(gu, gv) / l, y = Math.sqrt(Math.max(1e-12, dot(gv, gv) - x * x));
           const c = pu.map((q) => q / l), d = pv.map((q, k) => (q - x * c[k]) / y), a = dot(c, c), b = dot(d, d), h = Math.hypot((a - b) / 2, dot(c, d));
           triangles++; area += size;
-          if (!(Math.sqrt((a + b) / 2 + h) < 1.6 * Math.sqrt(Math.max(1e-9, (a + b) / 2 - h)))) out += size;
+          if (!(Math.sqrt((a + b) / 2 + h) < limit * Math.sqrt(Math.max(1e-9, (a + b) / 2 - h)))) out += size;
+          if (!(v.reduce((sum, i) => sum + dot(at(normal, i), at(grainWay, i)), 0) / 3 > 0.7)) away += size;
           // How far the round skin stands out over the middle of a straight edge
           for (let k = 0; k < 3; k++) {
             const [i, j] = [v[k], v[(k + 1) % 3]], e = less(at(position, j), at(position, i));
@@ -1023,13 +1021,32 @@ async function main() {
           }
         }
         bends.sort((a, b) => a - b);
-        worst.heads++; worst.triangles = Math.min(worst.triangles, triangles);
-        worst.drawnOut = Math.max(worst.drawnOut, out / area); worst.cornerMm = Math.max(worst.cornerMm, bends[Math.floor(bends.length * 0.999)]);
+        return { triangles, out: out / area, away: away / area, bend: bends[Math.floor(bends.length * 0.999)] };
+      };
+      // The face from the chin to the hairline and out to the temples, without the lids; and the lids by themselves
+      const isLid = (v, lids) => v.every((i) => i >= lids[0] && i < lids[1]);
+      const face = (v, p, lids) => !isLid(v, lids) && p.every(([, y, z]) => z >= 0.05 && y >= 0.19 && y <= 0.36), lid = (v, p, lids) => isLid(v, lids);
+      const heads = [...['nordicStudio', 'warmEditorial', 'silverSage', 'eastAsianPortrait', 'afroTexturedStudio', 'androgynousMinimal', 'elin', 'leila', 'amara'].map((p) => [p, {}, 0.35]), ['nordicStudio', { faceWidth: 1, noseLength: 1, eyeSize: 1 }, 1], ['elin', { faceWidth: -1, noseLength: -1, lidFold: 1 }, 0]];
+      const shut = (v) => s.setExpressions({ eyes_closed_l: v, eyes_closed_r: v });
+      s.setExpressionPreset('neutral');
+      for (const [preset, sliders, asymmetry] of heads) {
+        const dress = () => { s.applyPreset(preset); s.setSemanticSliders(sliders); s.setAsymmetry({ asymmetry }); shut(0); s.renderFrames(2); };
+        s.setGaze(1, -1); dress();
+        const aside = s.getSkin().grain.slice();
+        s.setGaze(0, 0); dress();
+        const open = s.getSkin(), all = measure(open, face, 1.6);
+        most('gazeMm', open.grain.reduce((m, v, i) => Math.max(m, Math.abs(v - aside[i])), 0) * 1000);
+        shut(1); s.renderFrames(2);
+        const lids = measure(s.getSkin(), lid, 2.2);
+        worst.heads++; worst.triangles = Math.min(worst.triangles, all.triangles); worst.lidTriangles = Math.min(worst.lidTriangles, lids.triangles);
+        most('drawnOut', all.out); most('turnedAway', all.away); most('cornerMm', all.bend); most('lidsDrawnOut', lids.out);
       }
+      shut(0);
       s.applyPreset('nordicStudio');
       return worst;
     });
-    assertCheck('skin_grain_lies_even_and_the_face_is_round', skin.heads === 11 && skin.triangles > 15000 && skin.drawnOut < 0.02 && skin.cornerMm < 0.12, skin);
+    assertCheck('skin_grain_lies_even_and_the_face_is_round', skin.heads === 11 && skin.triangles > 10000 && skin.lidTriangles > 5000 && skin.drawnOut < 0.02
+      && skin.lidsDrawnOut < 0.12 && skin.turnedAway < 0.02 && skin.gazeMm < 0.001 && skin.cornerMm < 0.12, skin);
 
     // 13c. Swedish decimal & spaced-thousands expansion assertion
     const svTimeline = await page.evaluate(() =>
