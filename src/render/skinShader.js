@@ -363,7 +363,7 @@ export function createSkinMaterial(textures = {}, opts = {}) {
           float ang = atan(oy, max(ox, 0.0005));
           float cEnv = smoothstep(0.002, 0.009, ox) * smoothstep(0.026, 0.011, rCrow)
             * smoothstep(0.85, 0.35, abs(ang)) * smoothstep(0.062, 0.098, p.z);
-          float crow = cEnv * pow(0.5 + 0.5 * cos(ang * mix(11.0, 19.0, hash21(own + side)) + 6.0 * hash21(own + side + 5.0) + (fbm2(p.yz * 190.0 + own) - 0.5) * 7.0), 2.4)
+          float crow = 0.75 * cEnv * pow(0.5 + 0.5 * cos(ang * mix(11.0, 19.0, hash21(own + side)) + 6.0 * hash21(own + side + 5.0) + (fbm2(p.yz * 190.0 + own) - 0.5) * 7.0), 1.7)
             * (0.35 + 0.95 * fbm2(p.yz * 110.0 - own));
 
           // z: soft nasolabial folds sweeping smoothly from nose alae past mouth corners

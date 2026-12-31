@@ -192,30 +192,31 @@ export function createLids(buffer, { basePos, renderToOrig, indices, eyes }) {
   const paint = new Float32Array((first + 2 * POINTS) * 3);
 
   // How much each point of the ring is evened out (0 to 1): the skin between the lid and the head's own, and all of it
-  // beyond the outer corner, where the fold ends. Not the edge of the lid, nor the fold, nor the seam to the head
-  const soft = new Float32Array(POINTS);
+  // beyond the outer corner, where the fold ends. Not the edge of the lid, nor the seam to the head. The fold is evened
+  // only from the nose to the temple (`along`), so that it keeps its shape: its line swung to and fro near the temple,
+  // since the columns there lean different ways, and that looked like a corner
+  const evened = [];
   for (let c = 0; c < COLS; c++) for (let n = 0; n < SKIN + OUTER - 1; n++) {
     const k = col[c], q = ((n + 1) / SKIN) * (POLYGON - 1);
     const beyond = smoothstep(k.s, k.upper ? 0.76 : 0.72, 0.94) * smoothstep(n, 0, 7);
-    soft[c * LID_ROWS + FIRST_SKIN + n] = Math.max(beyond, k.upper ? smoothstep(q, 8.5, 11) : smoothstep(q, 2, 7)) * (n === SKIN + OUTER - 2 ? 0.5 : 1);
+    const soft = Math.max(beyond, k.upper ? smoothstep(q, 8.5, 11) : smoothstep(q, 2, 7)) * (n === SKIN + OUTER - 2 ? 0.5 : 1);
+    const along = k.upper ? smoothstep(k.s, 0.30, 0.50) * smoothstep(n, 0, 5) * (1 - soft) : 0;
+    const at = (column, row) => (((column + COLS) % COLS) * LID_ROWS + FIRST_SKIN + row) * 3;
+    if (soft + along) evened.push({ at: [at(c, n), at(c + 1, n), at(c - 1, n), at(c, n - 1), at(c, n + 1)], across: soft * 0.1875, along: soft * 0.1875 + along * 0.3 });
   }
   // Those points, each with its four neighbours, as places in the list of numbers
-  const evened = [...soft.keys()].filter((i) => soft[i]).map((i) => {
-    const c = Math.floor(i / LID_ROWS), r = i % LID_ROWS, at = (q, n) => (((q + COLS) % COLS) * LID_ROWS + n) * 3;
-    return [at(c, r), at(c + 1, r), at(c - 1, r), at(c, r - 1), at(c, r + 1)];
-  });
-  const cells = Uint32Array.from(evened.flat()), much = Float32Array.from(evened, ([i]) => soft[i / 3] * 0.75), moved = new Float32Array(evened.length * 3);
-  /** Lets every point of the ring lie as its neighbours do, as far as `soft` says. */
+  const cells = Uint32Array.from(evened.flatMap((e) => e.at)), much = Float32Array.from(evened.flatMap((e) => [e.along, e.across])), moved = new Float32Array(evened.length * 3);
+  /** Lets every point of the ring lie as its neighbours do, as far as it is evened out. */
   function even(out, base) {
-    const p = out.subarray(base * 3, (base + POINTS) * 3), n = much.length;
+    const p = out.subarray(base * 3, (base + POINTS) * 3), points = evened.length;
     for (let round = 0; round < EVEN; round++) {
-      for (let k = 0, o = 0; k < n; k++) {
-        const i = cells[k * 5], a = cells[k * 5 + 1], b = cells[k * 5 + 2], c = cells[k * 5 + 3], d = cells[k * 5 + 4], w = much[k], q = w / 4;
-        moved[o++] = p[i] * (1 - w) + q * (p[a] + p[b] + p[c] + p[d]);
-        moved[o++] = p[i + 1] * (1 - w) + q * (p[a + 1] + p[b + 1] + p[c + 1] + p[d + 1]);
-        moved[o++] = p[i + 2] * (1 - w) + q * (p[a + 2] + p[b + 2] + p[c + 2] + p[d + 2]);
+      for (let k = 0, o = 0; k < points; k++) {
+        const i = cells[k * 5], a = cells[k * 5 + 1], b = cells[k * 5 + 2], c = cells[k * 5 + 3], d = cells[k * 5 + 4], v = much[k * 2], w = much[k * 2 + 1], own = 1 - 2 * (v + w);
+        moved[o++] = p[i] * own + v * (p[a] + p[b]) + w * (p[c] + p[d]);
+        moved[o++] = p[i + 1] * own + v * (p[a + 1] + p[b + 1]) + w * (p[c + 1] + p[d + 1]);
+        moved[o++] = p[i + 2] * own + v * (p[a + 2] + p[b + 2]) + w * (p[c + 2] + p[d + 2]);
       }
-      for (let k = 0, o = 0; k < n; k++) { const i = cells[k * 5]; p[i] = moved[o++]; p[i + 1] = moved[o++]; p[i + 2] = moved[o++]; }
+      for (let k = 0, o = 0; k < points; k++) { const i = cells[k * 5]; p[i] = moved[o++]; p[i + 1] = moved[o++]; p[i + 2] = moved[o++]; }
     }
   }
 
@@ -269,7 +270,7 @@ export function createLids(buffer, { basePos, renderToOrig, indices, eyes }) {
       const aC = a0 + shows;
       // The skin above stands out from the lid. Under a heavy brow it hangs down from it, instead of running in under it
       const hangs = C * (zj - 0.7 * Math.max(0, yj - y0 - shows) + aC * S + (h0 * S * S) / C) - h0;
-      const full = Math.max(fold.full * (0.35 + 0.65 * open), hangs * open), aK = aC + 0.45 * open;
+      const least = fold.full * (0.35 + 0.65 * open), full = (least + hangs * open + Math.hypot(least - hangs * open, 0.9)) / 2, aK = aC + 0.45 * open;
       // Seen from straight ahead its lip hides the crease
       const over = Math.max(fold.over, 0.45 + full * (S / C)) * open, aF = aK - over;
       // Under a heavy brow the head's own skin lies straight ahead of the lid, lower than the lip turns up. The lip then
