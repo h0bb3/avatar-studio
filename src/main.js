@@ -628,7 +628,7 @@ async function init() {
   function buildShaderAppearance() {
     const hs = state.hair || {};
     const bs = hs.beardStyle;
-    const hairShade = hairSystem?.getShade(); // of the style that is on: the one before until a new one has loaded
+    const scalp = hairSystem?.getShade(hs.style);
     const isCardBeard = bs === 'shortBoxed' || bs === 'fullBeard' || bs === 'goatee' || bs === 'mustache';
     return {
       ...state.appearance,
@@ -650,8 +650,8 @@ async function init() {
       beardColor: hs.beardColor || hs.color || state.appearance.stubbleColor,
       hairColor: hs.color,
       hairGray: hs.gray ?? 0,
-      hairShade,
-      hairlineTint: hairShade ? (hs.style === 'buzz' ? 0.85 : 0.62) * Math.min(1, 0.25 + 0.75 * (hs.density ?? 1)) : 0, // thin hair shows the scalp
+      hairShade: scalp?.map ?? null,
+      hairlineTint: (scalp?.strength ?? 0) * Math.min(1, 0.25 + 0.75 * (hs.density ?? 1)), // thin hair shows the scalp
     };
   }
 

@@ -359,7 +359,7 @@ export function createGroomHair({ beard = false } = {}) {
         .then((r) => { if (!r.ok) throw new Error(`HTTP ${r.status} for ${entry.bin}`); return r.arrayBuffer(); });
       const shade = entry.shade ? new THREE.TextureLoader().loadAsync(`./assets/hair/${entry.shade}`) : null;
       records.set(id, Promise.all([locks, shade])
-        .then(([buf, map]) => { const rec = makeRecord(entry, buf, map); records.set(id, rec); return rec; })
+        .then(([buf, map]) => { const rec = makeRecord(entry, buf, map && { map, strength: id === 'buzz' ? 0.85 : 0.62 }); records.set(id, rec); return rec; })
         .catch((err) => {
           console.error('[Hair] Could not load', id, err);
           setTimeout(() => records.delete(id), 5000); // then it may be tried again
@@ -542,8 +542,15 @@ export function createGroomHair({ beard = false } = {}) {
       cage = Uint16Array.from(manifest.cage);
       for (const e of beard ? manifest.beards : manifest.hair) entries.set(e.id, e);
     },
-    /** How much of the skin the hair that is on covers (`write_shade` in scripts/build_hair_grooms.py). */
-    getShade: () => shown?.shade ?? null,
+    /**
+     * The shade on the scalp under the hair that the next update shows: this style, or the one before while it loads.
+     * `map` is how much of the skin the hair covers (`write_shade` in scripts/build_hair_grooms.py). Null when bald.
+     */
+    getShade(style) {
+      if (!entries.has(style)) return null;
+      const rec = records.get(style);
+      return (rec && !(rec instanceof Promise) ? rec : shown)?.shade ?? null;
+    },
     /** Waits until the style last asked for is loaded and shown. False: it could not be loaded, the one before is still on. */
     async ready() {
       let id, rec;
@@ -554,7 +561,7 @@ export function createGroomHair({ beard = false } = {}) {
     dispose() {
       for (const rec of records.values()) {
         if (rec instanceof Promise) continue;
-        rec.geom.dispose(); rec.strands.dispose(); rec.mesh.material.dispose(); rec.own.uRoots.value.dispose(); rec.mesh.customDepthMaterial.dispose(); rec.shade?.dispose();
+        rec.geom.dispose(); rec.strands.dispose(); rec.mesh.material.dispose(); rec.own.uRoots.value.dispose(); rec.mesh.customDepthMaterial.dispose(); rec.shade?.map.dispose();
       }
       atlas.dispose();
     },

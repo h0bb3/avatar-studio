@@ -67,6 +67,7 @@ export function createSkinMaterial(textures = {}, opts = {}) {
   const beardMasksTex = configureDataTexture(textures.beardMasks || textures.beard_masks) || makeFallbackTex(0, 0, 0, 0);
   const suppliedHairlineMask = textures.hairlineMask || textures.hairline_mask;
   const hairlineMaskTex = configureDataTexture(suppliedHairlineMask) || makeFallbackTex(0, 0, 0, 0);
+  const noShade = makeFallbackTex(0, 0, 0, 255);
   const photoAlbedoFallback = makeFallbackTex(0, 0, 0, 0, THREE.SRGBColorSpace);
 
   const skinMarkPosArr = Array.from({ length: MAX_SKIN_MARKS }, () => new THREE.Vector4(0, 0, 0, 0.001));
@@ -105,7 +106,7 @@ export function createSkinMaterial(textures = {}, opts = {}) {
     uBrowShape: { value: new THREE.Vector3() },
     uBrowColor: { value: new THREE.Color('#34251d') },
     uHairlineTint: { value: 0.0 },
-    uHairShade: { value: makeFallbackTex(0, 0, 0, 255) }, // of the hairstyle: how much hair lies over the skin (r), well inside the hairline (g)
+    uHairShade: { value: noShade }, // of the hairstyle: how much hair lies over the skin (r), well inside the hairline (g)
     uDebugScalpMagenta: { value: 0.0 },
     uHairColor: { value: new THREE.Color('#2d221a') },
     uHairGray: { value: 0.0 },
@@ -1011,7 +1012,7 @@ export function createSkinMaterial(textures = {}, opts = {}) {
     if (appearanceState.hairlineTint !== undefined) {
       uniforms.uHairlineTint.value = THREE.MathUtils.clamp(appearanceState.hairlineTint, 0, 1);
     }
-    if (appearanceState.hairShade) uniforms.uHairShade.value = appearanceState.hairShade;
+    if (appearanceState.hairShade !== undefined) uniforms.uHairShade.value = appearanceState.hairShade ?? noShade;
     if (appearanceState.debugScalpMagenta !== undefined) {
       uniforms.uDebugScalpMagenta.value = appearanceState.debugScalpMagenta ? 1.0 : 0.0;
     }

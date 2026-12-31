@@ -162,7 +162,7 @@ _HL = PchipInterpolator(
 # Hair worn long grows from another hairline: the one above is a man's, low over the forehead and with bare temples,
 # and under long hair it left a low, square forehead as wide as the face. This one is where hair begins on the
 # registered heads of 118 scanned women, seen from the front: 10 mm higher in the middle, 11 to 17 mm further down at
-# the temples. The scalp under it is tinted from the mask's own channel (G).
+# the temples.
 _HL_ROUND = PchipInterpolator(
     [0, 9, 15, 21, 27, 33, 39, 45, 51, 57, 62, 67, 71, 78, 83, 89, 100, 106, 110, 114, 119, 130, 145, 160, 180],
     [0.3745, 0.3745, 0.3735, 0.3710, 0.3665, 0.3585, 0.3490, 0.3370, 0.3270, 0.3100, 0.2970, 0.2820, 0.2740, 0.2745, 0.2920,
@@ -1610,7 +1610,7 @@ def style_lowBun(gr):
     P = grow(gr.f, gr.fs, gr.p[i], gr.n[i], rng.uniform(0.014, 0.045, m), lambda q, u: v3(np.sign(q[:, 0]) * 0.1, -1.0, 0.1) + noise3(q, 26, 138) * 0.8, np.full(m, 0.004), 0.012, rng.random(m), rng.uniform(0.1, 0.4, m), stiff=0.12, hug=0.1)
     out.append(dict(P=resample(push_out(P, gr.f, gr.fs, 0.0008), k), width=card_width(k, rng.uniform(0.0020, 0.0036, m), tip=0.4), tile=np.full(m, 6), root=i, roll=0.4))
     knot = knot_of_hair(gr, 140, at + axis * 0.004, axis, (0.036, 0.024), k)
-    return [dict(vi=gr.vi[l['root']]) | l for l in out + knot]
+    return [l if "vi" in l else l | dict(vi=gr.vi[l["root"]]) for l in out + knot]
 
 
 def style_curls(gr):
