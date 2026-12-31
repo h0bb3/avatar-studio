@@ -723,16 +723,21 @@ export async function loadGnmModel(textures, onProgress) {
     aGrain.needsUpdate = aGrainWay.needsUpdate = true;
   }
 
+  /** Hands the shades and colours of the lids, as they were last shaped, to the drawn skin. */
+  function paintLids() {
+    const { aLid } = partMeta.skin.geom.attributes, from = partMeta.skin.numVerts * 3;
+    aLid.array.set(lidRing.paint.subarray(from), from);
+    aLid.clearUpdateRanges(); aLid.addUpdateRange(from, lidRing.count * 3);
+    aLid.needsUpdate = true;
+  }
+
   /** Shapes the eyelids on the head as it is now, and lays them into the drawn skin after its own points. */
   function placeLids() {
     if (lidsMoved) {
       if (lidsRestMoved) layGrain();
       shapeLids(canonicalExpr, lidPos, ['l', 'r'].map((side) => clamp(exprDict[`eyes_closed_${side}`] || 0, 0, 1)));
       lidsMoved = lidsRestMoved = false;
-      const { aLid } = partMeta.skin.geom.attributes, from = partMeta.skin.numVerts * 3;
-      aLid.array.set(lidRing.paint.subarray(from), from);
-      aLid.clearUpdateRanges(); aLid.addUpdateRange(from, lidRing.count * 3);
-      aLid.needsUpdate = true;
+      paintLids();
     }
     const { geom } = partMeta.skin;
     const start = partMeta.skin.numVerts, end = start + lidRing.count;
@@ -1585,10 +1590,13 @@ export async function loadGnmModel(textures, onProgress) {
       const flat = skinMatCtrl.createFlatMaterial();
       const mesh = new THREE.Mesh(partMeta.skin.geom, flat);
       mesh.frustumCulled = false;
+      // With the expressions in the file its eyes are open at rest, and the veins and lines of a shut lid stay out of the picture
+      if (includeMorphs) { shapeLids(canonicalRest, new Float32Array(lidPos.length), [0, 0]); paintLids(); }
       const canvas = document.createElement('canvas');
       canvas.width = canvas.height = S;
       canvas.getContext('2d').putImageData(new ImageData(skinComposer.bake(mesh, S), S, S), 0, 0);
       flat.dispose();
+      lidsMoved = true; placeLids();
       const tex = new THREE.CanvasTexture(canvas);
       tex.colorSpace = THREE.SRGBColorSpace;
       tempTextures.push(tex);

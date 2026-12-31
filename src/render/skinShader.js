@@ -356,10 +356,10 @@ export function createSkinMaterial(textures = {}, opts = {}) {
         // lid unrolls its fold, pores and spots would be streaks
         float drawnOut() {
           #ifndef STANDARD
-          return 0.0;      // the picture for a GLB is baked with a plainer material, and with the eyes open
+          return 0.0;      // the picture for a GLB is baked flat, with a plainer material
           #else
-          vec3 a = dFdx(vGrain), b = dFdy(vGrain), c = dFdx(vViewPosition), d = dFdy(vViewPosition);
-          float A = dot(a, a), B = dot(a, b), C = dot(b, b), E = dot(c, c), F = dot(c, d), G = dot(d, d), whole = max(E * G - F * F, 1e-26);
+          vec3 a = dFdx(vGrain) * 1000.0, b = dFdy(vGrain) * 1000.0, c = dFdx(vViewPosition) * 1000.0, d = dFdy(vViewPosition) * 1000.0;
+          float A = dot(a, a), B = dot(a, b), C = dot(b, b), E = dot(c, c), F = dot(c, d), G = dot(d, d), whole = max(E * G - F * F, 1e-4 * E * G + 1e-12);      // (in mm; the floor is for skin seen edge on)
           float half_ = 0.5 * (G * A - 2.0 * F * B + E * C) / whole;
           return 1.0 - smoothstep(0.20, 0.42, sqrt(max(half_ - sqrt(max(half_ * half_ - (A * C - B * B) / whole, 0.0)), 0.0)));
           #endif
@@ -545,15 +545,15 @@ export function createSkinMaterial(textures = {}, opts = {}) {
         vec3 painted = texture2D(uSkinMap, vSkinUv).rgb;
         vec3 baseCol = mix(painted / 12.92, pow((painted + 0.055) / 1.055, vec3(2.4)), step(0.04045, painted));
 
+        float loose = drawnOut();      // (outside every branch, as derivatives must be)
         // The learned map is dark with lashes near the eyes: the lids take the tone of the skin further out, a little redder
         if (vLidSkin.z > 0.001) {
           vec3 here = pow(textureLod(uSkinMap, vSkinUv, 2.0).rgb, vec3(2.2)), there = pow(textureLod(uSkinMap, vLidSkin.xy, 4.0).rgb, vec3(2.2));
-          baseCol *= pow(here / max(baseCol, vec3(0.004)), vec3(mix(0.6, 1.0, drawnOut()) * vLidSkin.z));      // what is painted there was a scan's lid, and blotches
+          baseCol *= pow(here / max(baseCol, vec3(0.004)), vec3(mix(0.6, 1.0, loose) * vLidSkin.z));      // what is painted there was a scan's lid, and blotches
           baseCol *= mix(vec3(1.0), there / max(here, vec3(0.004)) * mix(vec3(0.88, 0.84, 0.84), vec3(0.98, 0.965, 0.955), max(-vLid.z, 0.0)), 0.90 * vLidSkin.z);
         }
 
         // Pores are darker than the skin between them, and more red
-        float loose = drawnOut();
         skinGrain = grainAt() * (1.0 - 0.9 * loose);
         // (the skin of the lids is thin and finer: there they are blotches)
         baseCol *= exp(vec3(0.77, 1.07, 1.37) * skinGrain.w * (1.0 - 0.6 * vLidSkin.z));
