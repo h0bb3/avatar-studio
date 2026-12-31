@@ -13,39 +13,43 @@ THREE.ShaderChunk.shadowmap_pars_fragment = THREE.ShaderChunk.shadowmap_pars_fra
   /* glsl */ `
   float softboxShadow( sampler2D map, vec2 mapSize, float bias, float softbox, vec4 coord ) {
     vec3 p = coord.xyz / coord.w;
-    #ifdef SHADOW_LEANS
-      vec3 across = dFdx( p ), down = dFdy( p );
-    #endif
     if ( p.z > 1.0 || any( lessThan( p.xy, vec2( 0.0 ) ) ) || any( greaterThan( p.xy, vec2( 1.0 ) ) ) ) return 1.0;
     p.z += bias;
+    // Depth range over map width, both set in createStudioScene.
+    float deep = SHADOW_DEPTH / SHADOW_WIDTH;
     // Skin that leans away from the lamp lies deeper on one side of the disc looked up below. Measured against one
     // depth it shaded itself there, and a cheek got a dark edge from cheekbone to jaw, like one that sags.
-    vec2 lean = vec2( 0.0 );
+    // The lean comes from the smooth normal: measured on the triangles it jumps from one to the next where the skin
+    // turns past the lamp, and the shadow under the jaw got a ragged edge with pale spots.
+    vec2 lean = vec2( 0.0 ), aside = vec2( 0.0 );
     #ifdef SHADOW_LEANS
-      float area = across.x * down.y - across.y * down.x;
-      // (seen edge-on by the lamp it has no lean that can be measured)
-      if ( abs( area ) > 0.02 * length( across.xy ) * length( down.xy ) ) lean = vec2( down.y * across.z - across.y * down.z, across.x * down.z - down.x * across.z ) / area;
-      lean *= min( 1.0, 1.6 / max( length( lean ), 1e-6 ) );
+      vec3 z = directionalLights[ 0 ].direction, x = normalize( cross( viewMatrix[ 1 ].xyz, z ) ); // axes of the lamp's map
+      vec3 n = normalize( vNormal );
+      n = vec3( dot( n, x ), dot( n, cross( z, x ) ), dot( n, z ) );
+      lean = n.xy / max( n.z, 0.25 ) / deep;
+      // The light that still reaches skin turned away (litSkin) comes in over its own horizon, so look past that
+      aside = n.xy * 0.18 * max( 0.3 - n.z, 0.0 ) * deep;
     #endif
     float turn = 6.2831853 * fract( 52.9829189 * fract( dot( gl_FragCoord.xy, vec2( 0.06711056, 0.00583715 ) ) ) );
-    // Depth range over map width, both set in createStudioScene.
-    float spread = softbox * 0.01 * SHADOW_DEPTH / SHADOW_WIDTH;
+    float spread = softbox * 0.01 * deep;
     float reach = clamp( spread * 0.03, 2.0 / mapSize.x, 0.013 );
     float sum = 0.0;
     float hits = 0.0;
     for ( int i = 0; i < 32; i ++ ) {
       float a = float( i ) * 2.3999632 + turn;
       vec2 to = reach * sqrt( ( float( i ) + 0.5 ) / 32.0 ) * vec2( cos( a ), sin( a ) );
-      float d = unpackRGBAToDepth( texture2D( map, p.xy + to ) ) - dot( lean, to );
-      if ( d < p.z ) { sum += d; hits += 1.0; }
+      float over = p.z + min( dot( lean, to ), 0.0 ) - unpackRGBAToDepth( texture2D( map, p.xy + to ) );
+      if ( over > 0.0 ) { sum += over; hits += 1.0; }
     }
     if ( hits < 0.5 ) return 1.0;
-    float width = clamp( ( p.z - sum / hits ) * spread, 1.5 / mapSize.x, 0.02 );
+    float gap = sum / hits;
+    float width = clamp( gap * spread, 1.5 / mapSize.x, 0.02 );
+    vec2 middle = gap * aside;
     float lit = 0.0;
     for ( int i = 0; i < 24; i ++ ) {
       float a = float( i ) * 2.3999632 + turn;
-      vec2 to = width * sqrt( ( float( i ) + 0.5 ) / 24.0 ) * vec2( cos( a ), sin( a ) );
-      lit += step( p.z + dot( lean, to ), unpackRGBAToDepth( texture2D( map, p.xy + to ) ) );
+      vec2 to = middle + width * sqrt( ( float( i ) + 0.5 ) / 24.0 ) * vec2( cos( a ), sin( a ) );
+      lit += step( p.z + min( dot( lean, to ), 0.0 ), unpackRGBAToDepth( texture2D( map, p.xy + to ) ) );
     }
     // Few hits means a thin wire: fade it instead of leaving dots.
     return mix( 1.0, lit / 24.0, min( hits / 3.0, 1.0 ) );
