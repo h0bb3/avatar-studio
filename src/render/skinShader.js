@@ -328,6 +328,23 @@ export function createSkinMaterial(textures = {}, opts = {}) {
           float ridge = 1.0 - abs(valueNoise(vec2(q.x * 0.06 + seed, at)) * 2.0 - 1.0);
           return here * smoothstep(0.35, 1.0, ridge) * (0.2 + 0.8 * smoothstep(0.30, 0.75, valueNoise(q * vec2(0.17, 0.30) + seed + 7.0)));
         }
+        // What shows through the thin skin over the eye: a few bluish veins, 0.5-0.8 mm wide, that part and join (x), and
+        // patches where it is redder or paler (y). They lie in the skin, so they follow it in a blink
+        vec2 lidBlood(vec3 p) {
+          vec2 q = vec2(abs(p.x) - 0.0316, p.y - 0.3015) * 1000.0;
+          float here = smoothstep(1.0, 4.0, q.y + 0.030 * q.x * q.x) * (1.0 - smoothstep(10.0, 17.0, q.y + 0.012 * q.x * q.x)) * (1.0 - smoothstep(13.0, 20.0, q.x)) * smoothstep(-12.0, -6.0, q.x) * step(0.03, p.z);
+          if (here < 0.004) return vec2(0.0);
+          float seed = uSkinSeed * 2.3 + (p.x > 0.0 ? 0.0 : 31.0);
+          q = vec2(abs(vGrain.x) - 0.0316, vGrain.y - 0.3015) * 1000.0;      // as they lie on a lid nearly shut, or they crowd at the lashes
+          // Two sets of long winding lines, about a centimetre apart, each there only now and then: where they cross, one parts
+          vec2 wind = vec2(valueNoise(q * 0.17 + seed), valueNoise(q * 0.17 + seed + 40.0)) + 0.28 * vec2(valueNoise(q * 0.55 + seed + 9.0), valueNoise(q * 0.55 + seed + 60.0)) - 0.64;
+          vec2 line = abs(fract(vec2(dot(q, vec2(0.090, 0.050)), dot(q, vec2(-0.035, 0.105))) + 0.9 * wind + seed * 0.31) - 0.5);
+          vec2 there = smoothstep(vec2(0.30, 0.36), vec2(0.50, 0.56), vec2(valueNoise(q * 0.12 + seed + 17.0), valueNoise(q * 0.12 + seed + 29.0)));
+          vec2 thin = exp(-line * line / vec2(0.0024, 0.0016)) * there;
+          float vein = max(thin.x, thin.y);
+          float blotch = valueNoise(q * 0.34 + seed + 80.0) + 0.6 * valueNoise(q * 0.8 + seed + 90.0) - 0.8;
+          return here * vec2(vein, blotch);
+        }
         vec3 lidLine;      // how deep they are here, and one pixel to the right and up
 
         // The grain of the skin, laid on the person's own head from the sides it faces, so that it is as dense and as even
@@ -335,6 +352,14 @@ export function createSkinMaterial(textures = {}, opts = {}) {
         // than three are read at any place. As uneven below the eyes as on photos of the scanned people, size by size
         const vec3 GRAIN_U[9] = vec3[9](vec3(1, 0, 0), vec3(0, 0, 1), vec3(1, 0, 0), vec3(0.7071, 0, -0.7071), vec3(0.7071, 0, 0.7071), vec3(1, 0, 0), vec3(1, 0, 0), vec3(0, 0, 1), vec3(0, 0, 1));
         const vec3 GRAIN_V[9] = vec3[9](vec3(0, 1, 0), vec3(0, 1, 0), vec3(0, 0, 1), vec3(0, 1, 0), vec3(0, 1, 0), vec3(0, 0.7071, -0.7071), vec3(0, 0.7071, 0.7071), vec3(0.7071, 0.7071, 0), vec3(-0.7071, 0.7071, 0));
+        // How far the skin is drawn out here against its shape at rest: 0 up to 2.4 times, 1 from five times. Where a shut
+        // lid unrolls its fold, pores and spots would be streaks
+        float drawnOut() {
+          vec3 a = dFdx(vGrain), b = dFdy(vGrain), c = dFdx(vViewPosition), d = dFdy(vViewPosition);
+          float A = dot(a, a), B = dot(a, b), C = dot(b, b), E = dot(c, c), F = dot(c, d), G = dot(d, d), whole = max(E * G - F * F, 1e-26);
+          float half_ = 0.5 * (G * A - 2.0 * F * B + E * C) / whole;
+          return 1.0 - smoothstep(0.20, 0.42, sqrt(max(half_ - sqrt(max(half_ * half_ - (A * C - B * B) / whole, 0.0)), 0.0)));
+        }
         vec4 grainAt() {
           float here = (1.0 - 0.5 * texture2D(uSkinMasks, vSkinUv).r)
             * (1.0 - max(vLid.x, vLid.y)) * (1.0 - smoothstep(0.12, 0.78, vMouthSock));
@@ -519,12 +544,13 @@ export function createSkinMaterial(textures = {}, opts = {}) {
         // The learned map is dark with lashes near the eyes: the lids take the tone of the skin further out, a little redder
         if (vLidSkin.z > 0.001) {
           vec3 here = pow(textureLod(uSkinMap, vSkinUv, 2.0).rgb, vec3(2.2)), there = pow(textureLod(uSkinMap, vLidSkin.xy, 4.0).rgb, vec3(2.2));
-          baseCol *= pow(here / max(baseCol, vec3(0.004)), vec3(0.6 * vLidSkin.z));      // what is painted there was a scan's lid, and blotches
-          baseCol *= mix(vec3(1.0), there / max(here, vec3(0.004)) * mix(vec3(0.88, 0.84, 0.84), vec3(1.10, 1.09, 1.07), max(-vLid.z, 0.0)), 0.90 * vLidSkin.z);
+          baseCol *= pow(here / max(baseCol, vec3(0.004)), vec3(mix(0.6, 1.0, drawnOut()) * vLidSkin.z));      // what is painted there was a scan's lid, and blotches
+          baseCol *= mix(vec3(1.0), there / max(here, vec3(0.004)) * mix(vec3(0.88, 0.84, 0.84), vec3(0.98, 0.965, 0.955), max(-vLid.z, 0.0)), 0.90 * vLidSkin.z);
         }
 
         // Pores are darker than the skin between them, and more red
-        skinGrain = grainAt();
+        float loose = drawnOut();
+        skinGrain = grainAt() * (1.0 - 0.9 * loose);
         // (the skin of the lids is thin and finer: there they are blotches)
         baseCol *= exp(vec3(0.77, 1.07, 1.37) * skinGrain.w * (1.0 - 0.6 * vLidSkin.z));
         vec3 toX = dFdx(vSkinRestPos), toY = dFdy(vSkinRestPos);
@@ -533,8 +559,11 @@ export function createSkinMaterial(textures = {}, opts = {}) {
           lidLine.yz = vec2(lidLines(vSkinRestPos + toX), lidLines(vSkinRestPos + toY));
           float pixel = 1000.0 * max(length(toX), length(toY));      // mm: from afar they would flicker
           lidLine *= (1.0 - max(vLid.x, vLid.y)) * (0.5 + 0.5 * uWrinkles) * (1.0 - smoothstep(0.4, 1.0, pixel));
+          lidLine *= 1.0 + (0.6 + 2.0 * uWrinkles) * max(-vLid.z, 0.0);      // they show the most on a shut lid
           baseCol *= exp(vec3(-0.10, -0.15, -0.17) * lidLine.x);
         }
+        vec2 lidBlooded = lidBlood(vSkinRestPos) * (1.0 - max(vLid.y, max(vLid.x, 0.0)));
+        baseCol *= exp(vec3(-0.135, -0.115, -0.050) * lidBlooded.x * mix(0.25, 1.0, max(-vLid.z, 0.0)) * (1.0 - smoothstep(0.30, 0.70, uSkinTone)) + vec3(-0.065, -0.130, -0.140) * lidBlooded.y);
 
         // 3d. Asymmetric organic birthmark patch (cafeAuLait, portWine, cheekPatch, foreheadMark)
         if (uBirthmarkType > 0 && uBirthmarkStrength > 0.005) {

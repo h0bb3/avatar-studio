@@ -656,7 +656,7 @@ export function createHairSystem() {
       while (at.length < count) {
         const size = Math.min(count - at.length, 1 + Math.floor((upper ? 7 : 5) * rng() ** 1.3)), first = place;
         for (let k = 0; k < size; k++) { at.push({ place, tuft: tufts.length }); place += 0.35 + 0.75 * rng(); }
-        tufts.push({ middle: (first + at[at.length - 1].place) / 2, gather: 0.1 + 1.0 * rng(), long: 0.84 + 0.26 * rng(), sweep: either(), curl: either(), start: either() });
+        tufts.push({ middle: (first + at[at.length - 1].place) / 2, gather: 0.3 + 0.9 * rng(), long: 0.76 + 0.36 * rng(), sweep: either(), curl: either(), start: either() });
         place += 0.2 + 1.7 * rng() ** 2;
       }
       const along = (p) => from + (p / at[at.length - 1].place) * (to - from);
@@ -669,7 +669,7 @@ export function createHairSystem() {
           eye, lid, upper, s, long,
           lean: (along(T.middle) - s) * (stray ? -0.6 : T.gather) * (upper ? 1 : 0.8),
           row: (upper ? 2.5 : 1.9) * rng() - 1,  // they stand in two or three uneven rows
-          sweep: 0.12 * T.sweep + (upper ? 0.09 : 0.16) * either() + 0.40 * stray * either(),
+          sweep: (upper ? 0.22 : 0.12) * T.sweep + (upper ? 0.11 : 0.16) * either() + 0.40 * stray * either(),
           bow: (upper ? 0.16 : 0.42) * either(),      // bent sideways
           curl: (1 + 0.22 * T.curl + 0.28 * either()) * (0.55 + 0.45 * young),
           start: 0.15 * T.start + (upper ? 0.20 : 0.14) * either() + 0.10 * stray * either(),
@@ -722,7 +722,7 @@ export function createHairSystem() {
       for (let s = 0; s <= LASH_SEGMENTS; s++) {
         const t = s / LASH_SEGMENTS;
         // From the edge of the lid: first out and a little towards the eye's opening, then in a bow away from it
-        const turn = ls.upper ? Math.max(-1.15, -0.66 - 0.24 * outer + ls.start * (1 + 0.5 * outer)) + (1.34 - 0.95 * down) * ls.curl * t ** 1.3 - 0.12 * down : -0.42 + 0.46 * smoothstep(0.50, 0.92, ls.s) + 1.4 * ls.start + 0.80 * ls.curl * t ** 1.25;
+        const turn = ls.upper ? Math.max(-1.15, -0.48 - 0.32 * outer - 0.18 * down + ls.start * (1 + 0.5 * outer)) + (1.34 - 0.95 * down) * ls.curl * t ** 1.3 - 0.12 * down : -0.42 + 0.46 * smoothstep(0.50, 0.92, ls.s) + 1.4 * ls.start + 0.80 * ls.curl * t ** 1.25;
         tangent.copy(lashE).multiplyScalar(Math.cos(turn)).addScaledVector(lashU, Math.sin(turn))
           .addScaledVector(lashL, sweep * (0.7 + 0.3 * t) + ls.lean * 9 * t + ls.bow * (2 * t - 1)).normalize();
         if (s > 0) pCur.addScaledVector(tangent, step);
@@ -875,7 +875,7 @@ export function createHairSystem() {
     // Sync brow & lash materials
     browMat.uniforms.uColor.value.set(browColorHex);
     browMat.uniforms.uGray.value = gray * 0.72;
-    lashMat.uniforms.uColor.value.set(hairColorHex).lerp(tmpLashBase, 0.6);
+    lashMat.uniforms.uColor.value.set(hairColorHex).lerp(tmpLashBase, 0.76);
     lashMat.uniforms.uGray.value = gray * 0.4;
     if (hasKey) {
       browMat.uniforms.uKeyDir.value.copy(tmpKeyDir);

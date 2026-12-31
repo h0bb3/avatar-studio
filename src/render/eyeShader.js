@@ -194,12 +194,17 @@ export function createEyeInnerMaterial(textures = {}, side = 'left') {
         // Slightly stronger rose tint on nasal inner corner
         float nasalMask = smoothstep(-0.25, -0.78, eyeDir.x * uSideSign);
         float ang = atan(eyeDir.y, eyeDir.x);
-        float vein = pow(valueNoise(vec2(ang * 9.0, length(eyeDir.xy) * 14.0)), 3.2);
-        float vein2 = pow(valueNoise(vec2(ang * 17.0 + 3.1, length(eyeDir.xy) * 22.0)), 4.0);
-        float vessel = clamp((vein + vein2 * 0.7) * cornerMask, 0.0, 1.0);
+        // Fine red vessels run from both corners towards the iris, wind, part and fade out before they reach it. At the
+        // eyeball's 12 mm one unit of eyeDir is 12 mm: the lines are 0.1 to 0.2 mm wide
+        vec2 onWhite = vec2(abs(eyeDir.x), eyeDir.y) * 12.0 + (eyeDir.x > 0.0 ? 0.0 : 37.0) + uTurn * 5.0;
+        vec2 wound = onWhite * vec2(0.34, 0.95) + 1.1 * (vec2(valueNoise(onWhite * 0.55), valueNoise(onWhite * 0.55 + 21.0)) - 0.5) + 0.35 * (vec2(valueNoise(onWhite * 1.9 + 4.0), valueNoise(onWhite * 1.9 + 33.0)) - 0.5);
+        float web1 = abs(valueNoise(wound) - 0.5), web2 = abs(valueNoise(wound * 1.9 + 11.0) - 0.5);
+        float vesselPx = 12.0 * length(fwidth(eyeDir.xy));      // mm: from afar only their pink is left
+        float vessel = ((1.0 - smoothstep(0.0, 0.050 + 0.6 * vesselPx, web1)) + 0.6 * (1.0 - smoothstep(0.0, 0.055 + 1.0 * vesselPx, web2)) * smoothstep(0.35, 0.65, valueNoise(onWhite * 0.4 + 8.0)))
+          * smoothstep(0.44, 0.86, abs(eyeDir.x) + 0.25 * abs(eyeDir.y)) * (1.0 - smoothstep(0.03, 0.25, vesselPx) * 0.6);
         // Subtle warm pink lacrimal caruncle tint at inner nasal corner & delicate wet lower tear line
         float caruncleMask = smoothstep(-0.42, -0.78, eyeDir.x * uSideSign) * smoothstep(0.32, 0.0, abs(eyeDir.y));
-        scleraCol = mix(scleraCol, vec3(0.68, 0.25, 0.23), vessel * 0.34 + nasalMask * 0.05);
+        scleraCol = mix(scleraCol, vec3(0.68, 0.25, 0.23), min(vessel, 1.0) * 0.42 + nasalMask * 0.05 + cornerMask * 0.03);
         scleraCol = mix(scleraCol, vec3(0.76, 0.30, 0.28), caruncleMask * 0.12);
 
         // Subtle soft shadow collar where sclera transitions into limbal edge
@@ -267,6 +272,13 @@ export function createEyeInnerMaterial(textures = {}, side = 'left') {
           reflectedLight.directDiffuse += min(uEyeColor * uKeyLightColor * caustic * lift * 0.07, uEyeColor * 0.15);
           // The wet film above mirrors the lamps; the white itself is dull, and the corners see lids instead of the room
           reflectedLight.directSpecular *= 0.30 * lidShade;
+          // The skin of the white is loose and wet, most of all by the corners. Its small folds catch the lamp here and there
+          vec2 fold = eyeDir.xy * 12.0 + uTurn * 3.0;
+          vec2 tilt = vec2(valueNoise(fold * 1.7), valueNoise(fold * 1.7 + 51.0)) + 0.8 * vec2(valueNoise(fold * 4.2 + 13.0), valueNoise(fold * 4.2 + 71.0)) - 0.9;
+          vec3 wetNormal = normalize(normal + vec3(tilt * mix(0.05, 1.5, smoothstep(0.44, 0.72, abs(eyeDir.x))), 0.0));
+          vec3 toKey = normalize((viewMatrix * vec4(uKeyLightDir, 0.0)).xyz + normalize(vViewPosition));
+          float finePx = smoothstep(0.16, 0.05, vesselPx);
+          reflectedLight.directSpecular += uKeyLightColor * 0.55 * smoothstep(0.982, 0.997, dot(wetNormal, toKey)) * smoothstep(0.35, 0.75, lidShade) * finePx * smoothstep(0.50, 0.60, abs(eyeDir.x));
           reflectedLight.indirectSpecular *= 0.6 * lidShade * lidShade * (1.0 - 0.92 * irisMask);       // the iris lies behind the clear front, which does the mirroring
           // The eye lies back between the lids and sees half of the room: on photos in even light the white is about as
           // bright as the cheek

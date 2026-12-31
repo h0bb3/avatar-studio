@@ -687,7 +687,7 @@ export async function loadGnmModel(textures, onProgress) {
   const shapeLids = (now, out, shut, gaze = eyeGazeQuat) => lidRing.shape({
     now, out, shut, rest: canonicalRest, joints: jointPos, gaze, fold: semanticValues.lidFold, restChanged: lidsRestMoved,
   });
-  const DOZING = 0.3;   // how far the lids are shut when the grain is laid
+  const DOZING = 0.65;   // how far the lids are shut when the grain is laid
   /** Moves the points of a head as one of the expressions does. */
   function addExpression(points, e, weight) {
     const { scale, offset, count } = expressions[e], s = (weight * scale) / 32767;
@@ -698,7 +698,7 @@ export async function loadGnmModel(textures, onProgress) {
   }
   /**
    * Where every point of the skin lies on this person's resting head and which way it faces: the grain is laid by that.
-   * The lids are a third shut then. Laid on open lids, the skin rolled up in the fold came out in long streaks when they shut.
+   * The lids are two thirds shut then. Laid on open lids, the skin rolled up in the fold came out in long streaks when they shut.
    */
   function layGrain() {
     const { geom, numVerts, renderToOrig, finer } = partMeta.skin, { aGrain, aGrainWay } = geom.attributes;

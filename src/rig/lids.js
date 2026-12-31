@@ -500,6 +500,9 @@ export function createLids(buffer, { basePos, renderToOrig, indices, eyes }) {
           paint[(base + c * LID_ROWS + FIRST_SKIN + n) * 3] = amount > 0 && HANGS[n] < 0 ? -amount * faint * dim * Math.exp(-((Math.max(-off, 0) / CAST) ** 1.5)) : 0;
           paint[(base + c * LID_ROWS + FIRST_SKIN + n) * 3 + 2] = Math.max(amount * shade * faint, crease) * dim - dome * (1 - smoothstep(n, SKIN * 0.25, SKIN));
         }
+        // The lashes of a shut lid lie over the skin below it and keep the light from it: on photos their band is half as
+        // bright as the lid above it
+        if (!k.upper) for (let n = 0; n < SKIN; n++) paint[(base + c * LID_ROWS + FIRST_SKIN + n) * 3 + 2] = 0.72 * met * smoothstep(k.s, 0.10, 0.30) * (1 - smoothstep(k.s, 0.90, 1)) * Math.exp(-(((pa[FIRST_SKIN + n] - pa[FIRST_SKIN - 1]) / 3.0) ** 2));
         // Under a heavy brow all of the skin out to the head's own is shaded so, or its rim is a dark line
         for (let n = 1; n <= OUTER; n++) paint[(base + c * LID_ROWS + LID_ROWS - OUTER + n - 1) * 3 + 2] = amount * roofed * 0.30 * (1 - smoothstep(n / OUTER, 0, 1)) * (1 - 0.65 * closed);
         side.line[k.upper ? 'upper' : 'lower'].push([az, el]);
