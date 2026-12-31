@@ -123,6 +123,7 @@ export function createSkinMaterial(textures = {}, opts = {}) {
     uKeyLightDir: { value: new THREE.Vector3(0.45, 0.35, 0.82).normalize() },
     uKeyLightColor: { value: new THREE.Color('#fff4e6') },
     uKeyLightPower: { value: 2.38 },
+    uLidsShut: { value: new THREE.Vector2() },   // the left and the right eye
   };
 
   // Self-load hairline_mask.png if caller did not pass it via textures
@@ -169,7 +170,7 @@ export function createSkinMaterial(textures = {}, opts = {}) {
         attribute float mouthSock;
         attribute vec3 aRestPos;
         attribute vec3 aLid;
-        attribute vec3 aLidSkin;
+        attribute vec4 aLidSkin;
         attribute vec3 aCrease;
         attribute vec2 aLipNear;
         attribute vec3 aGrain;
@@ -179,7 +180,7 @@ export function createSkinMaterial(textures = {}, opts = {}) {
         varying vec2 vLipNear;
         varying vec3 vCrease;
         varying vec3 vLid;
-        varying vec3 vLidSkin;
+        varying vec4 vLidSkin;
         varying vec2 vSkinUv;
         varying vec3 vSkinRestPos;
         varying float vMouthSock;
@@ -257,10 +258,11 @@ export function createSkinMaterial(textures = {}, opts = {}) {
         uniform vec3 uKeyLightDir;
         uniform vec3 uKeyLightColor;
         uniform float uKeyLightPower;
+        uniform vec2 uLidsShut;
 
         varying vec2 vSkinUv;
         varying vec3 vLid;
-        varying vec3 vLidSkin;
+        varying vec4 vLidSkin;
         varying vec3 vCrease;
         varying vec3 vSkinRestPos;
         varying float vMouthSock;
@@ -328,6 +330,22 @@ export function createSkinMaterial(textures = {}, opts = {}) {
           float ridge = 1.0 - abs(valueNoise(vec2(q.x * 0.06 + seed, at)) * 2.0 - 1.0);
           return here * smoothstep(0.35, 1.0, ridge) * (0.2 + 0.8 * smoothstep(0.30, 0.75, valueNoise(q * vec2(0.17, 0.30) + seed + 7.0)));
         }
+        // The thin skin of the lids is crepe: shallow lines a third to half a millimetre apart, mostly along the lid, crossed
+        // by weaker ones aslant (0 to 1 high). The place is the one on the person's own head, so it follows the skin in a blink
+        float lidCrepe(vec3 at) {
+          vec2 q = vec2(abs(at.x) - 0.0316, at.y - 0.3015) * 1000.0 + uSkinSeed * 3.1;
+          q.y += 0.9 * valueNoise(q * 0.45);
+          float along = valueNoise(q * vec2(1.0, 2.7)) + 0.5 * valueNoise(q * vec2(2.3, 5.2) + 13.0);
+          float aslant = valueNoise(vec2(q.x * 1.9 + q.y * 1.3, q.y * 0.9 - q.x * 0.6) + 29.0) + valueNoise(vec2(q.x * 1.9 - q.y * 1.5, q.y * 0.9 + q.x * 0.6) + 47.0);
+          return 0.38 * along + 0.34 * aslant;
+        }
+        // The crease that goes on outwards from the outer corner of a shut eye (0 to 1 deep): on photos five to eight
+        // millimetres, nearly level, a soft brown line that widens and fades
+        float cornerCrease(vec3 p, float above) {
+          float shut = p.x > 0.0 ? uLidsShut.x : uLidsShut.y, out_ = (abs(p.x) - 0.0447) * 1000.0;      // (mm from the corner)
+          float off = above - 0.22 * out_ - 0.5 * (valueNoise(vec2(out_ * 0.5, uSkinSeed)) - 0.5), wide = 0.34 + 0.05 * max(out_, 0.0);
+          return shut * smoothstep(-1.5, 0.5, out_) * (1.0 - smoothstep(1.0, 6.5, out_)) * exp(-off * off / (wide * wide));
+        }
         // What shows through the thin skin over the eye: a few bluish veins, 0.5-0.8 mm wide, that part and join (x), and
         // patches where it is redder or paler (y). They lie in the skin, so they follow it in a blink
         vec2 lidBlood(vec3 p) {
@@ -345,6 +363,8 @@ export function createSkinMaterial(textures = {}, opts = {}) {
           float blotch = valueNoise(q * 0.34 + seed + 80.0) + 0.6 * valueNoise(q * 0.8 + seed + 90.0) - 0.8;
           return here * vec2(vein, blotch);
         }
+        vec3 crepe;        // the same of the crepe
+        vec3 cornered;     // and of the crease beyond the outer corner
         vec3 lidLine;      // how deep they are here, and one pixel to the right and up
 
         // The grain of the skin, laid on the person's own head from the sides it faces, so that it is as dense and as even
@@ -548,7 +568,7 @@ export function createSkinMaterial(textures = {}, opts = {}) {
         float loose = drawnOut();      // (outside every branch, as derivatives must be)
         // The learned map is dark with lashes near the eyes: the lids take the tone of the skin further out, a little redder
         if (vLidSkin.z > 0.001) {
-          vec3 here = pow(textureLod(uSkinMap, vSkinUv, 2.0).rgb, vec3(2.2)), there = pow(textureLod(uSkinMap, vLidSkin.xy, 4.0).rgb, vec3(2.2));
+          vec3 here = pow(textureLod(uSkinMap, vSkinUv, 2.0).rgb, vec3(2.2)), there = pow(textureLod(uSkinMap, vLidSkin.xy, 5.6).rgb, vec3(2.2));
           baseCol *= pow(here / max(baseCol, vec3(0.004)), vec3(mix(0.6, 1.0, loose) * vLidSkin.z));      // what is painted there was a scan's lid, and blotches
           baseCol *= mix(vec3(1.0), there / max(here, vec3(0.004)) * mix(vec3(0.88, 0.84, 0.84), vec3(0.98, 0.965, 0.955), max(-vLid.z, 0.0)), 0.90 * vLidSkin.z);
         }
@@ -558,6 +578,7 @@ export function createSkinMaterial(textures = {}, opts = {}) {
         // (the skin of the lids is thin and finer: there they are blotches)
         baseCol *= exp(vec3(0.77, 1.07, 1.37) * skinGrain.w * (1.0 - 0.6 * vLidSkin.z));
         vec3 toX = dFdx(vSkinRestPos), toY = dFdy(vSkinRestPos);
+        vec2 asideStep = vec2(dFdx(vLidSkin.w), dFdy(vLidSkin.w));
         lidLine = vec3(lidLines(vSkinRestPos), 0.0, 0.0);
         if (lidLine.x > 0.0) {
           lidLine.yz = vec2(lidLines(vSkinRestPos + toX), lidLines(vSkinRestPos + toY));
@@ -565,6 +586,17 @@ export function createSkinMaterial(textures = {}, opts = {}) {
           lidLine *= (1.0 - max(vLid.x, vLid.y)) * (0.5 + 0.5 * uWrinkles) * (1.0 - smoothstep(0.4, 1.0, pixel));
           lidLine *= 1.0 + (0.6 + 2.0 * uWrinkles) * max(-vLid.z, 0.0);      // they show the most on a shut lid
           baseCol *= exp(vec3(-0.10, -0.15, -0.17) * lidLine.x);
+        }
+        crepe = vec3(0.0);
+        float fine = smoothstep(0.30, 1.0, vLidSkin.z) * (1.0 - smoothstep(0.0435, 0.0475, abs(vSkinRestPos.x))) * (1.0 - max(vLid.x, vLid.y)) * (1.0 - smoothstep(0.07, 0.20, 1000.0 * max(length(dFdx(vGrain)), length(dFdy(vGrain)))));
+        if (fine > 0.004) {
+          crepe = fine * vec3(lidCrepe(vGrain), lidCrepe(vGrain + dFdx(vGrain)), lidCrepe(vGrain + dFdy(vGrain)));
+          baseCol *= exp(vec3(0.10, 0.16, 0.18) * (crepe.x - 0.63 * fine));
+        }
+        cornered = vec3(0.0);
+        if (vLidSkin.z > 0.0 && max(uLidsShut.x, uLidsShut.y) > 0.01) {
+          cornered = vLidSkin.z * vec3(cornerCrease(vSkinRestPos, vLidSkin.w), cornerCrease(vSkinRestPos + toX, vLidSkin.w + asideStep.x), cornerCrease(vSkinRestPos + toY, vLidSkin.w + asideStep.y));
+          baseCol *= exp(vec3(-0.30, -0.55, -0.62) * cornered.x);
         }
         vec2 lidBlooded = lidBlood(vSkinRestPos) * (1.0 - max(vLid.y, max(vLid.x, 0.0)));
         baseCol *= exp(vec3(-0.135, -0.115, -0.050) * lidBlooded.x * mix(0.25, 1.0, max(-vLid.z, 0.0)) * (1.0 - smoothstep(0.30, 0.70, uSkinTone)) + vec3(-0.065, -0.130, -0.140) * lidBlooded.y);
@@ -822,6 +854,8 @@ export function createSkinMaterial(textures = {}, opts = {}) {
           float hx = texture2D(uSkinMap, vSkinUv + dFdx(vSkinUv)).a - h0;
           float hy = texture2D(uSkinMap, vSkinUv + dFdy(vSkinUv)).a - h0;
           normal = perturbByHeight(normal, -vViewPosition, hx + dot(skinGrain.xyz, dFdx(vGrain)), hy + dot(skinGrain.xyz, dFdy(vGrain)), 0.0005 * uPoreStrength * (1.0 - mouthM));
+          if (crepe.x > 0.0) normal = perturbByHeight(normal, -vViewPosition, crepe.y - crepe.x, crepe.z - crepe.x, mix(0.00009, 0.00005, max(-vLid.z, 0.0)));
+          if (cornered.x > 0.0) normal = perturbByHeight(normal, -vViewPosition, cornered.x - cornered.y, cornered.x - cornered.z, 0.00010);
           if (lidLine.x > 0.0) normal = perturbByHeight(normal, -vViewPosition, lidLine.x - lidLine.y, lidLine.x - lidLine.z, 0.00008);
 
           vec4 wSmoothN = evalSmoothWrinkles(vCrease);
@@ -871,8 +905,12 @@ export function createSkinMaterial(textures = {}, opts = {}) {
           // (a little less of the lamps' light, which throws shadows of its own)
           reflectedLight.directDiffuse *= lipShade * min(mix(vec3(1.0), vec3(0.21, 0.12, 0.09), 0.75 * lidShade), mix(vec3(1.0), vec3(0.36, 0.29, 0.27), 0.65 * lidCast));
           reflectedLight.indirectDiffuse *= lipShade * min(foldShade, mix(vec3(1.0), vec3(0.36, 0.29, 0.27), 0.30 * lidCast));
+          // The light on the skin beside a fold seeps into it, red most of all: on photos the line of the fold has a third
+          // of the light of the skin above it, and without this it had a hundredth under a lamp
+          float seep = smoothstep(0.30, 0.95, lidShade) * (0.55 + 0.9 * valueNoise(vSkinRestPos.xx * 420.0 + uSkinSeed)) * (1.0 - 0.7 * smoothstep(0.85, 1.0, vLid.x)) * (1.0 - vLid.y);
+          reflectedLight.indirectDiffuse += diffuseColor.rgb * RECIPROCAL_PI * uKeyLightColor * uKeyLightPower * max(uKeyLightDir.z, 0.0) * vec3(0.30, 0.175, 0.13) * seep;
           // The thin skin of the lids hardly shines
-          lipShade *= (1.0 - 0.75 * vLidSkin.z * (1.0 - max(vLid.x, vLid.y))) * (1.0 - 0.8 * max(lidShade, 0.75 * lidCast));
+          lipShade *= (1.0 - 0.55 * vLidSkin.z * (1.0 - max(vLid.x, vLid.y))) * (1.0 - 0.8 * max(lidShade, 0.75 * lidCast));
           // The rounded front of the wet edge caught the lamps from the side as a hard white wire
           lipShade *= 1.0 - 0.6 * smoothstep(0.0, 0.3, vLid.x) * (1.0 - vLid.y);
           // Tears stand along the inside of the lower edge, and what light there is glints in them, here more and there less

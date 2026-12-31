@@ -45,9 +45,11 @@ const OPEN = 3.4;
  * way down to it. Each corner lies on the ring's first column or its middle one, at a row, moved by `shift` (mm: towards
  * the temple, up, forward), and `leaves` is the angle where the lids leave the eyeball. `upper`, `lower`: where the lid
  * begins to run on to the corner (0 nose, 1 temple), and how much of the way to the corner's height is left along the way.
+ * `shut`: closed lids need no room for the red tissue. They run almost straight from the front of the eyeball to a corner
+ * further forward. Along the eyeball they made a valley before the corner and a ledge beyond it that caught the lamp.
  */
 const CORNERS = [
-  { row: 6.6, shift: [0.4, 0, -2.0], leaves: 0.80, upper: [0.32, (q) => 1 - q ** 1.1], lower: [0.32, (q) => (1 - q) ** 1.5] },
+  { row: 6.6, shift: [0.4, 0, -2.0], leaves: 0.80, shut: { forward: 1.0, leaves: 0.42 }, upper: [0.32, (q) => 1 - q ** 1.1], lower: [0.32, (q) => (1 - q) ** 1.5] },
   { row: 0, shift: [-2.8, -1.4, 3.0], leaves: null, upper: [0.58, (q) => 1 - q ** 1.15], lower: [0.46, (q) => 1 - q ** 2.1] },
 ];
 
@@ -106,7 +108,8 @@ export function createLids(buffer, { basePos, renderToOrig, indices, eyes }) {
     const mid = smoothstep(side, 0.15, 0.85);
     const joins = lerp(s < 0.5 ? 10.2 : 7.4, upper ? 9 : 4.6, mid);
     const epicanthus = 1 - (upper ? smoothstep(s, 0.12, 0.40) : smoothstep(s, 0, 0.14));
-    return { upper, s, side, thick, tilt: lerp(-0.12, upper ? -0.22 : 0.12, mid), fold, height, joins, epicanthus };
+    const nose = 1 - smoothstep(s, 0.10, 0.34);
+    return { upper, s, side, thick, nose, tilt: lerp(-0.12, upper ? -0.22 : 0.12, mid), fold, height, joins, epicanthus };
   });
 
   // The share of the way from the front corner of the lid to where the head's own skin takes over, for the texture
@@ -146,6 +149,7 @@ export function createLids(buffer, { basePos, renderToOrig, indices, eyes }) {
       gone: right ? data.goneRight : data.goneLeft,
       places: new Float32Array(COLS * BASE * 3), rest: new Float32Array(COLS * 3),
       edge: { upper: [], lower: [] }, line: { upper: [], lower: [] },
+      shutting: 0,      // how far the lids are together, as last shaped
     };
   });
 
@@ -259,10 +263,12 @@ export function createLids(buffer, { basePos, renderToOrig, indices, eyes }) {
     const a0 = tilt + ROUND, h0 = th + top;
     const [aj, hj, da, dh] = join;
     const reach = Math.hypot(aj - a0, hj - h0);
+    // (it leaves along the eyeball, but by the nose straight for the skin there, which lies further out: else a trench ran round the corner)
+    const sa = lerp(0.95, (0.95 * (aj - a0)) / reach, k.nose), sh = lerp(0.12, (0.95 * (hj - h0)) / reach, k.nose);
     const plain = (t) => {
       const t2 = t * t, t3 = t2 * t, m0 = t3 - 2 * t2 + t, m1 = t3 - t2, b1 = 3 * t2 - 2 * t3;
       const puff = k.upper ? fold.puffy * Math.sin(Math.PI * t) * (1 - closed * 0.6) : 0;
-      return [a0 + (aj - a0) * b1 + reach * (0.95 * m0 + da * m1), h0 + (hj - h0) * b1 + reach * (0.12 * m0 + dh * m1) + puff];
+      return [a0 + (aj - a0) * b1 + reach * (sa * m0 + da * m1), h0 + (hj - h0) * b1 + reach * (sh * m0 + dh * m1) + puff];
     };
     for (let i = 0; i < POLYGON; i++) [qa[i], qh[i]] = plain(PLAIN[i]);
 
@@ -362,11 +368,13 @@ export function createLids(buffer, { basePos, renderToOrig, indices, eyes }) {
         }
       }
       // Out to the corners
-      const tissue = CORNERS.map(({ row, shift, leaves: usual, ...course }, e) => {
+      const shutting = side.shutting = smoothstep(shut[side.right ? 1 : 0], 0.10, 0.85);
+      const tissue = CORNERS.map(({ row, shift, leaves: open, shut: closing, ...course }, e) => {
+        const usual = closing ? lerp(open, closing.leaves, shutting) : open;
         const end = e ? COLS / 2 : 0, r0 = Math.floor(row), out = side.right ? -1 : 1, way = e ? out : -out;
         place(end, r0, v1).lerp(place(end, r0 + 1, v2), row - r0);
         const cover = e ? 0 : fold.corner;       // an epicanthus: the corner one sees is where the skin meets the lower lid
-        v1.x += (shift[0] + 3.4 * cover) * out * side.size; v1.y += (shift[1] - 1.3 * cover) * side.size; v1.z += (shift[2] + 1.2 * cover) * side.size;
+        v1.x += (shift[0] + 3.4 * cover) * out * side.size; v1.y += (shift[1] - 1.3 * cover) * side.size; v1.z += (shift[2] + 1.2 * cover + (closing ? closing.forward * shutting : 0)) * side.size;
         const goal = { az: Math.atan2(v1.x, v1.z), el: Math.atan2(v1.y, Math.hypot(v1.x, v1.z)) };
         // Seen from above the tissue is a straight line from the eyeball to the corner. How far it lies off the eyeball:
         // (a corner that has come nearer, by an epicanthus or a hard squint, lets it leave earlier: else the lid turned back)
@@ -478,7 +486,10 @@ export function createLids(buffer, { basePos, renderToOrig, indices, eyes }) {
         // The skin between the roots of the upper lashes is dark, by the hairs in it and beside it
         // Shut lids meet in a dark line, and nothing of their wet edges shows. The upper one's lies in the shade of its lashes
         const met = smoothstep(shut[side.right ? 1 : 0], 0.75, 1);
-        if (k.upper) for (let n = 0; n < TURN; n++) paint[(base + c * LID_ROWS + FIRST_SKIN - TURN + n) * 3 + 2] = lerp(0.72 * smoothstep(k.s, 0.08, 0.35), [0.95, 0.7, 0.3, 0][n], met);
+        // The skin round the corner by the nose lies in a soft hollow then
+        const nook = 0.40 * met * (1 - smoothstep(k.s, k.upper ? 0.04 : 0, k.upper ? 0.30 : 0.12));
+        const hollow = (n) => nook * Math.exp(-((Math.max(0, pa[FIRST_SKIN + n] - pa[FIRST_SKIN - 1]) / 2.4) ** 2)) * (1 - smoothstep(n / SKIN, 0.45, 1));
+        if (k.upper) for (let n = 0; n < TURN; n++) paint[(base + c * LID_ROWS + FIRST_SKIN - TURN + n) * 3 + 2] = lerp(0.72 * smoothstep(k.s, 0.08, 0.35), Math.max(1.5 * nook, [0.95, 0.7, 0.3, 0][n]), met);
         for (let n = 0; n < EDGE; n++) paint[(base + c * LID_ROWS + INSIDE + TEARS + n) * 3 + 2] = Math.max(met, k.upper ? 0.9 * smoothstep(k.s, 0.05, 0.3) : 0);
         // Under the lip of the fold it is dark, and the lid below it is in its shade. Beyond both ends of the hanging skin
         // its line goes on as a fine crease, on photos from the red corner to a few millimetres past the outer one
@@ -498,11 +509,11 @@ export function createLids(buffer, { basePos, renderToOrig, indices, eyes }) {
           const crease = line > 0 ? line * Math.exp(-(((below + further) / wide) ** 2)) : 0;
           // A lamp from above throws the shadow of the lip further down the lid than light from all round does (x below 0)
           paint[(base + c * LID_ROWS + FIRST_SKIN + n) * 3] = amount > 0 && HANGS[n] < 0 ? -amount * faint * dim * Math.exp(-((Math.max(-off, 0) / CAST) ** 1.5)) : 0;
-          paint[(base + c * LID_ROWS + FIRST_SKIN + n) * 3 + 2] = Math.max(amount * shade * faint, crease) * dim - dome * (1 - smoothstep(n, SKIN * 0.25, SKIN));
+          paint[(base + c * LID_ROWS + FIRST_SKIN + n) * 3 + 2] = Math.max(amount * shade * faint, crease) * dim + hollow(n) - dome * (1 - smoothstep(n, SKIN * 0.25, SKIN));
         }
         // The lashes of a shut lid lie over the skin below it and keep the light from it: on photos their band is half as
         // bright as the lid above it
-        if (!k.upper) for (let n = -TURN; n < SKIN; n++) paint[(base + c * LID_ROWS + FIRST_SKIN + n) * 3 + 2] = 0.72 * met * smoothstep(k.s, 0.10, 0.30) * (1 - smoothstep(k.s, 0.90, 1)) * Math.exp(-((Math.max(0, pa[FIRST_SKIN + n] - pa[FIRST_SKIN - 1]) / 3.0) ** 2));
+        if (!k.upper) for (let n = -TURN; n < SKIN; n++) paint[(base + c * LID_ROWS + FIRST_SKIN + n) * 3 + 2] = Math.max(met * ([0.95, 0.7, 0.3, 0][n + TURN] ?? 0), hollow(n), 0.72 * met * smoothstep(k.s, 0.10, 0.30) * (1 - smoothstep(k.s, 0.90, 1)) * Math.exp(-((Math.max(0, pa[FIRST_SKIN + n] - pa[FIRST_SKIN - 1]) / 3.0) ** 2)));
         // Under a heavy brow all of the skin out to the head's own is shaded so, or its rim is a dark line
         for (let n = 1; n <= OUTER; n++) paint[(base + c * LID_ROWS + LID_ROWS - OUTER + n - 1) * 3 + 2] = amount * roofed * 0.30 * (1 - smoothstep(n / OUTER, 0, 1)) * (1 - 0.65 * closed);
         side.line[k.upper ? 'upper' : 'lower'].push([az, el]);
@@ -519,13 +530,23 @@ export function createLids(buffer, { basePos, renderToOrig, indices, eyes }) {
   }
 
   // The learned skin is dark round the eyes, since a scan's lashes and its lids run into each other there. The lid takes
-  // its colour from further out: where on the map that is, and how much of it
+  // its colour from further out: where on the map that is, and how much of it. Last how many mm the point lies above (or
+  // below) the line that goes on outwards from the outer corner, where a shut eye has a crease
   function skinFrom(uv) {
-    const from = new Float32Array((first + 2 * POINTS) * 3);
-    for (const side of sides) for (let c = 0; c < COLS; c++) for (let r = 0; r < LID_ROWS; r++) {
-      const i = side.first + c * LID_ROWS + r, edge = side.first + c * LID_ROWS + LID_ROWS - 1;
-      from[i * 3] = uv[edge * 2]; from[i * 3 + 1] = uv[edge * 2 + 1];
-      from[i * 3 + 2] = 1 - smoothstep(station(r, c), 4, BASE - 1);
+    const from = new Float32Array((first + 2 * POINTS) * 4);
+    for (const side of sides) {
+      const places = mixPlaces(side, basePos, new Float32Array(COLS * BASE * 3)), at = (c, r, target) => target.fromArray(places, (c * BASE + r) * 3);
+      const aside = new Float32Array(COLS * BASE);
+      for (let r = 0; r < BASE; r++) for (const step of [1, -1]) for (let n = 1; n < COLS / 2; n++) {
+        const c = COLS / 2 + step * n;
+        aside[c * BASE + r] = aside[(c - step) * BASE + r] - step * at(c, r, v1).distanceTo(at(c - step, r, v2)) * 1000;
+      }
+      for (let c = 0; c < COLS; c++) for (let r = 0; r < LID_ROWS; r++) {
+        const i = side.first + c * LID_ROWS + r, edge = side.first + c * LID_ROWS + LID_ROWS - 1, q = clamp(station(r, c), 0, BASE - 1), lo = Math.min(BASE - 2, Math.floor(q));
+        from[i * 4] = uv[edge * 2]; from[i * 4 + 1] = uv[edge * 2 + 1];
+        from[i * 4 + 2] = 1 - smoothstep(q, 4, BASE - 1);
+        from[i * 4 + 3] = lerp(aside[c * BASE + lo], aside[c * BASE + lo + 1], q - lo);
+      }
     }
     return from;
   }

@@ -403,9 +403,9 @@ export async function loadGnmModel(textures, onProgress) {
       if (name === 'skin') {
         geom.boundingSphere = new THREE.Sphere(new THREE.Vector3(0, 0.27, 0), 0.4);
         // (what belongs to the lids is nothing on the new points)
-        const lidsOnly = (values) => { const all = new Float32Array(total * 3); all.set(values); return all; };
+        const lidsOnly = (values, size = 3) => { const all = new Float32Array(total * size); all.set(values); return all; };
         geom.setAttribute('aLid', new THREE.BufferAttribute(lidsOnly(lidRing.paint), 3));
-        geom.setAttribute('aLidSkin', new THREE.BufferAttribute(lidsOnly(lidRing.skinFrom(geom.attributes.uv.array)), 3));
+        geom.setAttribute('aLidSkin', new THREE.BufferAttribute(lidsOnly(lidRing.skinFrom(geom.attributes.uv.array), 4), 4));
         geom.setAttribute('aCrease', new THREE.BufferAttribute(withLids(creasePositions(basePos, meanPos, indices, renderToOrig), 3), 3));
         geom.setAttribute('aLipNear', new THREE.BufferAttribute(new Float32Array(total * 2), 2));
         geom.setAttribute('aGrain', new THREE.BufferAttribute(new Float32Array(total * 3), 3));
@@ -729,6 +729,7 @@ export async function loadGnmModel(textures, onProgress) {
     aLid.array.set(lidRing.paint.subarray(from), from);
     aLid.clearUpdateRanges(); aLid.addUpdateRange(from, lidRing.count * 3);
     aLid.needsUpdate = true;
+    skinMatCtrl.uniforms.uLidsShut.value.set(...lidRing.sides.map((side) => side.shutting));
   }
 
   /** Shapes the eyelids on the head as it is now, and lays them into the drawn skin after its own points. */
