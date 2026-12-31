@@ -8,6 +8,7 @@ import { FILM_ROW, LASH_ROW, WHITE_ROW } from '../rig/lids.js';
  * so it is a ribbon of its own, never thinner than a pixel and then fainter instead.
  */
 const WIDE = 0.00006;     // metres from its middle to where it ends
+const SHUT = 0.75;        // how far the eye is shut when it is gone
 
 const VERTEX = /* glsl */ `
   attribute vec3 aLid;       // the lid's side of the groove (the position is the eyeball's)
@@ -22,8 +23,8 @@ const VERTEX = /* glsl */ `
   #include <common>
   #include <lights_pars_begin>
   void main() {
-    vec3 T = normalize(mat3(viewMatrix) * aAlong), O = normalize(mat3(viewMatrix) * aOut);
-    vec3 onEye = (viewMatrix * vec4(position, 1.0)).xyz, onLid = (viewMatrix * vec4(aLid, 1.0)).xyz;
+    vec3 T = normalize(mat3(modelViewMatrix) * aAlong), O = normalize(mat3(modelViewMatrix) * aOut);
+    vec3 onEye = (modelViewMatrix * vec4(position, 1.0)).xyz, onLid = (modelViewMatrix * vec4(aLid, 1.0)).xyz;
     vec3 V = normalize(-onEye), over = cross(T, O);
     over *= sign(dot(over, onEye - onLid));
     // The surface faces out by the eyeball and over the eye by the lid. The lamp stands where it leans halfway to it
@@ -33,7 +34,8 @@ const VERTEX = /* glsl */ `
       at = clamp(atan(dot(halfway, over), max(dot(halfway, O), 1e-3)) / 1.5708, 0.0, 1.0);
     #endif
     vec3 centre = mix(onEye, onLid, mix(0.35, 0.90, at)) + V * 0.00008;
-    vec3 across = normalize(cross(T, V));
+    vec3 across = cross(T, V);
+    across /= max(length(across), 0.05);      // (seen end on it is nothing)
     float pixel = 2.0 * max(-centre.z, 1e-4) / (projectionMatrix[1][1] * uHigh), wide = max(${WIDE.toFixed(6)}, 1.5 * pixel);
     vShare = vec2(aShare.x, aShare.y * ${WIDE.toFixed(6)} / wide);
     vAlong = T; vOut = O; vPlace = centre;
@@ -50,24 +52,27 @@ const FRAGMENT = /* glsl */ `
   #include <lights_pars_begin>
   // How much of a lamp of this size stands in the line here: all where the lid runs square to the way halfway to it
   float stands(vec3 toLamp, float size) {
-    vec3 halfway = normalize(normalize(-vPlace) + toLamp);
-    float along = dot(halfway, normalize(vAlong)) / size;
+    vec3 halfway = normalize(-vPlace) + toLamp;
+    float along = dot(halfway, normalize(vAlong)) / (max(length(halfway), 0.1) * size);
     return exp(-along * along) * smoothstep(-0.05, 0.25, dot(toLamp, vOut));
   }
   void main() {
     vec3 lamps = vec3(0.0);
     #if NUM_HEMI_LIGHTS > 0
-      lamps += 0.21 * hemisphereLights[0].skyColor;      // the room
+      lamps += 0.10 * hemisphereLights[0].skyColor;      // the room
     #endif
     #if NUM_DIR_LIGHTS > 0
-      lamps += 0.215 * min(directionalLights[0].color, vec3(3.0)) * stands(directionalLights[0].direction, 0.095);
+      lamps += 0.40 * min(directionalLights[0].color, vec3(3.0)) * stands(directionalLights[0].direction, 0.095);
     #endif
     #if NUM_DIR_LIGHTS > 1
-      lamps += 0.25 * min(directionalLights[1].color, vec3(1.5)) * stands(directionalLights[1].direction, 0.08);
+      lamps += 0.34 * min(directionalLights[1].color, vec3(1.5)) * stands(directionalLights[1].direction, 0.08);
     #endif
-    gl_FragColor = vec4(lamps * vShare.y * exp(-3.5 * vShare.x * vShare.x), 0.0);
+    gl_FragColor = vec4(lamps, 0.0);
     #include <tonemapping_fragment>
     #include <colorspace_fragment>
+    // The picture holds coded colours when this is added to it, so the share is taken of the coded one: a line drawn four
+    // times too wide is then a quarter as bright
+    gl_FragColor.rgb *= vShare.y * exp(-3.5 * vShare.x * vShare.x);
   }
 `;
 
@@ -94,7 +99,7 @@ export function createTearLine(columns) {
   mesh.renderOrder = 3;
   mesh.frustumCulled = false;
   mesh.userData.exportSkip = true;
-  mesh.onBeforeRender = (renderer) => { material.uniforms.uHigh.value = renderer.getCurrentViewport(view).w; };
+  mesh.onBeforeRender = (renderer) => { material.uniforms.uHigh.value = Math.max(1, renderer.getCurrentViewport(view).w); };
 
   const { position, aLid, aAlong, aOut, aShare } = geom.attributes, out = new THREE.Vector3();
   /**
@@ -102,6 +107,8 @@ export function createTearLine(columns) {
    * `points`: the drawn skin, `turned`: how the head is turned.
    */
   function place(eyes, points, turned) {
+    mesh.visible = eyes.some(({ shut }) => shut < SHUT);
+    if (!mesh.visible) return;
     eyes.forEach(({ line, shut }, eye) => {
       const at = (c, row, x) => points[(line[c].point - LASH_ROW + row) * 3 + x];
       for (let c = 0; c < columns; c++) {
@@ -109,12 +116,11 @@ export function createTearLine(columns) {
         out.fromArray(e).applyQuaternion(turned);
         // Less of it towards both corners and none on a shut eye. It is not as high everywhere
         const ends = THREE.MathUtils.smoothstep(s, 0.10, 0.22) * (1 - THREE.MathUtils.smoothstep(s, 0.84, 0.96));
-        const much = ends * (1 - THREE.MathUtils.smoothstep(shut, 0.35, 0.75)) * (0.55 + 0.45 * Math.sin(c * 1.7 + eye * 2.1) * Math.sin(c * 0.61 + 1 + eye));
-        for (const k of [0, 1]) {
-          const along = [0, 1, 2].map((x) => at(b, FILM_ROW, x) - at(a, FILM_ROW, x));
+        const much = ends * (1 - THREE.MathUtils.smoothstep(shut, 0.35, SHUT)) * (0.55 + 0.45 * Math.sin(c * 1.7 + eye * 2.1) * Math.sin(c * 0.61 + 1 + eye));
+        for (let k = 0; k < 2; k++) {
           position.setXYZ(v + k, at(c, WHITE_ROW, 0), at(c, WHITE_ROW, 1), at(c, WHITE_ROW, 2));
           aLid.setXYZ(v + k, at(c, FILM_ROW, 0), at(c, FILM_ROW, 1), at(c, FILM_ROW, 2));
-          aAlong.setXYZ(v + k, ...along);
+          aAlong.setXYZ(v + k, at(b, FILM_ROW, 0) - at(a, FILM_ROW, 0), at(b, FILM_ROW, 1) - at(a, FILM_ROW, 1), at(b, FILM_ROW, 2) - at(a, FILM_ROW, 2));
           aOut.setXYZ(v + k, out.x, out.y, out.z);
           aShare.setXY(v + k, k * 2 - 1, much);
         }
