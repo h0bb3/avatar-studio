@@ -109,7 +109,7 @@ export function createTearLine(columns) {
         out.fromArray(e).applyQuaternion(turned);
         // Less of it towards both corners and none on a shut eye. It is not as high everywhere
         const ends = THREE.MathUtils.smoothstep(s, 0.10, 0.22) * (1 - THREE.MathUtils.smoothstep(s, 0.84, 0.96));
-        const much = ends * (1 - THREE.MathUtils.smoothstep(shut, 0.35, 0.75)) * (0.62 + 0.38 * Math.sin(c * 0.9 + eye * 2.1) * Math.sin(c * 0.37 + 1));
+        const much = ends * (1 - THREE.MathUtils.smoothstep(shut, 0.35, 0.75)) * (0.55 + 0.45 * Math.sin(c * 1.7 + eye * 2.1) * Math.sin(c * 0.61 + 1 + eye));
         for (const k of [0, 1]) {
           const along = [0, 1, 2].map((x) => at(b, FILM_ROW, x) - at(a, FILM_ROW, x));
           position.setXYZ(v + k, at(c, WHITE_ROW, 0), at(c, WHITE_ROW, 1), at(c, WHITE_ROW, 2));

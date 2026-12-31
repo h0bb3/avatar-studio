@@ -724,7 +724,7 @@ export function createHairSystem() {
       for (let s = 0; s <= LASH_SEGMENTS; s++) {
         const t = s / LASH_SEGMENTS;
         // From the edge of the lid: first out and a little towards the eye's opening, then in a bow away from it
-        const turn = ls.upper ? Math.max(-0.80, -0.36 - 0.14 * outer + 0.34 * last - 0.18 * down + (1 + 0.8 * last) * ls.start) + (1.34 - 0.95 * down) * ls.curl * t ** 1.3 - 0.12 * down : Math.max(-0.26, -0.18 + 0.20 * smoothstep(0.50, 0.92, ls.s) + 1.2 * ls.start) + 0.52 * ls.curl * t ** 1.1;
+        const turn = ls.upper ? Math.max(-0.50, -0.14 - 0.06 * outer + 0.16 * last - 0.18 * down + (1 + 0.8 * last) * ls.start) + (1.16 - 0.77 * down) * ls.curl * t ** 1.5 - 0.34 * down : Math.max(-0.26, -0.18 + 0.20 * smoothstep(0.50, 0.92, ls.s) + 1.2 * ls.start) + 0.52 * ls.curl * t ** 1.1;
         tangent.copy(lashE).multiplyScalar(Math.cos(turn)).addScaledVector(lashU, Math.sin(turn))
           .addScaledVector(lashL, sweep * (0.7 + 0.3 * t) + ls.lean * (9 + 8 * down) * t + ls.bow * (2 * t - 1)).normalize();
         if (s > 0) pCur.addScaledVector(tangent, step);
