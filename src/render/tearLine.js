@@ -59,13 +59,13 @@ const FRAGMENT = /* glsl */ `
   void main() {
     vec3 lamps = vec3(0.0);
     #if NUM_HEMI_LIGHTS > 0
-      lamps += 0.10 * hemisphereLights[0].skyColor;      // the room
+      lamps += 0.14 * hemisphereLights[0].skyColor;      // the room
     #endif
     #if NUM_DIR_LIGHTS > 0
-      lamps += 0.40 * min(directionalLights[0].color, vec3(3.0)) * stands(directionalLights[0].direction, 0.095);
+      lamps += 0.62 * min(directionalLights[0].color, vec3(3.0)) * stands(directionalLights[0].direction, 0.095);
     #endif
     #if NUM_DIR_LIGHTS > 1
-      lamps += 0.34 * min(directionalLights[1].color, vec3(1.5)) * stands(directionalLights[1].direction, 0.08);
+      lamps += 0.45 * min(directionalLights[1].color, vec3(1.5)) * stands(directionalLights[1].direction, 0.08);
     #endif
     gl_FragColor = vec4(lamps, 0.0);
     #include <tonemapping_fragment>

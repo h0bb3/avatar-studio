@@ -396,10 +396,10 @@ export function createEyeOuterMaterial(upperLid) {
             lamps += screenIn(seen, directionalLights[0].direction, vec2(0.115, 0.165)) * vec3(0.62, 0.60, 0.57);
           #endif
           #if NUM_DIR_LIGHTS > 1
-            lamps += screenIn(seen, directionalLights[1].direction, vec2(0.035, 0.13)) * vec3(0.10, 0.11, 0.125);
+            lamps += screenIn(seen, directionalLights[1].direction, vec2(0.050, 0.145)) * vec3(0.135, 0.148, 0.168);
           #endif
           // The pale table below the face: under heavy lids it is all that shines in the eye
-          lamps += screenIn(seen, normalize((viewMatrix * vec4(0.10, -0.30, 0.95, 0.0)).xyz), vec2(0.15, 0.045)) * vec3(0.17, 0.162, 0.150);
+          lamps += screenIn(seen, normalize((viewMatrix * vec4(0.10, -0.30, 0.95, 0.0)).xyz), vec2(0.17, 0.055)) * vec3(0.23, 0.219, 0.203);
           // Close under the upper lid its edge and the lashes stand in front of the lamps: cut off by the lid instead,
           // the reflection was a hard white wedge
           vec3 headDir = uGaze * normalize(vEyeLocalPos);
