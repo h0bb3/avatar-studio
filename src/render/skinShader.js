@@ -155,7 +155,7 @@ export function createSkinMaterial(textures = {}, opts = {}) {
     envMapIntensity: 0.66,
   });
 
-  material.customProgramCacheKey = () => 'avatar-studio-skin-v24';
+  material.customProgramCacheKey = () => 'avatar-studio-skin-v25';
   // By default the far sides cast the shadow, and light leaked in where the nose rests on the lip
   material.shadowSide = THREE.FrontSide;
   material.defines = { ...material.defines, SHADOW_LEANS: '' }; // see softboxShadow in scene.js
@@ -870,7 +870,7 @@ export function createSkinMaterial(textures = {}, opts = {}) {
         ).replace('void RE_Direct_Physical', /* glsl */ `
         // Share of a lamp's light on skin whose normal has the cosine c to it: 0 and c beyond the reach, a parabola between
         vec3 litSkin( const in float c ) {
-          vec3 reach = 0.16 + uSSS * vec3( 0.56, 0.32, 0.24 );
+          vec3 reach = 0.6 + uSSS * vec3( 0.22, 0.14, 0.10 );
           vec3 t = clamp( ( c + reach ) / ( 2.0 * reach ), 0.0, 1.0 );
           return max( reach * t * t, c );
         }
