@@ -1811,8 +1811,8 @@ def write_hairline_mask(head):
 
 
 def write_shade(gr, sid, P, tile, hairs):
-    """How much the hair of a style hides the skin under it, seen from straight outside: R of `<style>.png`. The skin
-    is darkened by this and by nothing else. A tone that followed the hairline instead lay bare as a dark patch
+    """How dark the skin is under the hair of a style: R of `<style>.png`, from how much its hairs hide it, seen from
+    straight outside. The skin is darkened by this and by nothing else. A tone that followed the hairline instead lay bare as a dark patch
     wherever the hair is combed away from its edge: at the sideburns, behind the ears and in the neck.
 
     G: well inside the hairline, for the test that no scalp shows there.
@@ -1852,7 +1852,12 @@ def write_shade(gr, sid, P, tile, hairs):
     x, z = np.abs(_SCALP.p[..., 0]), _SCALP.p[..., 2]
     close = np.maximum(smoothstep(0.018, 0.030, deep), smoothstep(0.056, 0.034, x) * smoothstep(0.050, 0.070, z))
     front = smoothstep(0.05, 0.95, smoothstep(-0.0020, 0.0070, ins) if sid in LONG else smoothstep(-0.0030, 0.0130, ins))
-    img[..., 0] = _SCALP.even(lerp(shade, front, close))
+    shade = lerp(shade, front, close) * (0.85 if sid == "buzz" else 0.62)
+    # Where the hair lies thick hardly any light gets down to the skin. Phones draw a quarter of the hairs, and with the
+    # tone of the edge the scalp shone through them. Partings stay, since hardly any hair covers them. Clipped hair shows skin
+    if sid != "buzz":
+        shade = lerp(shade, 0.96, smoothstep(0.25, 0.80, cover) * smoothstep(0.004, 0.022, deep))
+    img[..., 0] = _SCALP.even(shade)
     img[..., 1] = _SCALP.even(smoothstep(0.0060, 0.0130, ins))
     Image.fromarray(img, "RGB").save(OUT / f"{sid}.png", optimize=True)
     return f"{sid}.png"

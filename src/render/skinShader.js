@@ -106,7 +106,7 @@ export function createSkinMaterial(textures = {}, opts = {}) {
     uBrowShape: { value: new THREE.Vector3() },
     uBrowColor: { value: new THREE.Color('#34251d') },
     uHairlineTint: { value: 0.0 },
-    uHairShade: { value: noShade }, // of the hairstyle: how much hair lies over the skin (r), well inside the hairline (g)
+    uHairShade: { value: noShade }, // of the hairstyle: how dark the skin is under it (r), well inside the hairline (g)
     uDebugScalpMagenta: { value: 0.0 },
     uHairColor: { value: new THREE.Color('#2d221a') },
     uHairGray: { value: 0.0 },

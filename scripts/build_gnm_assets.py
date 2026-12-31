@@ -790,24 +790,6 @@ def build_uv_textures(
         verts, normals, tris, vg_map
     )
 
-    # Smooth UV scalp hairline root-shadow (R) & Buzz Cut density mask (G)
-    # Curved organic hairline: higher at center forehead, curving gracefully down temples behind ear (NO rectangular sideburn box!)
-    ear_cut = (
-        smoothstep(0.052, 0.062, ax)
-        * smoothstep(0.236, 0.250, y) * smoothstep(0.314, 0.298, y)
-        * smoothstep(-0.024, -0.008, z) * smoothstep(0.052, 0.036, z)
-    )
-    hl_front = 0.354 - 0.022 * smoothstep(0.018, 0.066, ax)
-    hl_side = 0.300 - 0.052 * smoothstep(0.042, -0.022, z)
-    hl_back = 0.244 + 0.012 * smoothstep(0.0, 0.06, ax)
-    w_front = smoothstep(0.032, 0.078, z)
-    w_back = smoothstep(0.008, -0.042, z)
-    hl_y = hl_side * (1.0 - w_front) + hl_front * w_front
-    hl_y = hl_y * (1.0 - w_back) + hl_back * w_back
-    hl_core = smoothstep(hl_y - 0.008, hl_y + 0.012, y) * (1.0 - ear_cut) * skin_ext
-    # Smooth feathered buzz hairline (zero square sb_buzz smudge block!)
-    hl_buzz = np.clip(smoothstep(hl_y - 0.014, hl_y + 0.016, y) * (1.0 - ear_cut) * skin_ext, 0.0, 1.0)
-
     # --- 2. beard_masks.png (R=full beard, G=mustache, B=goatee/chin, A=255 opaque!) ---
     # Full beard contour along cheekbone down jaw & under chin — strictly excludes ears & neck behind jaw!
     jaw_line_y = 0.242 + 0.030 * smoothstep(0.035, 0.076, ax) - 0.006 * smoothstep(0.0, 0.025, ax)
@@ -841,8 +823,8 @@ def build_uv_textures(
 
     skin_vals = np.stack([lip_mask, brow_lash_mask, vasc, ao], axis=1)[t_skin]
     beard_vals = np.stack([b_full, b_must, b_goatee, opaque_ones], axis=1)[t_skin]
-    # hairline_mask: B=nostril interior cavity, A=1.0 opaque! (R and G are rewritten by build_hair_grooms.py)
-    hairline_vals = np.stack([hl_core, hl_buzz, nostril_mask, opaque_ones], axis=1)[t_skin]
+    # hairline_mask: B=nostril interior cavity, A=1.0 opaque! (build_hair_grooms.py writes R)
+    hairline_vals = np.stack([0 * nostril_mask, 0 * nostril_mask, nostril_mask, opaque_ones], axis=1)[t_skin]
 
     print("Rasterizing UV maps (1024x1024)...")
     skin_img, _ = rasterize_uv_field(uv_skin, skin_vals, TEX_SIZE)
