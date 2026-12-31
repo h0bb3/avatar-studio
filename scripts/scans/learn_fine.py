@@ -23,6 +23,7 @@ from spots import freckles, sun_spots
 
 S = 2048
 GRAIN_WIDE = .072      # metres the square of grain is wide (GRAIN_WIDE in skinShader.js)
+MOTTLED = 1.5   # uneven.webp holds twice the change, and skinComposer.js takes .75 of it: together this
 WIDE = 24      # texels of 512: what is wider belongs to the colour model
 DST = ava.ROOT / 'public' / 'assets' / 'skin'
 TMP = ava.CACHE / 'fine'
@@ -112,8 +113,11 @@ def fill_far(x, known, src):
 
 
 def uneven(Z, P, skin):
-    """Uneven tone wider than a pore, up to some two centimetres, from ordinary people."""
-    z = np.load(ava.CACHE / 'uneven.npz'); left = z['left'].astype(np.float32); hold = z['known']
+    """Uneven tone wider than a pore, up to some two centimetres. Patches of the cheeks and foreheads of ordinary people lie
+    all over the face, as strong at every place as on people under thirty. Patches taken from the place itself were
+    folds: somebody's line from the nose to the corner of the mouth and the shade of their chin, on every avatar, twice
+    as strong as young people have it. That made them ten years older (t1570). What age does there is in age.webp."""
+    z = np.load(ava.CACHE / 'uneven.npz'); left = z['left'].astype(np.float32); hold = z['known']; from learn_age import known
     amount = np.array([np.sqrt((v[k & (Z['cheek'] | Z['forehead'])] ** 2).mean()) if (k & Z['cheek']).any() else np.nan for v, k in zip(left, hold)])
     pick = [i for i in np.argsort(np.where(np.isfinite(amount), amount, 9)) if hold[i].sum() > .75 * hold.sum((1, 2)).max()]
     pick = pick[int(.45 * len(pick)):int(.45 * len(pick)) + 18]
@@ -123,16 +127,24 @@ def uneven(Z, P, skin):
     for p in some:
         p['v'] = cv2.erode(p['v'].astype(np.uint8), np.ones((7, 7)))
     sewn = [patchwork([dict(x=np.clip(p['x'][..., q], -.2, .2), v=p['v']) for p in some], 'x', 'v', 100, 8, size=512, tame=2.0) for q in range(3)]
-    # It dies out towards where few show bare skin, and round the eye, where what is left is lashes and the end of the fold:
-    # there it had edges, and every face a smudge beside the outer corner
-    many = blur(np.mean([cv2.erode(p['v'], np.ones((9, 9))) for p in some], 0).astype(np.float32), 5); eye = np.hypot((np.abs(P[..., 0]) - .034) / 1.3, P[..., 1] - .299)
-    un = np.stack([x for x, _ in sewn], -1) * (back.smooth(.25, .75, many) * np.where(P[..., 2] > .02, back.smooth(.013, .026, eye), 1))[..., None]
-    un *= (cv2.resize(skin, (512, 512)) * (1 - np.clip(blur(cv2.dilate(Z['lips'].astype(np.float32), np.ones((9, 9))), 3), 0, 1)))[..., None]
-    un = np.clip(un, -.25, .25)
-    # Calmer than the face, or it reads as dirt
-    un = back.sew(dict(un=(un, False)), .024, seed=8)['un']; un *= 1 - .4 * (1 - back.trust()[..., None])
-    un = back.gutter(un)
-    print('uneven tone, sd in log colour', un[Z['cheek']].std(0).round(3))
+    un = np.stack([x for x, _ in sewn], -1)
+    # Only the broad cheek and the forehead are left as they are: no fold runs there
+    x, y, deep = np.abs(P[..., 0]), P[..., 1], P[..., 2]; T = back.smooth
+    open_ = np.maximum(T(1.25, .85, np.hypot((x - .050) / .020, (y - .268) / .019)), T(.331, .338, y) * T(.360, .350, y) * T(.055, .045, x)) * (deep > .03)
+    un = back.sew(dict(un=(un, False)), .017, seed=8, trust=open_.astype(np.float32))['un']
+    # How uneven young people are at every place, and the map made so
+    who = known(); ids = [str(i) for i in z['ids']]; young = [k for k, i in enumerate(ids) if i in who and who[i][0] < -.2]; lum = np.float32([.3, .5, .2])
+    def strength(v, w): return np.sqrt(blur(np.square(v @ lum) * w, 9) / np.maximum(blur(w, 9), .05))
+    each = np.stack([np.where(blur(hold[k].astype(np.float32), 9) > .6, strength(even(k), hold[k].astype(np.float32)), np.nan) for k in young])
+    each = np.concatenate([each, each[:, :, ::-1]]); many = np.isfinite(each).mean(0) > .3; usual = np.nanmedian(np.where(many, each, 0), 0)
+    calm = float(np.median(usual[Z['cheek'] | Z['forehead']])); usual = np.where(many, np.minimum(usual, 1.5 * calm), calm)
+    ok = P.any(-1).astype(np.float32); un *= np.clip(blur(usual.astype(np.float32), 5) / np.maximum(strength(un, ok), .3 * calm), .3, 2.)[..., None] / MOTTLED
+    # It dies out round the eye, where what is left is lashes and the end of the fold, on the lips and into the hair
+    eye = np.hypot((x - .034) / 1.3, y - .299); un *= np.where(deep > .02, T(.013, .026, eye), 1)[..., None]
+    un *= (1 - np.clip(blur(cv2.dilate(Z['lips'].astype(np.float32), np.ones((9, 9))), 3), 0, 1))[..., None]
+    # Calmer than the face where nobody shows skin, or it reads as dirt
+    un = np.clip(un, -.25, .25) * (1 - .4 * (1 - back.trust()[..., None])); un = back.gutter(un.astype(np.float32))
+    print(len(young), 'young people; uneven tone, sd in log colour', {k: un[Z[k]].std(0).round(3).tolist() for k in ('cheek', 'forehead', 'chin', 'jaw')})
     save(.5 + un * 2, 'uneven.webp', 92, 512)
 
 

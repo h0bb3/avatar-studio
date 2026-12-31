@@ -14,6 +14,7 @@ import scipy.sparse as sp
 from scipy.sparse.linalg import factorized
 
 import ava
+import learn_age
 import shape
 from learn_shape import HELD_OUT, lip_gap, people
 
@@ -65,6 +66,7 @@ def fill_inside(m, T, fields, inside, rings, what):
 UPPER, LOWER = [12279, 12276, 12272, 12285, 12282], [12280, 12271, 12284, 12270]
 ALONG = .6      # how far the teeth follow the lips: 0 lets them through thin lips, 1 through the chin below full ones
 STEP = 7.0      # mm of lip height for one step of the slider on ordinary lips
+LIPS_AGING = -3.0     # mm of lip height a step of age. People of one tone: -4.0 (± 0.5), but that much makes full young lips pout
 REACH = 2.5, 6.5  # mm: so fast the steps shrink towards thin and towards full, or people pass what anybody has
 # Thin lips are not sucked-in lips. Among the scanned, thin-lipped people are older and their whole mouth lies further
 # back, the lower lip flat against the teeth, and a slider that follows them looks toothless. So the slider says how
@@ -215,15 +217,12 @@ def lip_rows(m, T):
     return rows
 
 
-def sexes(m, basis, mean, X, ids):
+def sexes(coef, ids):
     """One step of the gender slider in the modes: from the middle between the average woman and the average man to
     the average man. And how much people of one sex differ along it, against how much everybody does: a random face
     must not change sex. Who is a woman and who a man is sorted by eye from the front photos, in tmp/ava/looks.json;
     that list says something about each person, so it stays out of the repo."""
     looks = json.loads((ava.CACHE / 'looks.json').read_text())
-    skin = group(m, 'skin_exterior')
-    b = basis[:, skin].reshape(len(basis), -1).T
-    coef = np.linalg.solve(b.T @ b + 1e-6 * np.eye(len(basis)), b.T @ (X - mean)[:, skin].reshape(len(X), -1).T).T
     women, men = (coef[[i in looks[k] for i in ids]] for k in ('women', 'men'))
     way = (men.mean(0) - women.mean(0)) / 2
     along = lambda c: c @ way / (way @ way)
@@ -279,7 +278,11 @@ def main():
     X = np.array([x for x, i in zip(X, ids) if i not in HELD_OUT]); ids = [i for i in ids if i not in HELD_OUT]
     X = (X + X[:, m['mirror_indices']] * [-1, 1, 1]) / 2
     own, line, curve = lip_curve(m, T, X)
-    gender, same_sex = sexes(m, basis, z['mean'], X, ids)
+    # Everybody in the learned modes
+    outside = group(m, 'skin_exterior'); b = basis[:, outside].reshape(K, -1).T
+    coef = np.linalg.solve(b.T @ b + 1e-6 * np.eye(K), b.T @ (X - z['mean'])[:, outside].reshape(len(X), -1).T).T
+    gender, same_sex = sexes(coef, ids)
+    way, bend, reads = learn_age.shape(coef, ids)
     fields = [offset, *basis, *own]
     mend_midline(rows, fields)
     hidden = group(m, 'skin') & ~group(m, 'skin_exterior') & (T[:, 2] > .03)
@@ -293,6 +296,9 @@ def main():
     normals = compute_vertex_normals(T, m['triangles'].astype(np.int32))
     meta, vectors = build_semantic_sliders(T, normals, basis, m['mirror_indices'].astype(np.int32), groups)
     vectors['gender'] = [round(float(c), 6) for c in gender]
+    # Age bends (learn_age.py), and `reads` tells how old a head looks: a random face keeps the age it is given
+    vectors['age'] = [round(float(c), 6) for c in way]
+    age = {'bend': [round(float(c), 6) for c in bend], 'reads': [round(float(c), 6) for c in reads]}
     # The lips get modes of their own after the learned ones: the learned ones cannot thin the lips without drawing the
     # mouth back, since that is what thin-lipped people have. Each of the four changes one measure of OWN by one mm on
     # the average head and leaves the other three alone.
@@ -313,7 +319,8 @@ def main():
     mir = m['mirror_indices']
     height = [lip_height((b + b[mir] * [-1, 1, 1]) / 2) for b in basis]
     vectors['lipFullness'] = [0.] * K + [round(float(STEP * v / u), 6) for v, u in zip([1, *line], unit)]
-    lips = {'mean': round(float(lip_height(mean)), 3), 'step': STEP, 'reach': REACH, 'modes': list(range(K, K + len(pure))),
+    # Lips grow thinner with age. That goes along the slider's own curve, which does not draw the mouth in
+    lips = {'aging': round(LIPS_AGING / STEP, 3), 'mean': round(float(lip_height(mean)), 3), 'step': STEP, 'reach': REACH, 'modes': list(range(K, K + len(pure))),
             'height': [round(float(c), 6) for c in height], 'bend': [0.] * (K + 1) + [round(float(v / u), 7) for v, u in zip(curve, unit[1:])],
             'keep': [[round(float(c), 5) for c in row] for row in keep / unit[:, None]], **rows}
     K = len(basis)
@@ -323,7 +330,7 @@ def main():
     (OUT / 'gnm_identity.bin').write_bytes(b''.join([
         struct.pack('<II', K, len(T)), scales.tobytes(), jbasis.astype(np.float32).tobytes(),
         z['joints'].astype(np.float32).tobytes(), ms.tobytes(), q(offset, ms).tobytes(), pad, q(basis, scales[:, None, None]).tobytes()]))
-    (OUT / 'semantic_sliders.json').write_text(json.dumps({'sliders': meta, 'vectors': vectors, 'lips': lips, 'sameSex': round(same_sex, 3)}, indent=2))
+    (OUT / 'semantic_sliders.json').write_text(json.dumps({'sliders': meta, 'vectors': vectors, 'lips': lips, 'age': age, 'sameSex': round(same_sex, 3)}, indent=2))
     print(K, 'modes;', (OUT / 'gnm_identity.bin').stat().st_size // 1024, 'kB')
     for s in meta:
         print(f"{s['id']:16s}", {k: v for k, v in s.items() if k in ('stats', 'target_p90_mm', 'other_med_mm', 'l2_sigma')})

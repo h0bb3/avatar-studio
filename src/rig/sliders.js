@@ -9,8 +9,11 @@
  * lips looked sucked in.
  *
  * A head keeps its mouth (`keepLips`): a random face and every slider but the lips and the sex leave the lips as
- * high and as far out as they were. Left to chance and to the age slider, half of the start avatars had a mouth
+ * high and as far out as they were (age thins them, along the same curve). Left to chance and to the age slider, half of the start avatars had a mouth
  * further in than most people's, and the same Lip Fullness meant other lips on every face.
+ *
+ * Age bends: people grow heavier until fifty and thinner after it (`scripts/scans/learn_age.py`). It is counted in
+ * steps: 0 is 35 years, -1 is 17 and 1 is 72.
  */
 
 /** Height of the lips in mm, less that of the average head. */
@@ -50,7 +53,7 @@ export function keepLips(raw, change, lips) {
 }
 
 /** What the sliders but the lips add to a head. Women and men differ in their lips, so the sex is not taken back. */
-export function plainSliders(values, { sliderDefs, sliderVectors, lips }) {
+export function plainSliders(values, { sliderDefs, sliderVectors, lips, age }) {
   const out = new Float64Array(lips.height.length);
   const change = new Float64Array(lips.modes[0]);
   for (const { id } of sliderDefs) {
@@ -58,7 +61,7 @@ export function plainSliders(values, { sliderDefs, sliderVectors, lips }) {
     const vec = sliderVectors[id];
     if (!v || !vec || id === 'lipFullness') continue;
     const to = id === 'gender' ? out : change;
-    for (let k = 0; k < Math.min(to.length, vec.length); k++) to[k] += v * vec[k];
+    for (let k = 0; k < Math.min(to.length, vec.length); k++) to[k] += v * vec[k] + (id === 'age' ? v * v * age.bend[k] : 0);
   }
   keepLips(out, change, lips);
   return out;
@@ -68,5 +71,5 @@ export function plainSliders(values, { sliderDefs, sliderVectors, lips }) {
 export function addSliders(raw, values, data) {
   const plain = plainSliders(values, data);
   for (let k = 0; k < Math.min(raw.length, plain.length); k++) raw[k] += plain[k];
-  moveLips(raw, Number(values.lipFullness) || 0, data.sliderVectors, data.lips);
+  moveLips(raw, (Number(values.lipFullness) || 0) + (Number(values.age) || 0) * data.lips.aging, data.sliderVectors, data.lips);
 }

@@ -112,6 +112,8 @@ const sliderProps = Object.fromEntries(
       maximum: key === 'lipFullness' ? 2 : 1,
       description: key === 'lipFullness'
         ? 'Thin (-2) to full (2) lips, from where this head has them. The steps shrink towards what people have at most and at least: 9 to 28 mm of lip height, usually 12 to 24.'
+        : key === 'age'
+        ? 'How old the head and its skin are, learned from real people: -1 a teenager, -0.5 mid-twenties, 0 about 35, 0.5 about 45, 1 between 45 and 60 (older with gray hair). Changes shape, lips, skin colour, pores, wrinkles and sun spots; the settings for wrinkles, poreStrength and ageSpots add to it. Gray hair is set apart. A face fitted to photos starts at 0, whatever its age, and is made younger or older from there.'
         : key === 'lidFold'
         ? 'Fold of the upper eyelid: -1 none, with skin over the corner by the nose (monolid with epicanthus), -0.6 a low narrow fold, 0 ordinary, 1 deep and high. Does not move the brows.'
         : `Semantic identity slider "${key}" in [-1, 1].`,
@@ -597,7 +599,7 @@ export const TOOLS = [
 ];
 
 export const RECIPE_FORMAT = 'avatar-studio-recipe';
-export const RECIPE_VERSION = 2;
+export const RECIPE_VERSION = 3;
 
 /** Longest name of an avatar. */
 export const RECIPE_NAME = 60;

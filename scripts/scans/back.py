@@ -201,12 +201,12 @@ def pieces(layers, radius, rng, many, step, grain):
     return source, disc
 
 
-def sew(layers, radius=.017, seed=5):
+def sew(layers, radius=.017, seed=5, trust=trust):
     """layers: maps (square, or with channels) of one kind of skin each, as {name: (map, energy)}. Where the scans
     are not trusted they get patches (`radius` in metres) of the forehead, the cheeks and the front of the neck. `energy` keeps the contrast
-    of grain that does not match where patches meet; without it they are averaged."""
+    of grain that does not match where patches meet; without it they are averaged. `trust`: another map (512 x 512) of where the layer stays."""
     size = len(next(iter(layers.values()))[0]); step = STEP * 1024 / size; h = head(size); rng = np.random.default_rng(seed)
-    T = cv2.resize(trust(), (size, size), interpolation=cv2.INTER_LINEAR)
+    T = cv2.resize(trust() if callable(trust) else trust, (size, size), interpolation=cv2.INTER_LINEAR)
     todo = np.flatnonzero((h['ok'] & (T < .995) & (h['outer'] > .5)).ravel())
     P, N = h['P'].reshape(-1, 3), h['N'].reshape(-1, 3)
     names = list(layers); stack = [np.atleast_3d(layers[n][0]) for n in names]; width = [s.shape[2] for s in stack]

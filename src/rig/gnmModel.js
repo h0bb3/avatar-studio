@@ -535,9 +535,12 @@ export async function loadGnmModel(textures, onProgress) {
       const gender = sliderVectors.gender;
       const dot = (a, b) => a.reduce((s, v, k) => s + v * b[k], 0);
       const less = ((1 - (sliderData.sameSex ?? 1)) * dot(draw, gender)) / dot(gender, gender);
-      keepLips(rawIdentity, draw.map((v, k) => v - less * gender[k]), lips);
+      const face = draw.map((v, k) => v - less * gender[k]);
+      // and its age: how old the draw looks is taken back, or half of the faces would be older than the slider says
+      const older = dot(face, sliderData.age.reads);
+      keepLips(rawIdentity, face.map((v, k) => v - older * sliderVectors.age[k]), lips);
     }
-    addSliders(rawIdentity, semanticValues, { sliderDefs, sliderVectors, lips });
+    addSliders(rawIdentity, semanticValues, { sliderDefs, sliderVectors, lips, age: sliderData.age });
   }
 
   function updateEyePartGeometry(partName, jointIdx) {
@@ -2094,7 +2097,8 @@ export async function loadGnmModel(textures, onProgress) {
       meanPos,
       idQ,
       idScales,
-      sliderDefs: sliderDefs.filter((s) => sliderVectors[s.id]),
+      // Age stays at 0 in a fit: how old somebody is shows in the rest of the numbers and in the skin read from the photos
+      sliderDefs: sliderDefs.filter((s) => sliderVectors[s.id] && s.id !== 'age'),
       sliderVectors,
       lips,
       mirrorIndices,
