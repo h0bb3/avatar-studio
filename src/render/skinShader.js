@@ -529,7 +529,8 @@ export function createSkinMaterial(textures = {}, opts = {}) {
         lidLine = vec3(lidLines(vSkinRestPos), 0.0, 0.0);
         if (lidLine.x > 0.0) {
           lidLine.yz = vec2(lidLines(vSkinRestPos + toX), lidLines(vSkinRestPos + toY));
-          lidLine *= (1.0 - max(vLid.x, vLid.y)) * (0.5 + 0.5 * uWrinkles);
+          float pixel = 1000.0 * max(length(toX), length(toY));      // mm: from afar they would flicker
+          lidLine *= (1.0 - max(vLid.x, vLid.y)) * (0.5 + 0.5 * uWrinkles) * (1.0 - smoothstep(0.4, 1.0, pixel));
           baseCol *= exp(vec3(-0.10, -0.15, -0.17) * lidLine.x);
         }
 
@@ -659,7 +660,7 @@ export function createSkinMaterial(textures = {}, opts = {}) {
         baseCol *= 1.0 - clamp(wrinkleDepth * 0.09, 0.0, 0.13);
 
         // 9b. The wet rim of the eyelids and the red corner by the nose
-        baseCol = mix(baseCol, baseCol * vec3(0.80, 0.58, 0.56), 0.60 * vLid.x);
+        baseCol = mix(baseCol, baseCol * vec3(0.74, 0.51, 0.49), 0.72 * vLid.x);
         // (on photos hardly redder than the skin: a pale fold beside the white, then the caruncle)
         float blood = mix(0.5, 1.0, smoothstep(0.02, 0.35, baseCol.r));
         baseCol = mix(baseCol, mix(vec3(0.29, 0.205, 0.180), vec3(0.27, 0.132, 0.115), smoothstep(0.3, 0.9, vLid.y)) * blood, 0.8 * smoothstep(0.0, 0.3, vLid.y));
@@ -696,7 +697,7 @@ export function createSkinMaterial(textures = {}, opts = {}) {
           float dense = smoothstep(-0.02, 0.26, along) * mix(1.0, 0.05, clamp((along - 0.32) / 0.62, 0.0, 1.0));
           float band = dense * exp(-pow(best / halfBand, 2.0) * 1.1) * (0.8 + 0.4 * hairs);
           // Skin seen between hairs, in their shade: it takes their colour and gets darker
-          vec3 under = baseCol * mix(vec3(1.0), uBrowColor / max(max(uBrowColor.r, uBrowColor.g), 1e-3), 0.45) * 0.42;
+          vec3 under = baseCol * mix(vec3(1.0), uBrowColor / max(max(uBrowColor.r, max(uBrowColor.g, uBrowColor.b)), 1e-3), 0.45) * 0.42;
           baseCol = mix(baseCol, min(under, baseCol), clamp(band * uBrowFill * 2.1, 0.0, 0.95));
         }
 
@@ -830,7 +831,8 @@ export function createSkinMaterial(textures = {}, opts = {}) {
           // Under the hanging skin of the upper eyelid neither
           // ... but what does passes on through the thin skin, so the fold is brown and not black
           vec3 foldShade = mix(vec3(1.0), vec3(0.21, 0.12, 0.09), vLid.z);
-          reflectedLight.directDiffuse *= lipShade * foldShade;
+          // The lamps throw shadows of their own on the lid: of their light only the crease itself is without
+          reflectedLight.directDiffuse *= lipShade * mix(vec3(1.0), vec3(0.21, 0.12, 0.09), smoothstep(0.45, 1.0, vLid.z));
           reflectedLight.indirectDiffuse *= lipShade * foldShade;
           // The thin skin of the lids hardly shines
           lipShade *= (1.0 - 0.75 * vLidSkin.z * (1.0 - max(vLid.x, vLid.y))) * (1.0 - 0.8 * vLid.z);
@@ -1004,6 +1006,8 @@ export function createSkinMaterial(textures = {}, opts = {}) {
       uniforms.uPhotoAlbedoStrength.value = THREE.MathUtils.clamp(appearanceState.photoAlbedoStrength, 0, 1);
     }
 
+    if (appearanceState.wrinkles !== undefined) uniforms.uWrinkles.value = creased = THREE.MathUtils.clamp(appearanceState.wrinkles, 0, 1);
+
     // Dynamic OpenXR expression wrinkles & mouth socket lighting
     if (exprState) {
       const browRaise = 0.5 * (exprVal(exprState, 'inner_brow_raiser_l') + exprVal(exprState, 'inner_brow_raiser_r'));
@@ -1013,7 +1017,6 @@ export function createSkinMaterial(textures = {}, opts = {}) {
       const lidTight = 0.5 * (exprVal(exprState, 'lid_tightener_l') + exprVal(exprState, 'lid_tightener_r'));
       const noseWrinkle = 0.5 * (exprVal(exprState, 'nose_wrinkler_l') + exprVal(exprState, 'nose_wrinkler_r'));
 
-      if (appearanceState.wrinkles !== undefined) uniforms.uWrinkles.value = creased = THREE.MathUtils.clamp(appearanceState.wrinkles, 0, 1);
       uniforms.uWrinkleExpr.value.set(
         THREE.MathUtils.clamp(browRaise * 1.15, 0, 1.2) * THREE.MathUtils.lerp(0.55, 1.15, creased),
         // Crow's feet come with age: young skin only folds a little

@@ -271,8 +271,10 @@ def export(mu, maps, px, keys, T, shine, Z, P):
     face = lambda v: np.median(v[Z['cheek']], 0) * .2 + np.median(v[Z['forehead']], 0) * .8
     whole = lambda v, rest: back.gutter(back.carry(v, rest))
     v = without_tail(spread(lip_red(unmask(mu, px), Z), px), P, px)
-    # Where the photos are lighter or darker than the rig drawn from the same camera (twins.py)
-    v += np.load(ava.CACHE / 'photo_fix.npy')
+    # Where the photos are lighter or darker than the rig drawn from the same camera. twins.py measures it on this very
+    # map, so the first build is without
+    fix = ava.CACHE / 'photo_fix.npy'
+    if fix.exists(): v += np.load(fix)
     # Without loss, or the two sides of the seam come out up to 3.5 % apart; it costs 30 kB
     save(bake.srgb(np.exp(whole(v, lambda V: face(v) + back.smooth(.24, .32, V[:, 1:2]) * np.array(SCALP)))), 'mean.webp', 100)
     sheet = np.zeros((rows * S, cols * S, 3), np.float32) + .5; scales = []

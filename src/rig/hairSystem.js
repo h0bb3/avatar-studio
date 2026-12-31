@@ -488,7 +488,9 @@ export function createHairSystem() {
           // (one golden step from the last, not by chance alone, which left bare gaps)
           tufts = (tufts + 0.618034) % 1;
           const want = tufts * grown[200], k = grown.findIndex((g) => g >= want);
-          tuft = { u: Math.max(0, k - rng()) / 200, v: (rng() + rng() + rng() - 1.5) * 0.95, tilt: 0.20 * either(), bend: either() };
+          // (a whole tuft outside the brow looks like a speck: only single hairs stray there)
+          const off = (rng() + rng() + rng() - 1.5) * 0.95;
+          tuft = { u: Math.max(0, k - rng()) / 200, v: off / (1 + (off / 0.85) ** 6) ** (1 / 6), tilt: 0.20 * either(), bend: either() };
         }
         const stray = rng() < 0.10 ? 1 : 0, young = rng() < 0.35 ? 0.35 + 0.45 * rng() : 1;
         const u = clamp(tuft.u + 0.028 * either(), 0, 1), v = tuft.v + 0.22 * either() + stray * 0.8 * either();
@@ -499,7 +501,7 @@ export function createHairSystem() {
         const bend = 0.7 * tuft.bend + 0.5 * either();
         browStrokes.push({
           sideIdx, u, v,
-          length: 0.0092 * mixNum(0.62, 1, smoothstep(0, 0.25, u)) * (1 - 0.22 * smoothstep(0.62, 1, u)) * (0.66 + 0.40 * rng()) * young * (1 - 0.45 * stray),
+          length: 0.0092 * mixNum(0.62, 1, smoothstep(0, 0.25, u)) * (1 - 0.38 * smoothstep(0.62, 1, u)) * (0.66 + 0.40 * rng()) * young * (1 - 0.45 * stray),
           width: mixNum(0.000055, 0.000110, rng()) * (0.6 + 0.4 * young) * (1 - 0.45 * stray),
           // Which way each bit of it goes, along the line and across it: they bow over towards the line, some more than others
           ways: Array.from({ length: BROW_SEGMENTS + 1 }, (_, s) => {
@@ -522,6 +524,19 @@ export function createHairSystem() {
     mesh.castShadow = false;
     mesh.receiveShadow = false;
     mesh.renderOrder = 3;
+    // For a file: where the head holds them, and with half of the points along each hair
+    mesh.userData.bakeExport = () => {
+      const { position, normal } = geom.attributes, rings = [0, 2, BROW_SEGMENTS], out = new THREE.BufferGeometry(), index = [];
+      const keep = browStrokes.flatMap((_, c) => rings.flatMap((s) => [0, 1].map((e) => c * BROW_VERTS + s * 2 + e)));
+      for (const [name, from] of [['position', position], ['normal', normal]]) {
+        out.setAttribute(name, new THREE.BufferAttribute(Float32Array.from({ length: keep.length * 3 }, (_, i) => from.array[keep[Math.floor(i / 3)] * 3 + (i % 3)]), 3));
+      }
+      for (let c = 0; c < browStrokes.length; c++) for (let s = 0; s < rings.length - 1; s++) {
+        const v = (c * rings.length + s) * 2;
+        index.push(v, v + 1, v + 2, v + 1, v + 3, v + 2);
+      }
+      return { geometry: out.setIndex(index).applyMatrix4(mesh.matrix) };
+    };
     group.add(mesh);
     browMeshRef.mesh = mesh;
   }
@@ -530,7 +545,6 @@ export function createHairSystem() {
   function updateBrows(origPos, origNorm, style, thickness, headMatrix, shape = [0, 0, 0], line, bind, anew) {
     const browMesh = browMeshRef.mesh;
     if (!browMesh || browStrokes.length === 0) return;
-    if (!browMesh.visible) return;
     // They stand in the axes of the head, so that only a brow that moves on it has to be reckoned again
     browMesh.matrix.copy(headMatrix);
     browMesh.updateMatrixWorld(true);
