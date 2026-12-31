@@ -13,7 +13,7 @@ import { createSkinComposer, skinSettings, faceColor } from './render/skinCompos
 import { personalExpression } from './anim/personal.js';
 import {
   createHairSystem,
-  usualBrow,
+  browLineOf,
   HAIR_STYLES,
   HAIR_COLORS,
   BROW_STYLES,
@@ -371,6 +371,7 @@ function defaultHairState() {
     browColor: '#3a2d24',
     browThickness: 1.0,
     browShape: [0, 0, 0],
+    browSpacing: 0,
     browLine: null,
     lashLength: 1.0,
     beardStyle: 'none',
@@ -638,9 +639,10 @@ async function init() {
       cardBeard: isCardBeard,
       // The painted brow of the head model has a fixed place, so a brow with its own line goes without
       // The painted brow has the natural shape
-      browTint: hs.browLine || hs.browStyle !== 'soft' ? 0 : state.appearance.browTint ?? 0.18,
+      // (and would be left behind by brows that are moved apart)
+      browTint: hs.browLine || hs.browStyle !== 'soft' ? 0 : (state.appearance.browTint ?? 0.18) * Math.max(0, 1 - 4 * Math.max(0, hs.browSpacing ?? 0)),
       browShape: hs.browShape,
-      browLine: (hs.browLine ?? usualBrow(hs.browStyle)).map((knot) => knot.map((v) => v * 0.001)),
+      browLine: browLineOf(hs).map((knot) => knot.map((v) => v * 0.001)),
       browThickness: Math.min(1.6, hs.browThickness ?? 1) * ({ thick: 1.38, thin: 0.58 }[hs.browStyle] ?? 1),
       stubbleColor: isCardBeard
         ? (hs.beardColor || hs.color || state.appearance.stubbleColor)
@@ -1364,6 +1366,7 @@ async function init() {
             fit.appearance.browLine = line;
             applyHairState({
               browShape: [0, 0, 0],
+              browSpacing: 0,
               browLine: line && line.map(([x, y, half]) => [x, y, Number((half / seen.browThickness).toFixed(2))]),
               browStyle: thick ? 'thick' : 'natural',
               browThickness: Number((seen.browThickness / (thick ? 1.38 : 1)).toFixed(2)),

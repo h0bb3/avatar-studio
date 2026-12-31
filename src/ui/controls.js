@@ -960,6 +960,7 @@ export function createStudioUI({
         browGrid,
         browPicker.root,
         addHairSlider('browThickness', 'Brow Thickness', { min: 0.5, max: 1.6, defaultValue: 1.0 }),
+        addHairSlider('browSpacing', 'Brow Spacing (left: unibrow)', { min: -1, max: 1, defaultValue: 0 }),
         addHairSlider('lashLength', 'Lash Length', { min: 0.2, max: 1.5, defaultValue: 1.0 }),
       ),
     );
@@ -2037,7 +2038,7 @@ export function createStudioUI({
       hairControls.colorPicker?.setValue(currentHairHex);
       hairControls.colorSwatches?.setActive(currentHairHex);
     }
-    for (const k of ['density', 'gray', 'browThickness', 'lashLength', 'beardDensity']) {
+    for (const k of ['density', 'gray', 'browThickness', 'browSpacing', 'lashLength', 'beardDensity']) {
       if (h[k] !== undefined && hairControls[k]) hairControls[k].setValue(h[k]);
     }
     if (h.browStyle !== undefined && hairControls.browChips) {

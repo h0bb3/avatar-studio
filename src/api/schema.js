@@ -279,6 +279,7 @@ export const TOOLS = [
         browStyle: { type: 'string', enum: BROW_STYLE_IDS, description: 'Eyebrow style ID.' },
         browThickness: { type: 'number', minimum: 0.3, maximum: 2.0, description: 'Eyebrow thickness multiplier.' },
         browShape: { type: 'array', items: { type: 'number', minimum: -8, maximum: 8 }, minItems: 3, maxItems: 3, description: 'Height of the brow hair at its inner end, middle and tail, in millimetres up (+) or down (-). [-2, 0, 0] lowers the inner ends.' },
+        browSpacing: { type: 'number', minimum: -1, maximum: 1, description: 'Distance between the eyebrows: -1 grown together (unibrow), -0.5 nearly, 0 usual (about 28 mm), 1 far apart.' },
         browColor: { type: 'string', description: 'Hex eyebrow color.' },
         lashLength: { type: 'number', minimum: 0.2, maximum: 1.5, description: 'Eyelash length multiplier.' },
         beardStyle: { type: 'string', enum: BEARD_STYLE_IDS, description: 'Facial hair style ID.' },

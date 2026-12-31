@@ -155,9 +155,10 @@ export function createSkinMaterial(textures = {}, opts = {}) {
     envMapIntensity: 0.66,
   });
 
-  material.customProgramCacheKey = () => 'avatar-studio-skin-v23';
+  material.customProgramCacheKey = () => 'avatar-studio-skin-v24';
   // By default the far sides cast the shadow, and light leaked in where the nose rests on the lip
   material.shadowSide = THREE.FrontSide;
+  material.defines = { ...material.defines, SHADOW_LEANS: '' }; // see softboxShadow in scene.js
 
   material.onBeforeCompile = (shader) => {
     Object.assign(shader.uniforms, uniforms);
@@ -859,7 +860,23 @@ export function createSkinMaterial(textures = {}, opts = {}) {
         }
         `
       )
-      // --- Pre-integrated wrap SSS + warm backlit ear/nose translucency (gated above neck & out of nostrils) ---
+      // The lamps are softboxes and light spreads in skin, red light the furthest, so it dies out gradually where the
+      // skin turns away from a lamp. Cut off there it drew a line down every cheek from cheekbone to jaw.
+      .replace(
+        '#include <lights_physical_pars_fragment>',
+        THREE.ShaderChunk.lights_physical_pars_fragment.replace(
+          'reflectedLight.directDiffuse += irradiance * BRDF_Lambert( material.diffuseColor );',
+          'reflectedLight.directDiffuse += litSkin( dot( geometryNormal, directLight.direction ) ) * directLight.color * BRDF_Lambert( material.diffuseColor );'
+        ).replace('void RE_Direct_Physical', /* glsl */ `
+        // Share of a lamp's light on skin whose normal has the cosine c to it: 0 and c beyond the reach, a parabola between
+        vec3 litSkin( const in float c ) {
+          vec3 reach = 0.16 + uSSS * vec3( 0.56, 0.32, 0.24 );
+          vec3 t = clamp( ( c + reach ) / ( 2.0 * reach ), 0.0, 1.0 );
+          return max( reach * t * t, c );
+        }
+        void RE_Direct_Physical`)
+      )
+      // --- Warm backlit ear/nose translucency (gated above neck & out of nostrils) ---
       .replace(
         '#include <lights_fragment_end>',
         /* glsl */ `
@@ -879,7 +896,7 @@ export function createSkinMaterial(textures = {}, opts = {}) {
           // is 0.45 of that skin from the front and 0.7 from the side), and a dark band reads as a lip drawn in.
           float lipLit = dot(geometryNormal, normalize((viewMatrix * vec4(uKeyLightDir, 0.0)).xyz));
           reflectedLight.directDiffuse += diffuseColor.rgb * RECIPROCAL_PI * uKeyLightColor * uKeyLightPower * sMaskS.r * (1.0 - mouthS)
-            * (clamp((lipLit + ${LIP_WRAP.toFixed(2)}) / ${(1 + LIP_WRAP).toFixed(2)}, 0.0, 1.0) - max(lipLit, 0.0));
+            * max(clamp((lipLit + ${LIP_WRAP.toFixed(2)}) / ${(1 + LIP_WRAP).toFixed(2)}, 0.0, 1.0) - litSkin(lipLit), 0.0);
           // Where the lips lie against each other hardly any light gets in
           float lipShade = 1.0 - vLipNear.y * (0.55 * (1.0 - smoothstep(-0.2, 1.2, vLipNear.x)) + 0.10 * (1.0 - smoothstep(-0.2, 3.0, vLipNear.x)));
           // Under the hanging skin of the upper eyelid neither
@@ -926,29 +943,20 @@ export function createSkinMaterial(textures = {}, opts = {}) {
             reflectedLight.directSpecular = vec3(0.0);
             reflectedLight.indirectSpecular = vec3(0.0);
           }
-          float thickness = clamp(0.28 + sMaskS.b * 0.95, 0.0, 1.35);
 
           // View-space key light direction
           vec3 keyL = normalize((viewMatrix * vec4(uKeyLightDir, 0.0)).xyz);
           vec3 N = geometryNormal;
           vec3 V = geometryViewDir;
 
-          // 1. Soft hemoglobin wrap scatter along shadow terminator (subtle living tissue warmth)
-          float ndl = dot(N, keyL);
-          float wrapTerm = smoothstep(-0.48, 0.35, ndl) - max(0.0, ndl);
-          float band = smoothstep(-0.52, 0.02, ndl) * (1.0 - smoothstep(0.02, 0.58, ndl));
-          vec3 scatterCol = mix(vec3(1.0, 0.28, 0.14), vec3(0.88, 0.22, 0.08), uSkinTone);
-          reflectedLight.directDiffuse +=
-            diffuseColor.rgb * scatterCol * uKeyLightColor * (wrapTerm * 0.16 + band * 0.13) * thickness * sssScale;
-
-          // 2. Backlit forward translucency (ears, nose alae, lips glowing warmly when rim/backlit)
+          // 1. Backlit forward translucency (ears, nose alae, lips glowing warmly when rim/backlit)
           vec3 backDir = normalize(keyL + N * 0.52);
           float backScatter = pow(clamp(dot(V, -backDir), 0.0, 1.0), 3.0);
           float thinMask = smoothstep(0.38, 0.82, sMaskS.b) * (0.35 + 0.65 * sMaskS.a);
           reflectedLight.directDiffuse +=
             vec3(1.0, 0.26, 0.10) * uKeyLightColor * backScatter * thinMask * sssScale * 0.52;
 
-          // 3. Subtle warm bounce into deep ambient occlusion crevices (blood scattering in skin folds)
+          // 2. Subtle warm bounce into deep ambient occlusion crevices (blood scattering in skin folds)
           float crevice = (1.0 - sMaskS.a) * (1.0 - smoothstep(0.2, 0.85, vMouthSock));
           reflectedLight.indirectDiffuse *= mix(vec3(1.0), vec3(1.14, 0.88, 0.80), crevice * sssScale * 0.45);
         }

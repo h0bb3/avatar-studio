@@ -9,7 +9,7 @@ const CHANGES = `
   s.setAsymmetry({ faceSeed: 44, faceVariation: 0.9, mouthAsym: 0.5 });
   s.setAppearance({ skinTone: 0.55, freckles: 0.6, wrinkles: 0.5, eyeColor: '#33aa66', eyeCenterColor: '#aa7733', lipOpacity: 0.5, lipColor: '#aa3355', eyeliner: 0.4,
     skinDetail: Array.from({ length: 29 }, (_, k) => Math.cos(k)), skinMarks: [{ x: 0.03, y: 0.25, z: 0.118, radius: 0.0025, color: '#2b1912', opacity: 0.85 }], collarColor: '#552222' });
-  s.setHair({ style: 'mediumWavy', color: '#884422', gray: 0.3, density: 1.2, browStyle: 'thick', browColor: '#442211', browShape: [-2, 0, 1], beardStyle: 'goatee', beardColor: '#663311' });
+  s.setHair({ style: 'mediumWavy', color: '#884422', gray: 0.3, density: 1.2, browStyle: 'thick', browColor: '#442211', browShape: [-2, 0, 1], browSpacing: -0.6, beardStyle: 'goatee', beardColor: '#663311' });
   s.setEyewear({ style: 'classic', color: '#224488', metalness: 0.2, height: 0.2 });
   s.setStudio({ lightingPreset: 'rembrandt' });
   s.setStudio({ backdropColor: '#334455', exposure: 1.3, keyElevation: 2, envIntensity: 0.9 });

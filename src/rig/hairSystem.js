@@ -401,9 +401,17 @@ function writeVertexPair(posArr, ctrArr, normArr, tanArr, widArr, vIdx, pCenter,
  * Eight knots of [x, y, half height] in mm on the resting head, from the nose outwards. The usual brow is the median of
  * 90 scanned people. The soft one is drawn: it starts further out, rises to the arch and ends in a fine tail.
  */
-const USUAL_BROW = [[11, 316.6, 4.2], [16.5, 318.0, 4.8], [22, 319.2, 5.0], [27.5, 320.1, 5.0], [33, 320.7, 4.7], [38.5, 320.7, 4.0], [44, 320.1, 3.2], [50, 318.9, 2.3]];
-const SOFT_BROW = [[15.3, 319.9, 2.7], [20.6, 319.9, 3.5], [26, 320.5, 3.7], [31.4, 321, 3.7], [36.5, 320.9, 3.7], [41.4, 320, 3.0], [46.1, 319.7, 2.0], [50.7, 319.3, 1.5]];
-export const usualBrow = (style) => (style === 'soft' ? SOFT_BROW : USUAL_BROW);
+const USUAL_BROW = [[7, 316.6, 4.2], [13.3, 318.0, 4.8], [19.6, 319.2, 5.0], [25.8, 320.1, 5.0], [31.9, 320.7, 4.7], [37.9, 320.7, 4.0], [44, 320.1, 3.2], [50, 318.9, 2.3]];
+const SOFT_BROW = [[9.8, 319.9, 2.7], [16.2, 319.9, 3.5], [22.7, 320.5, 3.7], [29, 321, 3.7], [35, 320.9, 3.7], [40.6, 320, 3.0], [46.1, 319.7, 2.0], [50.7, 319.3, 1.5]];
+/**
+ * The line of the brows of `hair`. `browSpacing` moves their inner ends and leaves the tails: at -1 they reach over the
+ * middle and have grown together, at 1 they stand 14 mm further apart than usual.
+ */
+export function browLineOf({ browStyle, browLine, browSpacing = 0 } = {}) {
+  const line = browLine ?? (browStyle === 'soft' ? SOFT_BROW : USUAL_BROW);
+  const by = clamp(browSpacing, -1, 1), inwards = by < 0 ? by * (line[0][0] + 4) : by * 7;
+  return inwards ? line.map(([x, y, half], k) => [x + inwards * (1 - k / (line.length - 1)) ** 1.5, y, half]) : line;
+}
 
 /** How dense a brow is at `u` along it (0 by the nose, 1 at the end of the tail), 1 at most */
 const browDensity = (u) => smoothstep(-0.05, 0.22, u) * mixNum(1, 0.16, clamp((u - 0.32) / 0.62, 0, 1));
@@ -432,6 +440,7 @@ export function createHairSystem() {
 
   let lastDeformVersion = -1;
   let currentBrowKey = '';
+  let browLine = USUAL_BROW;
   let currentLashLength = null;
   let ready = false;
 
@@ -851,7 +860,6 @@ export function createHairSystem() {
     const browStyle = hairState?.browStyle ?? 'natural';
     const browThickness = hairState?.browThickness ?? 1.0;
     const browShape = hairState?.browShape ?? [0, 0, 0];
-    const browLine = hairState?.browLine ?? null;
     const browColorHex = hairState?.browColor ?? hairColorHex;
     const beardStyle = hairState?.beardStyle ?? 'none';
     const beardColorHex = hairState?.beardColor ?? hairColorHex;
@@ -888,11 +896,12 @@ export function createHairSystem() {
     const origNorm = gnmModel.getDeformedOrigNormals();
     const deformVersion = gnmModel.getDeformVersion ? gnmModel.getDeformVersion() : -1;
     const meshDeformed = deformVersion !== lastDeformVersion;
-    const nextBrowKey = `${browStyle}_${browThickness.toFixed(2)}_${browShape.join()}_${browLine}`;
+    const nextBrowKey = `${browStyle}_${browThickness.toFixed(2)}_${browShape.join()}_${hairState?.browSpacing ?? 0}_${hairState?.browLine}`;
     const browKeyChanged = nextBrowKey !== currentBrowKey;
 
+    if (browKeyChanged) browLine = browLineOf(hairState ?? {});
     if (meshDeformed || browKeyChanged) {
-      updateBrows(origPos, origNorm, browStyle, browThickness, headMatrix, browShape, browLine ?? usualBrow(browStyle), gnmModel.bindSkinPoint, browKeyChanged);
+      updateBrows(origPos, origNorm, browStyle, browThickness, headMatrix, browShape, browLine, gnmModel.bindSkinPoint, browKeyChanged);
       currentBrowKey = nextBrowKey;
     }
     const lashLength = clamp(hairState?.lashLength ?? 1, 0.2, 1.5);
