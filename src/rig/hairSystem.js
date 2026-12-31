@@ -656,7 +656,7 @@ export function createHairSystem() {
       while (at.length < count) {
         const size = Math.min(count - at.length, 1 + Math.floor((upper ? 7 : 5) * rng() ** 1.3)), first = place;
         for (let k = 0; k < size; k++) { at.push({ place, tuft: tufts.length }); place += 0.35 + 0.75 * rng(); }
-        tufts.push({ middle: (first + at[at.length - 1].place) / 2, gather: 0.3 + 0.9 * rng(), long: 0.76 + 0.36 * rng(), sweep: either(), curl: either(), start: either() });
+        tufts.push({ middle: (first + at[at.length - 1].place) / 2, gather: 0.4 + 1.1 * rng(), long: 0.66 + 0.42 * rng(), sweep: either(), curl: either(), start: either() });
         place += 0.2 + 1.7 * rng() ** 2;
       }
       const along = (p) => from + (p / at[at.length - 1].place) * (to - from);
@@ -724,9 +724,9 @@ export function createHairSystem() {
       for (let s = 0; s <= LASH_SEGMENTS; s++) {
         const t = s / LASH_SEGMENTS;
         // From the edge of the lid: first out and a little towards the eye's opening, then in a bow away from it
-        const turn = ls.upper ? Math.max(-1.15, -0.48 - 0.14 * outer + 0.34 * last - 0.18 * down + (1 + 0.8 * last) * ls.start) + (1.34 - 0.95 * down) * ls.curl * t ** 1.3 - 0.12 * down : -0.42 + 0.46 * smoothstep(0.50, 0.92, ls.s) + 1.4 * ls.start + 0.80 * ls.curl * t ** 1.25;
+        const turn = ls.upper ? Math.max(-0.50, -0.14 - 0.06 * outer + 0.16 * last - 0.18 * down + (1 + 0.8 * last) * ls.start) + (0.98 - 0.59 * down) * ls.curl * t ** 1.5 - 0.34 * down : Math.max(-0.26, -0.18 + 0.20 * smoothstep(0.50, 0.92, ls.s) + 1.2 * ls.start) + 0.52 * ls.curl * t ** 1.1;
         tangent.copy(lashE).multiplyScalar(Math.cos(turn)).addScaledVector(lashU, Math.sin(turn))
-          .addScaledVector(lashL, sweep * (0.7 + 0.3 * t) + ls.lean * 9 * t + ls.bow * (2 * t - 1)).normalize();
+          .addScaledVector(lashL, sweep * (0.7 + 0.3 * t) + ls.lean * (9 + 8 * down) * t + ls.bow * (2 * t - 1)).normalize();
         if (s > 0) pCur.addScaledVector(tangent, step);
         side.crossVectors(tangent, lashU);
         if (side.lengthSq() < 1e-6) side.copy(lashL); else side.normalize();

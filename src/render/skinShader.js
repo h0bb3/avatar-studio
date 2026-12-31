@@ -155,7 +155,7 @@ export function createSkinMaterial(textures = {}, opts = {}) {
     envMapIntensity: 0.66,
   });
 
-  material.customProgramCacheKey = () => 'avatar-studio-skin-v22';
+  material.customProgramCacheKey = () => 'avatar-studio-skin-v23';
   // By default the far sides cast the shadow, and light leaked in where the nose rests on the lip
   material.shadowSide = THREE.FrontSide;
 
@@ -717,7 +717,9 @@ export function createSkinMaterial(textures = {}, opts = {}) {
         baseCol *= 1.0 - clamp(wrinkleDepth * 0.09, 0.0, 0.13);
 
         // 9b. The wet rim of the eyelids and the red corner by the nose
-        baseCol = mix(baseCol, baseCol * vec3(0.62, 0.45, 0.46), smoothstep(0.15, 0.95, vLid.x));
+        // (pale pink on photos, and the skin goes over into it without a line: dark red it was a drawn rim)
+        float rim = smoothstep(0.02, 1.0, vLid.x + 0.22 * (valueNoise(vSkinRestPos.xx * 1500.0 + uSkinSeed) - 0.5) * smoothstep(0.0, 0.2, vLid.x));
+        baseCol = mix(baseCol, baseCol * vec3(0.87, 0.66, 0.64), rim);
         // (on photos hardly redder than the skin: a pale fold beside the white, then the caruncle)
         float blood = mix(0.5, 1.0, smoothstep(0.02, 0.35, baseCol.r));
         baseCol = mix(baseCol, mix(vec3(0.29, 0.205, 0.180), vec3(0.27, 0.132, 0.115), smoothstep(0.3, 0.9, vLid.y)) * blood, 0.8 * smoothstep(0.0, 0.3, vLid.y));
@@ -898,7 +900,7 @@ export function createSkinMaterial(textures = {}, opts = {}) {
           // The rounded front of the wet edge caught the lamps from the side as a hard white wire
           lipShade *= 1.0 - 0.6 * smoothstep(0.0, 0.3, vLid.x) * (1.0 - vLid.y);
           // Tears stand along the inside of the lower edge, and what light there is glints in them, here more and there less
-          float tears = smoothstep(0.86, 0.98, vLid.x) * (1.0 - max(vLid.y, lidShade)) * (0.25 + 0.75 * smoothstep(0.30, 0.75, valueNoise(vSkinRestPos.xz * 700.0 + 7.0)));
+          float tears = smoothstep(0.86, 0.98, vLid.x) * (1.0 - max(vLid.y, lidShade)) * (0.45 + 0.25 * valueNoise(vSkinRestPos.xx * 900.0 + 7.0));
           reflectedLight.indirectSpecular += 0.26 * tears * (reflectedLight.directDiffuse + reflectedLight.indirectDiffuse) / max(diffuseColor.rgb, vec3(0.04)) / (lipShade * lipShade);
           reflectedLight.directSpecular *= lipShade * lipShade;
           reflectedLight.indirectSpecular *= lipShade * lipShade;

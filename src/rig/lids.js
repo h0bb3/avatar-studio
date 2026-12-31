@@ -29,6 +29,8 @@ const PLAIN = [0, 0.09, 0.18, 0.26, 0.32, 0.37, 0.41, 0.45, 0.50, 0.57, 0.66, 0.
 export const LASH_ROW = INSIDE + TEARS + EDGE + 1;
 /** Rows without a place of their own on the picture of the skin. */
 export const BARE_ROWS = INSIDE + TEARS;
+/** The first row of the film of tears, on the eyeball. */
+export const WHITE_ROW = INSIDE;
 /** The last row of the film of tears, where one stops seeing the eyeball. */
 export const FILM_ROW = INSIDE + TEARS - 1;
 

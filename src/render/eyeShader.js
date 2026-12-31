@@ -269,16 +269,21 @@ export function createEyeInnerMaterial(textures = {}, side = 'left') {
           vec3 kDir = normalize(vKeyLocalDir);
           float caustic = smoothstep(-0.15, 0.65, -dot(normalize(vec2(eyeDirL.x, eyeDirL.y) + 1e-4), normalize(kDir.xy + 1e-4)));
           float lift = (1.0 - clamp(uBlink, 0.0, 1.0)) * irisRing;
-          reflectedLight.directDiffuse += min(uEyeColor * uKeyLightColor * caustic * lift * 0.07, uEyeColor * 0.15);
+          reflectedLight.directDiffuse += min(uEyeColor * uKeyLightColor * caustic * lift * 0.11, uEyeColor * 0.22);
           // The wet film above mirrors the lamps; the white itself is dull, and the corners see lids instead of the room
-          reflectedLight.directSpecular *= 0.30 * lidShade;
+          reflectedLight.directSpecular *= mix(0.60, 0.30, irisMask) * lidShade;
           // The skin of the white is loose and wet, most of all by the corners. Its small folds catch the lamp here and there
           vec2 fold = eyeDir.xy * 12.0 + uTurn * 3.0;
           vec2 tilt = vec2(valueNoise(fold * 2.0), valueNoise(fold * 2.0 + 51.0)) + 0.30 * vec2(valueNoise(fold * 4.2 + 13.0), valueNoise(fold * 4.2 + 71.0)) - 0.65;
-          vec3 wetNormal = normalize(normal + vec3(tilt * mix(0.05, 1.5, smoothstep(0.44, 0.72, abs(eyeDir.x))), 1e-4));
+          tilt *= mix(0.05, 1.5, smoothstep(0.44, 0.72, abs(eyeDir.x)));
           vec3 toKey = normalize((viewMatrix * vec4(uKeyLightDir, 0.0)).xyz + normalize(vViewPosition) + 1e-5);
+          // A fold that leans at least as far as the lamp needs shines all over its top: lit only where it leans just so, it
+          // was a small ring, like a bubble. Where the white itself nearly mirrors the lamp they would all shine at once
+          vec2 need = (toKey - normal).xy;
+          float far = max(length(need), 0.02), leans = dot(tilt, need) / (far * far), aside = (tilt.x * need.y - tilt.y * need.x) / far;
+          float glint = smoothstep(0.72, 1.15, leans) * exp(-aside * aside / 0.05) * smoothstep(0.10, 0.30, far);
           float finePx = 1.0 - smoothstep(0.05, 0.16, vesselPx);
-          reflectedLight.directSpecular += uKeyLightColor * 0.50 * pow(smoothstep(0.955, 1.0, dot(wetNormal, toKey)), 2.0) * smoothstep(0.35, 0.75, lidShade) * finePx * smoothstep(0.50, 0.60, abs(eyeDir.x));
+          reflectedLight.directSpecular += uKeyLightColor * 0.42 * glint * smoothstep(0.35, 0.75, lidShade) * finePx * smoothstep(0.50, 0.60, abs(eyeDir.x));
           reflectedLight.indirectSpecular *= 0.6 * lidShade * lidShade * (1.0 - 0.92 * irisMask);       // the iris lies behind the clear front, which does the mirroring
           // The eye lies back between the lids and sees half of the room: on photos in even light the white is about as
           // bright as the cheek
@@ -388,20 +393,23 @@ export function createEyeOuterMaterial(upperLid) {
           vec3 seen = reflect(-geometryViewDir, geometryNormal);
           vec3 lamps = vec3(0.0);
           #if NUM_DIR_LIGHTS > 0
-            lamps += screenIn(seen, directionalLights[0].direction, vec2(0.085, 0.125)) * vec3(0.62, 0.60, 0.57);
+            lamps += screenIn(seen, directionalLights[0].direction, vec2(0.115, 0.165)) * vec3(0.62, 0.60, 0.57);
           #endif
           #if NUM_DIR_LIGHTS > 1
-            lamps += screenIn(seen, directionalLights[1].direction, vec2(0.035, 0.13)) * vec3(0.10, 0.11, 0.125);
+            lamps += screenIn(seen, directionalLights[1].direction, vec2(0.050, 0.145)) * vec3(0.135, 0.148, 0.168);
           #endif
           // The pale table below the face: under heavy lids it is all that shines in the eye
-          lamps += screenIn(seen, normalize((viewMatrix * vec4(0.10, -0.30, 0.95, 0.0)).xyz), vec2(0.15, 0.045)) * vec3(0.17, 0.162, 0.150);
+          lamps += screenIn(seen, normalize((viewMatrix * vec4(0.10, -0.30, 0.95, 0.0)).xyz), vec2(0.17, 0.055)) * vec3(0.23, 0.219, 0.203);
           // Close under the upper lid its edge and the lashes stand in front of the lamps: cut off by the lid instead,
           // the reflection was a hard white wedge
           vec3 headDir = uGaze * normalize(vEyeLocalPos);
           float knot = clamp((atan(headDir.x, headDir.z) / 1.0 + 1.0) * 4.0, 0.0, 7.999);
           int k0 = int(knot);
           float below = mix(uLidUp[k0], uLidUp[k0 + 1], smoothstep(0.0, 1.0, fract(knot))) - asin(clamp(headDir.y, -1.0, 1.0));
-          reflectedLight.directSpecular = lamps * smoothstep(0.03, 0.19, below);
+          // Round the iris the clear front bends over into the white, and a lamp there was drawn as a crooked bolt
+          float away = acos(clamp(normalize(vEyeLocalPos).z, -1.0, 1.0));
+          lamps *= 1.0 - 0.88 * smoothstep(0.30, 0.37, away) * (1.0 - smoothstep(0.46, 0.56, away));
+          reflectedLight.directSpecular = lamps * smoothstep(0.02, 0.13, below);
           clearcoatSpecularDirect = vec3(0.0);
           // The same lamps stand in the picture of the room, too coarse to be seen this sharply
           reflectedLight.indirectSpecular = min(reflectedLight.indirectSpecular, vec3(0.05));
