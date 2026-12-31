@@ -844,7 +844,7 @@ export function createSkinMaterial(textures = {}, opts = {}) {
           lipShade *= 1.0 - 0.6 * smoothstep(0.0, 0.3, vLid.x) * (1.0 - vLid.y);
           // Tears stand along the inside of the lower edge, and what light there is glints in them, here more and there less
           float tears = smoothstep(0.86, 0.98, vLid.x) * (1.0 - max(vLid.y, lidShade)) * (0.25 + 0.75 * smoothstep(0.30, 0.75, valueNoise(vSkinRestPos.xz * 700.0 + 7.0)));
-          reflectedLight.indirectSpecular += 0.16 * tears * (reflectedLight.directDiffuse + reflectedLight.indirectDiffuse) / max(diffuseColor.rgb, vec3(0.04)) / (lipShade * lipShade);
+          reflectedLight.indirectSpecular += 0.26 * tears * (reflectedLight.directDiffuse + reflectedLight.indirectDiffuse) / max(diffuseColor.rgb, vec3(0.04)) / (lipShade * lipShade);
           reflectedLight.directSpecular *= lipShade * lipShade;
           reflectedLight.indirectSpecular *= lipShade * lipShade;
           #ifdef USE_CLEARCOAT

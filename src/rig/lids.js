@@ -485,11 +485,11 @@ export function createLids(buffer, { basePos, renderToOrig, indices, eyes }) {
         const wide = lerp(0.42, 0.95, end), further = 2.4 * smoothstep(k.s, 0.84, 1);
         // It goes softly over into the skin on both sides of the lip: measured on photos, twice as far above it as below
         let brim = Infinity;
-        for (let n = 0; n < SKIN; n++) if (HANGS[n] >= 0) brim = Math.min(brim, pa[FIRST_SKIN + n]);
+        for (let n = 0; amount > 0 && n < SKIN; n++) if (HANGS[n] >= 0) brim = Math.min(brim, pa[FIRST_SKIN + n]);
         for (let n = 0; n < SKIN; n++) {
           const below = creased - pa[FIRST_SKIN + n] + pa[FIRST_SKIN - 1];      // mm to the crease
-          const off = pa[FIRST_SKIN + n] - brim, dark = 0.72 * Math.exp(-(off > 0 ? (off / 0.85) ** 1.15 : (-off / 0.62) ** 1.2));
-          const shade = amount <= 0 ? 0 : HANGS[n] < 0 ? (off > 0 ? 0.9 : dark) : lerp(Math.max(HANGS[n], dark), ROOFED[n], roofed);
+          const off = pa[FIRST_SKIN + n] - brim, dark = amount > 0 && Math.abs(off) < 3 ? 0.72 * Math.exp(-(off > 0 ? (off / 0.85) ** 1.15 : (-off / 0.62) ** 1.2)) : 0;
+          const shade = amount <= 0 ? 0 : HANGS[n] < 0 ? (off > 0 ? lerp(0.72, 0.9, smoothstep(off, 0, 0.6)) : dark) : lerp(Math.max(HANGS[n], dark), ROOFED[n], roofed);
           const crease = line > 0 ? line * Math.exp(-(((below + further) / wide) ** 2)) : 0;
           paint[(base + c * LID_ROWS + FIRST_SKIN + n) * 3 + 2] = Math.max(amount * shade * faint, crease) * dim - dome * (1 - smoothstep(n, SKIN * 0.25, SKIN));
         }

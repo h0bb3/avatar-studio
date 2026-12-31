@@ -73,6 +73,7 @@ def shut(pid):
     d = np.load(ava.CACHE / 'moves' / f'{pid}.npz'); x = d['moves'].astype(np.float32); t = T[SKIN]
     near = lambda a, b, r: (np.hypot(np.abs(t[:, 0]) - a, t[:, 1] - b) < r) & (t[:, 2] > .05)
     lid = x[:, near(.0315, .3075, .0025) & (t[:, 0] > 0), 1].mean(1); calm = sum(np.abs(x[:, near(*q)]).mean((1, 2)) for q in ((.0245, .2355, .003), (.030, .320, .004), (.034, .275, .005)))
+    if not (lid < -5).any(): raise SystemExit(f'{pid} never shuts the left eye')
     return int(np.argmin(np.where(lid < -5, calm, np.inf)))
 
 
