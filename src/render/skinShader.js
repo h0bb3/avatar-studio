@@ -355,10 +355,14 @@ export function createSkinMaterial(textures = {}, opts = {}) {
         // How far the skin is drawn out here against its shape at rest: 0 up to 2.4 times, 1 from five times. Where a shut
         // lid unrolls its fold, pores and spots would be streaks
         float drawnOut() {
+          #ifndef STANDARD
+          return 0.0;      // the picture for a GLB is baked with a plainer material, and with the eyes open
+          #else
           vec3 a = dFdx(vGrain), b = dFdy(vGrain), c = dFdx(vViewPosition), d = dFdy(vViewPosition);
           float A = dot(a, a), B = dot(a, b), C = dot(b, b), E = dot(c, c), F = dot(c, d), G = dot(d, d), whole = max(E * G - F * F, 1e-26);
           float half_ = 0.5 * (G * A - 2.0 * F * B + E * C) / whole;
           return 1.0 - smoothstep(0.20, 0.42, sqrt(max(half_ - sqrt(max(half_ * half_ - (A * C - B * B) / whole, 0.0)), 0.0)));
+          #endif
         }
         vec4 grainAt() {
           float here = (1.0 - 0.5 * texture2D(uSkinMasks, vSkinUv).r)
