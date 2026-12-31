@@ -866,11 +866,13 @@ export function createSkinMaterial(textures = {}, opts = {}) {
         '#include <lights_physical_pars_fragment>',
         THREE.ShaderChunk.lights_physical_pars_fragment.replace(
           'reflectedLight.directDiffuse += irradiance * BRDF_Lambert( material.diffuseColor );',
-          'reflectedLight.directDiffuse += litSkin( dot( geometryNormal, directLight.direction ) ) * directLight.color * BRDF_Lambert( material.diffuseColor );'
+          'reflectedLight.directDiffuse += litSkin( dot( geometryNormal, directLight.direction ), dot( directLight.direction, directionalLights[ 0 ].direction ) > 0.9999 ? KEY_SIZE : 0.35 ) * directLight.color * BRDF_Lambert( material.diffuseColor );'
         ).replace('void RE_Direct_Physical', /* glsl */ `
-        // Share of a lamp's light on skin whose normal has the cosine c to it: 0 and c beyond the reach, a parabola between
-        vec3 litSkin( const in float c ) {
-          vec3 reach = 0.6 + uSSS * vec3( 0.22, 0.14, 0.10 );
+        // Share of a lamp's light on skin whose normal has the cosine c to it: 0 and c beyond the reach, a parabola between.
+        // The first lamp is the key light. The others cast no shadow, so a wide one would light the face from behind.
+        #define KEY_SIZE 0.6
+        vec3 litSkin( const in float c, const in float size ) {
+          vec3 reach = size + uSSS * vec3( 0.22, 0.14, 0.10 );
           vec3 t = clamp( ( c + reach ) / ( 2.0 * reach ), 0.0, 1.0 );
           return max( reach * t * t, c );
         }
@@ -896,7 +898,7 @@ export function createSkinMaterial(textures = {}, opts = {}) {
           // is 0.45 of that skin from the front and 0.7 from the side), and a dark band reads as a lip drawn in.
           float lipLit = dot(geometryNormal, normalize((viewMatrix * vec4(uKeyLightDir, 0.0)).xyz));
           reflectedLight.directDiffuse += diffuseColor.rgb * RECIPROCAL_PI * uKeyLightColor * uKeyLightPower * sMaskS.r * (1.0 - mouthS)
-            * max(clamp((lipLit + ${LIP_WRAP.toFixed(2)}) / ${(1 + LIP_WRAP).toFixed(2)}, 0.0, 1.0) - litSkin(lipLit), 0.0);
+            * max(clamp((lipLit + ${LIP_WRAP.toFixed(2)}) / ${(1 + LIP_WRAP).toFixed(2)}, 0.0, 1.0) - litSkin(lipLit, KEY_SIZE), 0.0);
           // Where the lips lie against each other hardly any light gets in
           float lipShade = 1.0 - vLipNear.y * (0.55 * (1.0 - smoothstep(-0.2, 1.2, vLipNear.x)) + 0.10 * (1.0 - smoothstep(-0.2, 3.0, vLipNear.x)));
           // Under the hanging skin of the upper eyelid neither
