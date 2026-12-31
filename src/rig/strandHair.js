@@ -228,7 +228,7 @@ const texture = (data, w, h, type, filter = THREE.NearestFilter) => {
  * @param g the groom as parsed: n locks of k points
  * @param shared uniforms of all styles, `own` those of this one
  */
-export function createStrands(g, shared, own, { beard, buzz, single }) {
+export function createStrands(g, shared, own, { beard, buzz, single, hairs }) {
   const { n, k } = g;
   const per = Math.floor(TEX_W / k), rows = Math.ceil(n / per), cells = TEX_W * rows;
   const points = new Float32Array(cells * 4), dirs = new Uint8Array(cells * 4);
@@ -251,8 +251,7 @@ export function createStrands(g, shared, own, { beard, buzz, single }) {
   }
   const pointTex = texture(points, TEX_W, rows, THREE.FloatType);
 
-  const goal = beard ? 120000 : k > 11 ? 90000 : 120000;
-  const full = single ? 1 : Math.max(4, Math.round(goal / n));
+  const full = single ? 1 : hairs ?? Math.max(4, Math.round(120000 / n)); // of a lock; the groom says it for scalp hair
   const steps = beard || buzz ? 6 : k > 11 ? 18 : 10;
   const geom = new THREE.InstancedBufferGeometry();
   const pos = [], index = [];

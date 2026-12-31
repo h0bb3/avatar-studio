@@ -328,14 +328,14 @@ export function createGroomHair({ beard = false } = {}) {
     uLightCol: { value: [new THREE.Color(2, 2, 2), new THREE.Color(1, 1, 1), new THREE.Color(1, 1, 1)] },
   };
 
-  function makeRecord(entry, buf) {
+  function makeRecord(entry, buf, shade) {
     const g = parseGroom(buf, reach);
     const rows = Math.ceil(g.roots.length / ROOT_W);
     const rootTex = new THREE.DataTexture(new Float32Array(ROOT_W * rows * 4), ROOT_W, rows, THREE.RGBAFormat, THREE.FloatType);
     rootTex.needsUpdate = true;
     const own = { uRoots: { value: rootTex }, uWidth: { value: g.maxWidth } };
     const uniforms = { ...shared, ...own };
-    const strands = createStrands(g, shared, own, { beard, buzz: entry.id === 'buzz', single: entry.id === 'stubble' });
+    const strands = createStrands(g, shared, own, { beard, buzz: entry.id === 'buzz', single: entry.id === 'stubble', hairs: entry.hairs });
     // The locks as flat cards: never seen, but they cast the shadow and go into a GLB
     const mesh = new THREE.Mesh(g.geom, new THREE.MeshBasicMaterial({ colorWrite: false, depthWrite: false, depthTest: false }));
     mesh.name = beard ? 'beardCardsCore' : 'hairCardsCore';
@@ -347,7 +347,7 @@ export function createGroomHair({ beard = false } = {}) {
     mesh.add(...strands.meshes);
     mesh.userData = { assetId: entry.id, bakeExport: () => ({ geometry: bakeGeometry(rec), atlas: atlas.image }) };
     group.add(mesh);
-    const rec = { id: entry.id, ...g, mesh, strands, own, at: new Float32Array(g.centers.length), bind: null, version: -1, pose: -1 };
+    const rec = { id: entry.id, ...g, shade, mesh, strands, own, at: new Float32Array(g.centers.length), bind: null, version: -1, pose: -1 };
     return rec;
   }
 
@@ -355,9 +355,11 @@ export function createGroomHair({ beard = false } = {}) {
     const entry = entries.get(id);
     if (!entry) return Promise.resolve(null);
     if (!records.has(id)) {
-      records.set(id, fetch(`./assets/hair/${entry.bin}`)
-        .then((r) => { if (!r.ok) throw new Error(`HTTP ${r.status} for ${entry.bin}`); return r.arrayBuffer(); })
-        .then((buf) => { const rec = makeRecord(entry, buf); records.set(id, rec); return rec; })
+      const locks = fetch(`./assets/hair/${entry.bin}`)
+        .then((r) => { if (!r.ok) throw new Error(`HTTP ${r.status} for ${entry.bin}`); return r.arrayBuffer(); });
+      const shade = entry.shade ? new THREE.TextureLoader().loadAsync(`./assets/hair/${entry.shade}`) : null;
+      records.set(id, Promise.all([locks, shade])
+        .then(([buf, map]) => { const rec = makeRecord(entry, buf, map); records.set(id, rec); return rec; })
         .catch((err) => {
           console.error('[Hair] Could not load', id, err);
           setTimeout(() => records.delete(id), 5000); // then it may be tried again
@@ -540,6 +542,8 @@ export function createGroomHair({ beard = false } = {}) {
       cage = Uint16Array.from(manifest.cage);
       for (const e of beard ? manifest.beards : manifest.hair) entries.set(e.id, e);
     },
+    /** How much of the skin the hair that is on covers (`write_shade` in scripts/build_hair_grooms.py). */
+    getShade: () => shown?.shade ?? null,
     /** Waits until the style last asked for is loaded and shown. False: it could not be loaded, the one before is still on. */
     async ready() {
       let id, rec;
@@ -550,7 +554,7 @@ export function createGroomHair({ beard = false } = {}) {
     dispose() {
       for (const rec of records.values()) {
         if (rec instanceof Promise) continue;
-        rec.geom.dispose(); rec.strands.dispose(); rec.mesh.material.dispose(); rec.own.uRoots.value.dispose(); rec.mesh.customDepthMaterial.dispose();
+        rec.geom.dispose(); rec.strands.dispose(); rec.mesh.material.dispose(); rec.own.uRoots.value.dispose(); rec.mesh.customDepthMaterial.dispose(); rec.shade?.dispose();
       }
       atlas.dispose();
     },

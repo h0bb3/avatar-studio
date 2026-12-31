@@ -105,7 +105,7 @@ export function createSkinMaterial(textures = {}, opts = {}) {
     uBrowShape: { value: new THREE.Vector3() },
     uBrowColor: { value: new THREE.Color('#34251d') },
     uHairlineTint: { value: 0.0 },
-    uHairlineLong: { value: 0.0 },
+    uHairShade: { value: makeFallbackTex(0, 0, 0, 255) }, // of the hairstyle: how much hair lies over the skin (r), well inside the hairline (g)
     uDebugScalpMagenta: { value: 0.0 },
     uHairColor: { value: new THREE.Color('#2d221a') },
     uHairGray: { value: 0.0 },
@@ -154,7 +154,7 @@ export function createSkinMaterial(textures = {}, opts = {}) {
     envMapIntensity: 0.66,
   });
 
-  material.customProgramCacheKey = () => 'avatar-studio-skin-v21';
+  material.customProgramCacheKey = () => 'avatar-studio-skin-v22';
   // By default the far sides cast the shadow, and light leaked in where the nose rests on the lip
   material.shadowSide = THREE.FrontSide;
 
@@ -241,7 +241,7 @@ export function createSkinMaterial(textures = {}, opts = {}) {
         uniform vec3 uBrowShape;
         uniform vec3 uBrowColor;
         uniform float uHairlineTint;
-        uniform float uHairlineLong;
+        uniform sampler2D uHairShade;
         uniform float uDebugScalpMagenta;
         uniform vec3 uHairColor;
         uniform float uHairGray;
@@ -480,13 +480,6 @@ export function createSkinMaterial(textures = {}, opts = {}) {
           -0.23,  0.29,  0.93
         );
 
-        // Hair roots showing through: tint of the scalp inside the hairline (hairline_mask.r, or .g under hair worn long)
-        float evalScalpUnder(vec4 hMaskIn, vec3 restPos, float mouthMask, float tint) {
-          float m = mix(hMaskIn.r, hMaskIn.g, uHairlineLong) * (1.0 - mouthMask);
-          m += (follicle3D(restPos, 620.0, 0.32, 0.24) - 0.5) * 0.30 * m * (1.0 - m) * 4.0;
-          return smoothstep(0.05, 0.95, m) * clamp(tint, 0.0, 1.0);
-        }
-
         // Deterministic asymmetric procedural beauty marks / nevi (returns xy: x=albedo mask, y=raised height)
         vec2 evalProceduralMoles(vec3 restPos, float seed, float molesAmt) {
           if (molesAmt <= 0.005) return vec2(0.0);
@@ -683,19 +676,15 @@ export function createSkinMaterial(textures = {}, opts = {}) {
         float browZone = smoothstep(0.311, 0.315, vSkinRestPos.y);
         baseCol = mix(baseCol, uBrowColor * 0.82, browLashMask * browZone * uBrowTint * 0.72);
 
-        // 6b. Smooth UV scalp root shadow (hairline_mask.r)
-        float hairLum = dot(uHairColor, vec3(0.2126, 0.7152, 0.0722));
-        vec3 grayHairCol = vec3(mix(0.42, 0.78, hairLum));
-        vec3 effHairCol = mix(uHairColor, grayHairCol, clamp(uHairGray, 0.0, 1.0));
-
-        float scalpUnder = evalScalpUnder(hMask, vSkinRestPos, mouthSockMask, uHairlineTint);
+        // 6b. The scalp under the hair: in its shade where some of it covers the skin, and dark as its roots where all does.
+        // Between the hairs of a thin edge the skin is skin: on photos there is no tone of its own
+        vec2 hairOver = texture2D(uHairShade, vSkinUv).rg * (1.0 - mouthSockMask);
+        float scalpUnder = hairOver.r * uHairlineTint;
         if (scalpUnder > 0.005) {
+          float hairLum = dot(uHairColor, vec3(0.2126, 0.7152, 0.0722));
+          vec3 effHairCol = mix(uHairColor, vec3(mix(0.42, 0.78, hairLum)), clamp(uHairGray, 0.0, 1.0));
           float uNoise = 0.84 + 0.28 * follicle3D(vSkinRestPos, 560.0, 0.34, 0.16);
           vec3 rootCol = mix(baseCol * vec3(0.48, 0.53, 0.56), effHairCol * 0.45, 0.74) * uNoise;
-          // Test view: scalp well inside the hairline (the hairline itself is meant to be thin)
-          if (uDebugScalpMagenta > 0.5 && mix(hMask.r, hMask.g, uHairlineLong) > 0.93) {
-            rootCol = vec3(1.0, 0.0, 1.0);
-          }
           baseCol = mix(baseCol, rootCol, scalpUnder);
         }
 
@@ -795,9 +784,8 @@ export function createSkinMaterial(textures = {}, opts = {}) {
         roughnessFactor -= 0.01 + (texture2D(uShineMap, vSkinUv).r - 0.5) * 0.36;
         roughnessFactor -= (texture2D(uSkinMap, vSkinUv).a - 0.5 + skinGrain.w) * 0.30;
 
-        // Matte roughness on the root-shadowed scalp (zero glossy skin shine under hair)
-        float scalpUnderR = evalScalpUnder(hMaskR, vSkinRestPos, mouthR, uHairlineTint);
-        roughnessFactor = mix(roughnessFactor, 0.92, scalpUnderR);
+        // Matte under hair
+        roughnessFactor = mix(roughnessFactor, 0.92, scalpUnder);
 
         // Matte dark interior nostril cavity (zero shiny nostril skin!)
         float nostrilR = smoothstep(0.06, 0.55, hMaskR.b);
@@ -825,20 +813,14 @@ export function createSkinMaterial(textures = {}, opts = {}) {
           float mouthCc = smoothstep(0.12, 0.78, vMouthSock);
           vec4 hMaskCc = texture2D(uHairlineMask, vSkinUv);
           float nostrilCc = smoothstep(0.06, 0.55, hMaskCc.b);
-          float scalpUnderCc = evalScalpUnder(hMaskCc, vSkinRestPos, mouthCc, uHairlineTint);
           float lipGlossMask = texture2D(uSkinMasks, vSkinUv).r * (1.0 - mouthCc);
-          float skinCc = mix(0.012, 0.006, uSkinTone) * (1.0 - nostrilCc) * (1.0 - scalpUnderCc);
+          float skinCc = mix(0.012, 0.006, uSkinTone) * (1.0 - nostrilCc) * (1.0 - scalpUnder);
           material.clearcoat = mix(skinCc, mix(0.02, 0.85, uLipGloss), lipGlossMask);
           float targetCcRough = mix(0.58, mix(0.48, 0.09, uLipGloss), lipGlossMask);
           material.clearcoatRoughness = clamp(targetCcRough + geometryRoughness, 0.0525, 1.0);
         #endif
         #ifdef USE_SHEEN
-          {
-            float mouthSh = smoothstep(0.12, 0.78, vMouthSock);
-            vec4 hMaskSh = texture2D(uHairlineMask, vSkinUv);
-            float scalpUnderSh = evalScalpUnder(hMaskSh, vSkinRestPos, mouthSh, uHairlineTint);
-            material.sheenColor *= (1.0 - scalpUnderSh);
-          }
+          material.sheenColor *= 1.0 - scalpUnder;
         #endif
         `
       )
@@ -884,11 +866,10 @@ export function createSkinMaterial(textures = {}, opts = {}) {
           vec4 hMaskS = texture2D(uHairlineMask, vSkinUv);
           float nostrilS = smoothstep(0.06, 0.55, hMaskS.b);
           float mouthS = smoothstep(0.2, 0.85, vMouthSock);
-          float scalpUnderS = evalScalpUnder(hMaskS, vSkinRestPos, mouthS, uHairlineTint);
           float headSssGate = smoothstep(0.198, 0.228, vSkinRestPos.y);
-          float sssScale = uSSS * (1.0 - mouthS) * headSssGate * (1.0 - nostrilS) * (1.0 - scalpUnderS);
-          reflectedLight.directSpecular *= (1.0 - nostrilS) * (1.0 - scalpUnderS * 0.90);
-          reflectedLight.indirectSpecular *= (1.0 - nostrilS) * (1.0 - scalpUnderS * 0.90);
+          float sssScale = uSSS * (1.0 - mouthS) * headSssGate * (1.0 - nostrilS) * (1.0 - scalpUnder);
+          reflectedLight.directSpecular *= (1.0 - nostrilS) * (1.0 - scalpUnder * 0.90);
+          reflectedLight.indirectSpecular *= (1.0 - nostrilS) * (1.0 - scalpUnder * 0.90);
           // A lip is thin and full of blood: light that falls on it comes out all over it, so the part of a lip that
           // faces away from the lamp is not dark as a fold is. Without this the upper lip, which faces down, was a
           // brown band a fifth as bright as the skin above it and twice as red as on people (in even light theirs
@@ -934,7 +915,8 @@ export function createSkinMaterial(textures = {}, opts = {}) {
           float open = mix(mix(texture2D(uShineMap, vSkinUv).g, mix(mix(0.86, 0.50, max(vLid.x, 0.0)), 0.75, vLid.y) * texture2D(uShineMap, vLidSkin.xy).g, vLidSkin.z), 1.0, max(mouthS, 0.9 * lidShut));
           reflectedLight.indirectDiffuse *= open / (1.0 - min(diffuseColor.rgb * 1.25, vec3(0.9)) * (1.0 - open));
           reflectedLight.indirectSpecular *= open * open;
-          if (uDebugScalpMagenta > 0.5 && mix(hMaskS.r, hMaskS.g, uHairlineLong) > 0.93) {
+          // Test view: scalp well inside the hairline (the hairline itself is meant to be thin)
+          if (uDebugScalpMagenta > 0.5 && hairOver.g > 0.6) {
             diffuseColor.rgb = vec3(1.0, 0.0, 1.0);
             reflectedLight.directDiffuse = vec3(1.0, 0.0, 1.0);
             reflectedLight.indirectDiffuse = vec3(0.0);
@@ -1029,9 +1011,7 @@ export function createSkinMaterial(textures = {}, opts = {}) {
     if (appearanceState.hairlineTint !== undefined) {
       uniforms.uHairlineTint.value = THREE.MathUtils.clamp(appearanceState.hairlineTint, 0, 1);
     }
-    if (appearanceState.hairlineLong !== undefined) {
-      uniforms.uHairlineLong.value = appearanceState.hairlineLong ? 1.0 : 0.0;
-    }
+    if (appearanceState.hairShade) uniforms.uHairShade.value = appearanceState.hairShade;
     if (appearanceState.debugScalpMagenta !== undefined) {
       uniforms.uDebugScalpMagenta.value = appearanceState.debugScalpMagenta ? 1.0 : 0.0;
     }

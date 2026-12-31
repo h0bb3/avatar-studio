@@ -13,49 +13,57 @@
    "inHeadPct": 0.0,
    "author": "Avatar Studio",
    "license": "Apache-2.0",
-   "source": "scripts/build_hair_grooms.py"
+   "source": "scripts/build_hair_grooms.py",
+   "hairs": 7,
+   "shade": "buzz.png"
   },
   {
    "id": "shortTextured",
    "kind": "groom",
    "label": "Short Textured",
    "bin": "shortTextured.bin",
-   "numCards": 8540,
+   "numCards": 11140,
    "pointsPerCard": 7,
-   "numTris": 102480,
-   "binBytes": 1041920,
-   "inHeadPct": 0.0,
+   "numTris": 133680,
+   "binBytes": 1359120,
+   "inHeadPct": 0.001,
    "author": "Avatar Studio",
    "license": "Apache-2.0",
-   "source": "scripts/build_hair_grooms.py"
+   "source": "scripts/build_hair_grooms.py",
+   "hairs": 14,
+   "shade": "shortTextured.png"
   },
   {
    "id": "sweptBack",
    "kind": "groom",
    "label": "Swept Back",
    "bin": "sweptBack.bin",
-   "numCards": 6515,
+   "numCards": 9115,
    "pointsPerCard": 9,
-   "numTris": 104240,
-   "binBytes": 1016380,
+   "numTris": 145840,
+   "binBytes": 1421980,
    "inHeadPct": 0.0,
    "author": "Avatar Studio",
    "license": "Apache-2.0",
-   "source": "scripts/build_hair_grooms.py"
+   "source": "scripts/build_hair_grooms.py",
+   "hairs": 18,
+   "shade": "sweptBack.png"
   },
   {
    "id": "sidePart",
    "kind": "groom",
    "label": "Side Part",
    "bin": "sidePart.bin",
-   "numCards": 7073,
+   "numCards": 9673,
    "pointsPerCard": 9,
-   "numTris": 113168,
-   "binBytes": 1103428,
-   "inHeadPct": 0.0,
+   "numTris": 154768,
+   "binBytes": 1509028,
+   "inHeadPct": 0.001,
    "author": "Avatar Studio",
    "license": "Apache-2.0",
-   "source": "scripts/build_hair_grooms.py"
+   "source": "scripts/build_hair_grooms.py",
+   "hairs": 17,
+   "shade": "sidePart.png"
   },
   {
    "id": "mediumWavy",
@@ -69,7 +77,9 @@
    "inHeadPct": 0.001,
    "author": "Avatar Studio",
    "license": "Apache-2.0",
-   "source": "scripts/build_hair_grooms.py"
+   "source": "scripts/build_hair_grooms.py",
+   "hairs": 12,
+   "shade": "mediumWavy.png"
   },
   {
    "id": "classicBob",
@@ -83,7 +93,9 @@
    "inHeadPct": 0.0,
    "author": "Avatar Studio",
    "license": "Apache-2.0",
-   "source": "scripts/build_hair_grooms.py"
+   "source": "scripts/build_hair_grooms.py",
+   "hairs": 12,
+   "shade": "classicBob.png"
   },
   {
    "id": "longLayered",
@@ -97,21 +109,25 @@
    "inHeadPct": 0.016,
    "author": "Avatar Studio",
    "license": "Apache-2.0",
-   "source": "scripts/build_hair_grooms.py"
+   "source": "scripts/build_hair_grooms.py",
+   "hairs": 11,
+   "shade": "longLayered.png"
   },
   {
    "id": "highBun",
    "kind": "groom",
    "label": "High Bun",
    "bin": "highBun.bin",
-   "numCards": 7121,
+   "numCards": 10321,
    "pointsPerCard": 11,
-   "numTris": 142420,
-   "binBytes": 1353030,
+   "numTris": 206420,
+   "binBytes": 1961030,
    "inHeadPct": 0.0,
    "author": "Avatar Studio",
    "license": "Apache-2.0",
-   "source": "scripts/build_hair_grooms.py"
+   "source": "scripts/build_hair_grooms.py",
+   "hairs": 17,
+   "shade": "highBun.png"
   },
   {
    "id": "softWaves",
@@ -125,21 +141,25 @@
    "inHeadPct": 0.046,
    "author": "Avatar Studio",
    "license": "Apache-2.0",
-   "source": "scripts/build_hair_grooms.py"
+   "source": "scripts/build_hair_grooms.py",
+   "hairs": 11,
+   "shade": "softWaves.png"
   },
   {
    "id": "lowBun",
    "kind": "groom",
    "label": "Low Bun",
    "bin": "lowBun.bin",
-   "numCards": 8139,
+   "numCards": 11745,
    "pointsPerCard": 12,
-   "numTris": 179058,
-   "binBytes": 1684813,
+   "numTris": 258390,
+   "binBytes": 2431255,
    "inHeadPct": 0.0,
    "author": "Avatar Studio",
    "license": "Apache-2.0",
-   "source": "scripts/build_hair_grooms.py"
+   "source": "scripts/build_hair_grooms.py",
+   "hairs": 11,
+   "shade": "lowBun.png"
   },
   {
    "id": "curls",
@@ -153,7 +173,9 @@
    "inHeadPct": 0.0,
    "author": "Avatar Studio",
    "license": "Apache-2.0",
-   "source": "scripts/build_hair_grooms.py"
+   "source": "scripts/build_hair_grooms.py",
+   "hairs": 12,
+   "shade": "curls.png"
   }
  ],
  "beards": [
@@ -228,7 +250,7 @@
    "source": "scripts/build_hair_grooms.py"
   }
  ],
- "totalBytes": 24661949,
+ "totalBytes": 27144791,
  "cage": [
   12398,
   12358,

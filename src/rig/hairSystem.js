@@ -925,6 +925,7 @@ export function createHairSystem() {
     // Resolves when the assets in use can be drawn (await it after changing hairstyle)
     waitForReady: () => readyPromise.then(async () => (await Promise.all([scalpHair.ready(), beardHair.ready()])).every(Boolean)),
     scalpHair,
+    getShade: scalpHair.getShade,
     /** Where each lash starts and ends, for the checks. */
     getLashRoots: () => {
       const c = lashMeshRef.mesh.geometry.attributes.aCenter.array;

@@ -841,7 +841,7 @@ def build_uv_textures(
 
     skin_vals = np.stack([lip_mask, brow_lash_mask, vasc, ao], axis=1)[t_skin]
     beard_vals = np.stack([b_full, b_must, b_goatee, opaque_ones], axis=1)[t_skin]
-    # hairline_mask: R=scalp root shadow, G=buzz density, B=nostril interior cavity, A=1.0 opaque!
+    # hairline_mask: B=nostril interior cavity, A=1.0 opaque! (R and G are rewritten by build_hair_grooms.py)
     hairline_vals = np.stack([hl_core, hl_buzz, nostril_mask, opaque_ones], axis=1)[t_skin]
 
     print("Rasterizing UV maps (1024x1024)...")
