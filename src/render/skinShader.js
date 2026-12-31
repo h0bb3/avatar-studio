@@ -833,13 +833,13 @@ export function createSkinMaterial(textures = {}, opts = {}) {
           // Under the hanging skin of the upper eyelid neither
           // ... but what does passes on through the thin skin, so the fold is brown and not black
           // (below nothing it says how far the lid is shut: then it is a dome out in the light)
-          float lidShade = max(vLid.z, 0.0), lidShut = max(-vLid.z, 0.0);
+          float lidShade = max(vLid.z, 0.0), lidShut = max(-vLid.z, 0.0), lidCast = max(-vLid.x, 0.0);
           vec3 foldShade = mix(vec3(1.0), vec3(0.21, 0.12, 0.09), lidShade);
           // (a little less of the lamps' light, which throws shadows of its own)
-          reflectedLight.directDiffuse *= lipShade * mix(vec3(1.0), vec3(0.21, 0.12, 0.09), 0.75 * lidShade);
-          reflectedLight.indirectDiffuse *= lipShade * foldShade;
+          reflectedLight.directDiffuse *= lipShade * min(mix(vec3(1.0), vec3(0.21, 0.12, 0.09), 0.75 * lidShade), mix(vec3(1.0), vec3(0.34, 0.265, 0.24), 0.88 * lidCast));
+          reflectedLight.indirectDiffuse *= lipShade * min(foldShade, mix(vec3(1.0), vec3(0.34, 0.265, 0.24), 0.48 * lidCast));
           // The thin skin of the lids hardly shines
-          lipShade *= (1.0 - 0.75 * vLidSkin.z * (1.0 - max(vLid.x, vLid.y))) * (1.0 - 0.8 * lidShade);
+          lipShade *= (1.0 - 0.75 * vLidSkin.z * (1.0 - max(vLid.x, vLid.y))) * (1.0 - 0.8 * max(lidShade, 0.75 * lidCast));
           // The rounded front of the wet edge caught the lamps from the side as a hard white wire
           lipShade *= 1.0 - 0.6 * smoothstep(0.0, 0.3, vLid.x) * (1.0 - vLid.y);
           // Tears stand along the inside of the lower edge, and what light there is glints in them, here more and there less
@@ -858,7 +858,7 @@ export function createSkinMaterial(textures = {}, opts = {}) {
           reflectedLight.indirectDiffuse *= mix(1.0, 0.18, nostrilS);
           // Folds and hollows see less of the room, but skin shines back into them, red most of all
           // (the lids are shaded by themselves: the map has a scan's own lids there, half shut)
-          float open = mix(mix(texture2D(uShineMap, vSkinUv).g, mix(mix(0.86, 0.50, vLid.x), 0.75, vLid.y) * texture2D(uShineMap, vLidSkin.xy).g, vLidSkin.z), 1.0, max(mouthS, 0.9 * lidShut));
+          float open = mix(mix(texture2D(uShineMap, vSkinUv).g, mix(mix(0.86, 0.50, max(vLid.x, 0.0)), 0.75, vLid.y) * texture2D(uShineMap, vLidSkin.xy).g, vLidSkin.z), 1.0, max(mouthS, 0.9 * lidShut));
           reflectedLight.indirectDiffuse *= open / (1.0 - min(diffuseColor.rgb * 1.25, vec3(0.9)) * (1.0 - open));
           reflectedLight.indirectSpecular *= open * open;
           if (uDebugScalpMagenta > 0.5 && mix(hMaskS.r, hMaskS.g, uHairlineLong) > 0.93) {

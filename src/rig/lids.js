@@ -56,6 +56,9 @@ const along = Array.from({ length: SKIN }, (_, n) => ((n + 1) / SKIN) * (POLYGON
 const HANGS = along.map((q) => (q < 5 ? -1 : 1 - smoothstep(q, 5.5, 8.9)));
 const ROOFED = along.map((q) => 0.9 - 0.6 * smoothstep(q, 5.5, 8.5));
 
+// How far down the lid a lamp from above throws the shadow of the fold, in mm
+const CAST = 2.6;
+
 /** The same number between -0.5 and 0.5 every time for the same place on the ring. */
 const chance = (c, r, side) => { const x = Math.sin(c * 12.9898 + r * 78.233 + side * 37.7) * 43758.5453; return x - Math.floor(x) - 0.5; };
 
@@ -493,6 +496,8 @@ export function createLids(buffer, { basePos, renderToOrig, indices, eyes }) {
           const off = pa[FIRST_SKIN + n] - brim, dark = amount > 0 && Math.abs(off) < 3 ? 0.72 * Math.exp(-(off > 0 ? (off / 0.85) ** 1.15 : (-off / deep) ** 1.2)) : 0;
           const shade = amount <= 0 ? 0 : HANGS[n] < 0 ? (off > 0 ? lerp(0.72, 0.9, smoothstep(off, 0, 0.6)) : dark) : lerp(Math.max(HANGS[n], dark), ROOFED[n], roofed);
           const crease = line > 0 ? line * Math.exp(-(((below + further) / wide) ** 2)) : 0;
+          // A lamp from above throws the shadow of the lip further down the lid than light from all round does (x below 0)
+          paint[(base + c * LID_ROWS + FIRST_SKIN + n) * 3] = amount > 0 && HANGS[n] < 0 ? -amount * faint * dim * Math.exp(-((Math.max(-off, 0) / CAST) ** 1.5)) : 0;
           paint[(base + c * LID_ROWS + FIRST_SKIN + n) * 3 + 2] = Math.max(amount * shade * faint, crease) * dim - dome * (1 - smoothstep(n, SKIN * 0.25, SKIN));
         }
         // Under a heavy brow all of the skin out to the head's own is shaded so, or its rim is a dark line
