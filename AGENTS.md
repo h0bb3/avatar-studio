@@ -55,6 +55,7 @@ avatar-studio/
 │   │   ├── skinComposer.js   # Mixes the learned skin map from the settings
 │   │   ├── skinShader.js
 │   │   ├── eyeShader.js
+│   │   ├── tearLine.js      # The line of tears along the lower lids
 │   │   ├── mouthShader.js
 │   │   ├── noise.js          # Smooth noise that comes out the same on every GPU
 │   │   └── camera.js
@@ -380,6 +381,10 @@ avatar-studio/
 - **The black wedge at the outer corner was lashes, not the fold:** the last upper lashes swept along the lid and lay on top of each other. They now spread like a fan, a fifth shorter and a third finer (`last` in `updateLashes`), and the edge of the lid is lighter there.
 - **The crease below the outer corner of a shut eye was a step:** the shut lower lid lies 3 to 4 mm in front of the cheek there and fell back to it at 50 degrees. Letting the skin leave the edge straight for the cheek, as by the nose, made it deeper. What works is to even out those points again, 30 rounds, as far as the eye is shut (`eased`, `EASE`). Print the columns' own positions before guessing at a shape.
 - **The skin of the lids is crepe (`lidCrepe`):** lines a third to half a millimetre apart, along and aslant, laid by `vGrain`. The photos are too coarse to measure it, so its strength is set by eye. Past the outer corner it made a brown smudge and fades out before it.
+- **The line of tears is a ribbon of its own (`src/render/tearLine.js`):** tears stand in the groove between lid and eyeball, and their surface is hollow, so somewhere across it always mirrors a lamp. On the skin's own three rows there it was a dull pink band with patches. The ribbon is 0.12 mm wide, never thinner than a pixel and then fainter instead, bright where the lid runs square to the way halfway to a lamp, and follows the lamps' strength. It is left out of a GLB, and fades as the eye shuts.
+- **The edge of the lower lid is pale pink on photos,** and the skin goes over into it without a line. Darkened to 0.62, 0.45 and 0.46 of the skin it was a drawn rim; 0.87, 0.66 and 0.64 with a slightly uneven border is right.
+- **Lower lashes began with a small hook:** they left the skin 24 degrees upwards and then bent down. They leave it almost straight out now, a little more of them where they lie together.
+- **The glints of the folds on the white ran together into a ragged blot** seen from the side, where the white itself nearly mirrors the lamp. They get smaller there (`sharp` in `eyeShader.js`).
 - **`smoothstep` takes its numbers in two orders here:** three's (`lids.js`) has the value first, the one in `hairSystem.js` has it last. Mixed up it gave no error, only lashes that hung over open eyes.
 - **Tried without gain:** drawing the fold of an open eye on past the outer corner, as on photos (5 to 8 mm), as a shade per point. The ring has too few points there, and it became a loose smudge. A distance per point, drawn in the shader, does work (`cornerCrease`).
 

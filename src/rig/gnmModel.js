@@ -8,6 +8,7 @@ import { calmNormals, splitEdges } from './finer.js';
 import { BARE_ROWS, createLids, LID_ROWS } from './lids.js';
 import { createSkinMaterial, createBustPedestalMaterial } from '../render/skinShader.js';
 import { createEyeInnerMaterial, createEyeOuterMaterial, LID_REACH } from '../render/eyeShader.js';
+import { createTearLine } from '../render/tearLine.js';
 import { createTeethGumsMaterial, createTongueMaterial } from '../render/mouthShader.js';
 
 /**
@@ -683,6 +684,7 @@ export async function loadGnmModel(textures, onProgress) {
   const lidPos = new Float32Array((partMeta.skin.numVerts + lidRing.count) * 3);
   let lidsMoved = true;      // the head, its expression or the gaze is new since the lids were shaped
   let lidsRestMoved = true;
+  let tears = null;          // the line of tears along the lower lids
 
   const shapeLids = (now, out, shut, gaze = eyeGazeQuat) => lidRing.shape({
     now, out, shut, rest: canonicalRest, joints: jointPos, gaze, fold: semanticValues.lidFold, restChanged: lidsRestMoved,
@@ -764,6 +766,9 @@ export async function loadGnmModel(textures, onProgress) {
     lidRing.blendNormals(n, deformedNormals);
     partMeta.skin.finer.curve(p, n);
     geom.attributes.position.needsUpdate = geom.attributes.normal.needsUpdate = true;
+    const eyes = lidRing.sides.map((side) => ({ line: side.edge.lower, shut: side.shutting }));
+    if (!tears) group.add((tears = createTearLine(eyes[0].line.length)).mesh);
+    tears.place(eyes, p, headWorldQuat);
   }
 
   function updateEyeTransforms() {
@@ -2105,6 +2110,7 @@ export async function loadGnmModel(textures, onProgress) {
   }
 
   function dispose() {
+    tears?.dispose();
     for (const mesh of Object.values(parts)) {
       if (mesh.geometry) mesh.geometry.dispose();
     }
