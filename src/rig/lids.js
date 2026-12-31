@@ -270,7 +270,7 @@ export function createLids(buffer, { basePos, renderToOrig, indices, eyes }) {
     // Straight on to the head's own skin, as a lid without a fold
     const a0 = tilt + ROUND, h0 = th + top;
     const [aj, hj, da, dh] = join;
-    const reach = Math.hypot(aj - a0, hj - h0);
+    const reach = Math.hypot(aj - a0, hj - h0) || 1;
     // (it leaves along the eyeball, but by the nose straight for the skin there, which lies further out: else a trench ran round the corner)
     const sa = lerp(0.95, (0.95 * (aj - a0)) / reach, k.nose), sh = lerp(0.12, (0.95 * (hj - h0)) / reach, k.nose);
     const plain = (t) => {
@@ -399,13 +399,15 @@ export function createLids(buffer, { basePos, renderToOrig, indices, eyes }) {
           const [from, left] = course[upper ? 'upper' : 'lower'], list = [touch[end]], step = (e === 0) === upper ? 1 : -1;
           for (let c = end + step; (e ? col[(c + COLS) % COLS].s >= from : col[(c + COLS) % COLS].s <= from); c += step) list.unshift(touch[(c + COLS) % COLS]);
           const [s0] = list, az0 = s0.az, el0 = s0.el, n = list.length - 1, arc = Math.max(0, leaves - az0 * way) * radius, was = list.map((t) => [(t.az - az0) / (touch[end].az - az0), t.el]);
+          // (a first column that already stands past where the lid leaves the eyeball begins as far out along the tissue, or the next one turned back)
+          const steep = Math.tan(az0 * way), f0 = usual && az0 * way > leaves ? clamp((z0 * steep - x0) / (x1 - x0 - (z1 - z0) * steep), 0, 0.9) : 0;
           for (let i = 1; i < n; i++) {
             const x = i / n, q = x * (1 + 0.5 * (1 - x));
             let m = 1;
             while (m < n && was[m][0] < q) m++;
             const [q0, a] = was[m - 1], [q1, b] = was[m];
             // Along the eyeball, then along the tissue
-            const run = q * (arc + chord), f = usual ? (run - arc) / chord : 0;
+            const run = q * (arc + chord * (1 - f0)), f = usual ? f0 + (run - arc) / chord : 0;
             list[i].az = f <= 0 ? az0 + (way * run) / radius : way * Math.atan2(lerp(x0, x1, f), lerp(z0, z1, f));
             list[i].el = lerp(lerp(a, b, clamp((q - q0) / (q1 - q0 || 1), 0, 1)), goal.el + (el0 - goal.el) * left(q), smoothstep(q, 0, 0.75));
           }
