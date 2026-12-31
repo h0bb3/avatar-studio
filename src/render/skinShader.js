@@ -518,8 +518,8 @@ export function createSkinMaterial(textures = {}, opts = {}) {
 
         // The learned map is dark with lashes near the eyes: the lids take the tone of the skin further out, a little redder
         if (vLidSkin.z > 0.001) {
-          vec3 here = pow(textureLod(uSkinMap, vSkinUv, 4.0).rgb, vec3(2.2)), there = pow(textureLod(uSkinMap, vLidSkin.xy, 4.0).rgb, vec3(2.2));
-          baseCol *= mix(vec3(1.0), there / max(here, vec3(0.004)) * vec3(0.88, 0.84, 0.84), 0.80 * vLidSkin.z);
+          vec3 here = pow(textureLod(uSkinMap, vSkinUv, 2.0).rgb, vec3(2.2)), there = pow(textureLod(uSkinMap, vLidSkin.xy, 4.0).rgb, vec3(2.2));
+          baseCol *= mix(vec3(1.0), there / max(here, vec3(0.004)) * mix(vec3(0.88, 0.84, 0.84), vec3(1.10, 1.09, 1.07), max(-vLid.z, 0.0)), 0.90 * vLidSkin.z);
         }
 
         // Pores are darker than the skin between them, and more red
@@ -660,7 +660,7 @@ export function createSkinMaterial(textures = {}, opts = {}) {
         baseCol *= 1.0 - clamp(wrinkleDepth * 0.09, 0.0, 0.13);
 
         // 9b. The wet rim of the eyelids and the red corner by the nose
-        baseCol = mix(baseCol, baseCol * vec3(0.74, 0.51, 0.49), 0.72 * vLid.x);
+        baseCol = mix(baseCol, baseCol * vec3(0.62, 0.45, 0.46), smoothstep(0.15, 0.95, vLid.x));
         // (on photos hardly redder than the skin: a pale fold beside the white, then the caruncle)
         float blood = mix(0.5, 1.0, smoothstep(0.02, 0.35, baseCol.r));
         baseCol = mix(baseCol, mix(vec3(0.29, 0.205, 0.180), vec3(0.27, 0.132, 0.115), smoothstep(0.3, 0.9, vLid.y)) * blood, 0.8 * smoothstep(0.0, 0.3, vLid.y));
@@ -830,14 +830,19 @@ export function createSkinMaterial(textures = {}, opts = {}) {
           float lipShade = 1.0 - vLipNear.y * (0.55 * (1.0 - smoothstep(-0.2, 1.2, vLipNear.x)) + 0.10 * (1.0 - smoothstep(-0.2, 3.0, vLipNear.x)));
           // Under the hanging skin of the upper eyelid neither
           // ... but what does passes on through the thin skin, so the fold is brown and not black
-          vec3 foldShade = mix(vec3(1.0), vec3(0.21, 0.12, 0.09), vLid.z);
+          // (below nothing it says how far the lid is shut: then it is a dome out in the light)
+          float lidShade = max(vLid.z, 0.0), lidShut = max(-vLid.z, 0.0);
+          vec3 foldShade = mix(vec3(1.0), vec3(0.21, 0.12, 0.09), lidShade);
           // The lamps throw shadows of their own on the lid: of their light only the crease itself is without
-          reflectedLight.directDiffuse *= lipShade * mix(vec3(1.0), vec3(0.21, 0.12, 0.09), smoothstep(0.45, 1.0, vLid.z));
+          reflectedLight.directDiffuse *= lipShade * mix(vec3(1.0), vec3(0.21, 0.12, 0.09), 0.7 * smoothstep(0.45, 1.0, lidShade));
           reflectedLight.indirectDiffuse *= lipShade * foldShade;
           // The thin skin of the lids hardly shines
-          lipShade *= (1.0 - 0.75 * vLidSkin.z * (1.0 - max(vLid.x, vLid.y))) * (1.0 - 0.8 * vLid.z);
+          lipShade *= (1.0 - 0.75 * vLidSkin.z * (1.0 - max(vLid.x, vLid.y))) * (1.0 - 0.8 * lidShade);
           // The rounded front of the wet edge caught the lamps from the side as a hard white wire
           lipShade *= 1.0 - 0.6 * smoothstep(0.0, 0.3, vLid.x) * (1.0 - vLid.y);
+          // Tears stand along the inside of the lower edge, and what light there is glints in them, here more and there less
+          float tears = smoothstep(0.86, 0.98, vLid.x) * (1.0 - max(vLid.y, lidShade)) * (0.25 + 0.75 * smoothstep(0.30, 0.75, valueNoise(vSkinRestPos.xz * 700.0 + 7.0)));
+          reflectedLight.indirectSpecular += 0.16 * tears * (reflectedLight.directDiffuse + reflectedLight.indirectDiffuse) / max(diffuseColor.rgb, vec3(0.04)) / (lipShade * lipShade);
           reflectedLight.directSpecular *= lipShade * lipShade;
           reflectedLight.indirectSpecular *= lipShade * lipShade;
           #ifdef USE_CLEARCOAT
@@ -851,7 +856,7 @@ export function createSkinMaterial(textures = {}, opts = {}) {
           reflectedLight.indirectDiffuse *= mix(1.0, 0.18, nostrilS);
           // Folds and hollows see less of the room, but skin shines back into them, red most of all
           // (the lids are shaded by themselves: the map has a scan's own lids there, half shut)
-          float open = mix(mix(texture2D(uShineMap, vSkinUv).g, mix(mix(0.86, 0.50, vLid.x), 0.42, vLid.y) * texture2D(uShineMap, vLidSkin.xy).g, vLidSkin.z), 1.0, mouthS);
+          float open = mix(mix(texture2D(uShineMap, vSkinUv).g, mix(mix(0.86, 0.50, vLid.x), 0.75, vLid.y) * texture2D(uShineMap, vLidSkin.xy).g, vLidSkin.z), 1.0, max(mouthS, 0.9 * lidShut));
           reflectedLight.indirectDiffuse *= open / (1.0 - min(diffuseColor.rgb * 1.25, vec3(0.9)) * (1.0 - open));
           reflectedLight.indirectSpecular *= open * open;
           if (uDebugScalpMagenta > 0.5 && mix(hMaskS.r, hMaskS.g, uHairlineLong) > 0.93) {

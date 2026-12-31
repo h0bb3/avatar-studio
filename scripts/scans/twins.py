@@ -2,7 +2,7 @@
 """A scanned person's photo beside the same person's head and skin in our rig, seen by the same camera in light as even as
 the scanner's dome. What differs then is what the rig does wrong, not who the person is or how they were lit.
 
-  .venv/bin/python scripts/scans/twins.py HOS732,AEY864 [0,42] [--light 1.7]     -> tmp/twins/sheet.png (yaw in degrees)
+  .venv/bin/python scripts/scans/twins.py HOS732,AEY864 [0,42] [--light 1.7] [--shut]     -> tmp/twins/sheet.png (yaw in degrees)
   .venv/bin/python scripts/scans/twins.py --measure                              -> tmp/ava/photo_fix.npy, two minutes
 
 `--measure` compares 24 men without lashes and brows and adds nine tenths of the median difference round the eyes to the
@@ -68,11 +68,19 @@ def person(pid, zones):
     return dict(laid=laid, head=head, skin=skin)
 
 
-def views(ids, yaws, w, h, mm, light=1., bare=False):
+def shut(pid):
+    """The frame where this person shuts both eyes and does least else (of those collect_expressions.py read)."""
+    d = np.load(ava.CACHE / 'moves' / f'{pid}.npz'); x = d['moves'].astype(np.float32); t = T[SKIN]
+    near = lambda a, b, r: (np.hypot(np.abs(t[:, 0]) - a, t[:, 1] - b) < r) & (t[:, 2] > .05)
+    lid = x[:, near(.0315, .3075, .0025) & (t[:, 0] > 0), 1].mean(1); calm = sum(np.abs(x[:, near(*q)]).mean((1, 2)) for q in ((.0245, .2355, .003), (.030, .320, .004), (.034, .275, .005)))
+    return int(np.argmin(np.where(lid < -5, calm, np.inf)))
+
+
+def views(ids, yaws, w, h, mm, light=1., bare=False, closed=False):
     """[{photo, twin and where the camera stood}] of the left eye, `mm` high."""
     OUT.mkdir(parents=True, exist_ok=True); zones = LS.zones()[0]; out = []; tiles = []
     for pid in ids:
-        p = person(pid, zones); X = p['laid']; subject, frame, V, turn = frame_of(pid)
+        p = person(pid, zones); X = p['laid']; subject, frame, V, turn = frame_of(pid, shut(pid) if closed else None)
         G = turned(X[FACE], V[FACE]); a, b = X[FACE].mean(0) * 1000, V[FACE].mean(0); cams = ava.cameras(subject, '4TB')
         stands = {}
         for c, v in cams.items():
@@ -89,7 +97,7 @@ def views(ids, yaws, w, h, mm, light=1., bare=False):
             quad = np.array([middle + mm / 2000 * (x * w / h * rt + y * up) for x, y in ((-1, 1), (1, 1), (1, -1), (-1, -1))])
             q, _, _ = bake.project((quad * 1000 - a) @ G + b, C)
             photo = cv2.warpPerspective(im, cv2.getPerspectiveTransform(np.float32(q), np.float32([[0, 0], [w, 0], [w, h], [0, h]])), (w, h), flags=cv2.INTER_CUBIC)
-            tiles.append(dict(detail=p['head'].tolist(), look=dict(skin=p['skin'].tolist()), hair={}, pos=eye.tolist(), target=middle.tolist(), mm=mm, file=str(OUT / f'{pid}-{yaw:g}.png')))
+            tiles.append(dict(detail=p['head'].tolist(), look=dict(skin=p['skin'].tolist()), hair=dict(lashLength=1), expr=dict(eyes_closed_l=1, eyes_closed_r=1) if closed else {}, pos=eye.tolist(), target=middle.tolist(), mm=mm, file=str(OUT / f'{pid}-{yaw:g}.png')))
             out.append(dict(pid=pid, X=X, eye=eye, fw=fw, rt=rt, up=up, scale=np.linalg.norm(middle - eye) * 1000 * h / mm, photo=photo))
     (OUT / 'spec.json').write_text(json.dumps(dict(w=w, h=h, bare=bare, env=1.35, side=.3, tiles=tiles)))
     subprocess.check_call(['node', 'scripts/scans/twins.mjs', str(OUT / 'spec.json')], cwd=ava.ROOT)
@@ -143,5 +151,5 @@ if __name__ == '__main__':
     else:
         light = float(sys.argv[sys.argv.index('--light') + 1]) if '--light' in sys.argv else 1.7
         yaws = [float(v) for v in sys.argv[2].split(',')] if len(sys.argv) > 2 and sys.argv[2][0] != '-' else [0.]
-        shots = views(sys.argv[1].split(','), yaws, 1120, 920, 60., light)
+        shots = views(sys.argv[1].split(','), yaws, 1120, 920, 60., light, closed='--shut' in sys.argv)
         Image.fromarray(np.concatenate([np.concatenate([v['photo'], v['twin']], 1) for v in shots])).save(OUT / 'sheet.png')

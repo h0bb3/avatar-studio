@@ -717,12 +717,12 @@ export function createHairSystem() {
 
       const mid = Math.sin(Math.PI * ls.s), outer = smoothstep(0.42, 0.78, ls.s);
       const long = length * ls.long * (ls.upper ? 1 : 0.45 + 0.55 * smoothstep(0.2, 0.45, ls.s)) * (ls.upper ? 0.0046 + 0.0036 * mid + 0.0024 * ls.s : 0.0046 + 0.0032 * mid + 0.0024 * ls.s);
-      const step = long / LASH_SEGMENTS;
+      const step = long / LASH_SEGMENTS, down = smoothstep(0.25, 0.85, a.closed + (b.closed - a.closed) * f);      // from a shut lid they hang, and one sees them from above their bow
       const sweep = mixNum(-0.42, 0.62, ls.s) - (ls.upper ? 0.16 * outer * (1 - smoothstep(0.80, 0.95, ls.s)) : 0) + ls.sweep * (1 + 0.8 * outer);
       for (let s = 0; s <= LASH_SEGMENTS; s++) {
         const t = s / LASH_SEGMENTS;
         // From the edge of the lid: first out and a little towards the eye's opening, then in a bow away from it
-        const turn = ls.upper ? Math.max(-1.15, -0.66 - 0.24 * outer + ls.start * (1 + 0.5 * outer)) + 1.34 * ls.curl * t ** 1.3 : -0.42 + 0.46 * smoothstep(0.50, 0.92, ls.s) + 1.4 * ls.start + 0.80 * ls.curl * t ** 1.25;
+        const turn = ls.upper ? Math.max(-1.15, -0.66 - 0.24 * outer + ls.start * (1 + 0.5 * outer)) + (1.34 - 0.95 * down) * ls.curl * t ** 1.3 - 0.12 * down : -0.42 + 0.46 * smoothstep(0.50, 0.92, ls.s) + 1.4 * ls.start + 0.80 * ls.curl * t ** 1.25;
         tangent.copy(lashE).multiplyScalar(Math.cos(turn)).addScaledVector(lashU, Math.sin(turn))
           .addScaledVector(lashL, sweep * (0.7 + 0.3 * t) + ls.lean * 9 * t + ls.bow * (2 * t - 1)).normalize();
         if (s > 0) pCur.addScaledVector(tangent, step);

@@ -104,7 +104,7 @@ export function createLids(buffer, { basePos, renderToOrig, indices, eyes }) {
     const mid = smoothstep(side, 0.15, 0.85);
     const joins = lerp(s < 0.5 ? 10.2 : 7.4, upper ? 9 : 4.6, mid);
     const epicanthus = 1 - (upper ? smoothstep(s, 0.12, 0.40) : smoothstep(s, 0, 0.14));
-    return { upper, s, side, thick, tilt: lerp(-0.12, upper ? -0.22 : -0.40, mid), fold, height, joins, epicanthus };
+    return { upper, s, side, thick, tilt: lerp(-0.12, upper ? -0.22 : 0.12, mid), fold, height, joins, epicanthus };
   });
 
   // The share of the way from the front corner of the lid to where the head's own skin takes over, for the texture
@@ -238,7 +238,7 @@ export function createLids(buffer, { basePos, renderToOrig, indices, eyes }) {
    * The profile of one column into pa, ph. `join`: where the head's own skin takes over and its direction there.
    * `[C, S]` turns the profile into what is seen from straight ahead: a * C + h * S lies across the view, h * C - a * S along it.
    */
-  function profile(k, join, fold, closed, restless, [C, S]) {
+  function profile(k, join, fold, closed, drawn, restless, [C, S]) {
     const th = k.thick, half = th - ROUND;
     let r = 0;
     const put = (a, h) => { pa[r] = a; ph[r++] = h; };
@@ -248,7 +248,7 @@ export function createLids(buffer, { basePos, renderToOrig, indices, eyes }) {
     put(-0.26, -0.03); put(-0.13, 0.05); put(-0.03, 0.19);
     // The skin that covers the corner by the nose leans out over the edge
     // (closed lids lie flat against each other, so the upper one's edge leans the way the lower one's does)
-    const lean = 0.8 * fold.corner * k.epicanthus * (1 - closed), tilt = (k.upper ? lerp(k.tilt, 0.40 * k.side, smoothstep(closed, 0.5, 1)) : k.tilt) - lean;
+    const lean = 0.8 * fold.corner * k.epicanthus * (1 - closed), tilt = (k.upper ? lerp(k.tilt, 0.40 * k.side, smoothstep(closed, 0.5, 1)) : lerp(k.tilt, -0.12 - 0.28 * k.side, drawn)) - lean;
     for (let i = 1; i <= EDGE; i++) { const t = i / EDGE; put(tilt * t * t, lerp(0.22, half, t) + 0.3 * lean * t * t); }
     const top = 0.3 * lean;
     for (let i = 1; i <= TURN; i++) { const t = (i / TURN) * Math.PI * 0.5; put(tilt + ROUND * (1 - Math.cos(t)), half + top + ROUND * Math.sin(t)); }
@@ -265,7 +265,8 @@ export function createLids(buffer, { basePos, renderToOrig, indices, eyes }) {
     for (let i = 0; i < POLYGON; i++) [qa[i], qh[i]] = plain(PLAIN[i]);
 
     // With the fold: the lid's own skin up to the crease, back under the hanging skin, and out over its lip
-    const amount = fold.amount * k.fold * (1 - 0.7 * smoothstep(closed, 0.55, 1));
+    // (a lid that shuts draws it out: on photos shut lids are smooth domes)
+    const amount = fold.amount * k.fold * (1 - drawn);
     roofed = 0;
     creased = Math.max(0.6, fold.shows * k.height * lerp(fold.nose, 1, smoothstep(k.s, 0.02, 0.50)) + restless);
     if (amount > 0) {
@@ -435,8 +436,10 @@ export function createLids(buffer, { basePos, renderToOrig, indices, eyes }) {
         v2.set(side.rest[o] - cx, side.rest[o + 1] - cy, side.rest[o + 2] - cz).normalize();
         const went = k.upper ? (Math.asin(v2.y) - raw - stop) * radius : 0;      // how far the lid has come down
         const closed = clamp(went / 9, 0, 1);
+        // How far the fold is drawn out: as far as this bit of the lid has come, and by the corners, where it hardly moves, as the whole eye
+        const drawn = Math.max(smoothstep(closed, 0.40, 0.95), smoothstep(shut[side.right ? 1 : 0], 0.55, 1));
         const across = [E.z, clamp(-U.z, 0, 0.6 * E.z)].map((v, i, all) => v / Math.hypot(...all));
-        const amount = profile(k, [J[0], J[1], (J2[0] - J[0]) / way, (J2[1] - J[1]) / way], fold, closed, went > 0 ? 0.55 * went : 0.5 * went, across);
+        const amount = profile(k, [J[0], J[1], (J2[0] - J[0]) / way, (J2[1] - J[1]) / way], fold, closed, drawn, went > 0 ? 0.55 * went : 0.5 * went, across);
 
         for (let r = 0; r < LID_ROWS - OUTER; r++) {
           const t = pa[r] / radius, i = (base + c * LID_ROWS + r) * 3;
@@ -460,33 +463,37 @@ export function createLids(buffer, { basePos, renderToOrig, indices, eyes }) {
             const d = (Math.max(ballAt(dir), radius + lift) + FILM + 0.15 * (1 - t) + mound * (0.60 * (1 - (1 - t) ** 2) + (r < INSIDE ? 0 : 0.14 * spread * chance(c, r, side.joint))) - under * (r ? 1.3 : 3.4)) / mm;
             out[i * 3] = lerp(out[i * 3], cx + dir.x * d, red); out[i * 3 + 1] = lerp(out[i * 3 + 1], cy + dir.y * d, red); out[i * 3 + 2] = lerp(out[i * 3 + 2], cz + dir.z * d, red);
             paint[i * 3 + 1] = red * lerp(0.3, 1, smoothstep(x, 0.05, 0.40));
-            paint[i * 3 + 2] = Math.max(under, red * 0.7 * (1 - smoothstep(t, 0.1, 0.7)));
+            paint[i * 3 + 2] = Math.max(under, red * 0.35 * (1 - smoothstep(t, 0.1, 0.7)));
           }
         } else for (let r = 0; r < INSIDE + TEARS; r++) {
           // (the back of a lid can be seen through the clear front of the eye, and it shone white there)
-          paint[(base + c * LID_ROWS + r) * 3 + 1] = 0; paint[(base + c * LID_ROWS + r) * 3 + 2] = r <= INSIDE ? 1 : 0;
+          paint[(base + c * LID_ROWS + r) * 3 + 1] = 0; paint[(base + c * LID_ROWS + r) * 3 + 2] = r <= INSIDE ? 1 : k.upper ? 0.9 : 0;
         }
         for (let n = 1; n <= OUTER; n++) {
           const t = lerp(k.joins, BASE - 1, n / OUTER), a = Math.min(BASE - 2, Math.floor(t)), i = (base + c * LID_ROWS + LID_ROWS - OUTER + n - 1) * 3;
           for (let x = 0; x < 3; x++) out[i + x] = lerp(places[(c * BASE + a) * 3 + x], places[(c * BASE + a + 1) * 3 + x], t - a);
         }
         // The skin between the roots of the upper lashes is dark, by the hairs in it and beside it
-        if (k.upper) for (let n = 0; n < TURN; n++) paint[(base + c * LID_ROWS + FIRST_SKIN - TURN + n) * 3 + 2] = 0.72 * smoothstep(k.s, 0.08, 0.35);
+        // Shut lids meet in a dark line, and nothing of their wet edges shows. The upper one's lies in the shade of its lashes
+        const met = smoothstep(shut[side.right ? 1 : 0], 0.75, 1);
+        if (k.upper) for (let n = 0; n < TURN; n++) paint[(base + c * LID_ROWS + FIRST_SKIN - TURN + n) * 3 + 2] = lerp(0.72 * smoothstep(k.s, 0.08, 0.35), [0.95, 0.7, 0.3, 0][n], met);
+        for (let n = 0; n < EDGE; n++) paint[(base + c * LID_ROWS + INSIDE + TEARS + n) * 3 + 2] = Math.max(met, k.upper ? 0.9 * smoothstep(k.s, 0.05, 0.3) : 0);
         // Under the lip of the fold it is dark, and the lid below it is in its shade. Beyond both ends of the hanging skin
         // its line goes on as a fine crease, on photos from the red corner to a few millimetres past the outer one
+        const dome = k.upper ? smoothstep(closed, 0.45, 1) * smoothstep(k.s, 0.05, 0.35) * (1 - smoothstep(k.s, 0.80, 0.98)) : 0;
         const dim = 1 - 0.65 * closed, faint = 1 - 0.45 * smoothstep(closed, 0.05, 0.6), end = smoothstep(k.s, 0.78, 0.92);
-        const line = k.upper ? lerp(0.85, 0.45, end) * fold.amount * (1 - k.fold) * smoothstep(k.s, 0.02, 0.10) * (1 - smoothstep(k.s, 0.93, 1)) : 0;
+        const line = k.upper ? lerp(0.85, 0.45, end) * fold.amount * (1 - k.fold) * (1 - drawn) * smoothstep(k.s, 0.02, 0.10) * (1 - smoothstep(k.s, 0.93, 1)) : 0;
         const wide = lerp(0.42, 0.95, end), further = 2.4 * smoothstep(k.s, 0.84, 1);
         for (let n = 0; n < SKIN; n++) {
           const below = creased - pa[FIRST_SKIN + n] + pa[FIRST_SKIN - 1];      // mm to the crease
-          const shade = amount <= 0 ? 0 : HANGS[n] < 0 ? 0.6 * (1 - smoothstep(below, 0.2, 3.2)) + UNDER[n] : lerp(HANGS[n], ROOFED[n], roofed);
+          const shade = amount <= 0 ? 0 : HANGS[n] < 0 ? Math.min(0.9, 0.75 * (1 - smoothstep(below, 0, 1.4)) + 0.22 * (1 - smoothstep(below, 0.6, 3.6)) + UNDER[n]) : lerp(HANGS[n], ROOFED[n], roofed);
           const crease = line > 0 ? line * Math.exp(-(((below + further) / wide) ** 2)) : 0;
-          paint[(base + c * LID_ROWS + FIRST_SKIN + n) * 3 + 2] = Math.max(amount * shade * faint, crease) * dim;
+          paint[(base + c * LID_ROWS + FIRST_SKIN + n) * 3 + 2] = Math.max(amount * shade * faint, crease) * dim - dome * (1 - smoothstep(n, SKIN * 0.25, SKIN));
         }
         // Under a heavy brow all of the skin out to the head's own is shaded so, or its rim is a dark line
         for (let n = 1; n <= OUTER; n++) paint[(base + c * LID_ROWS + LID_ROWS - OUTER + n - 1) * 3 + 2] = amount * roofed * 0.45 * (1 - smoothstep(n / OUTER, 0, 1)) * (1 - 0.65 * closed);
         side.line[k.upper ? 'upper' : 'lower'].push([az, el]);
-        side.edge[k.upper ? 'upper' : 'lower'].push({ s: k.s, point: base + c * LID_ROWS + LASH_ROW, e: E.toArray(), u: U.toArray() });
+        side.edge[k.upper ? 'upper' : 'lower'].push({ s: k.s, point: base + c * LID_ROWS + LASH_ROW, e: E.toArray(), u: U.toArray(), closed });
       }
       even(out, base);
       side.edge.lower.reverse(); side.line.lower.reverse();

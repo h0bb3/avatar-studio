@@ -1,5 +1,5 @@
 // Draws heads of the rig from given cameras in light as even as the scanner's dome, for twins.py:
-//   node scripts/scans/twins.mjs spec.json      spec: { w, h, bare, env, side, tiles: [{ detail, look, hair, pos, target, mm, file }] }
+//   node scripts/scans/twins.mjs spec.json      spec: { w, h, bare, env, side, tiles: [{ detail, look, hair, expr, pos, target, mm, file }] }
 import fs from 'node:fs';
 import http from 'node:http';
 import path from 'node:path';
@@ -45,7 +45,7 @@ try {
       s.setLiveAnimation(false); s.applyPreset('nordicStudio');
       s.setSemanticSliders(Object.fromEntries(sliders.map((x) => [x.id, 0]))); s.setAsymmetry({ asymmetry: 0, faceVariation: 0 });
       s.setIdentityDetail(t.detail); s.setAppearance(t.look); s.setHair({ style: 'bald', beardStyle: 'none', ...t.hair });
-      await s.waitForHairReady(); s.setExpressionPreset('neutral'); s.setExpressions({}); s.setGaze(0, 0); s.setCamera('bust', true);
+      await s.waitForHairReady(); s.setExpressionPreset('neutral'); s.setExpressions(t.expr || {}); s.setGaze(0, 0); s.setCamera('bust', true);
       cam.controls.minDistance = 0.05; cam.persp.position.set(...t.pos); cam.controls.target.set(...t.target);
       cam.controls.dispatchEvent({ type: 'start' }); cam.controls.update();
       const canvas = document.getElementById('studio-canvas'), k = Math.max(w / canvas.width, h / canvas.height);

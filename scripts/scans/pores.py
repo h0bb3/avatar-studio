@@ -38,11 +38,13 @@ y, x = np.mgrid[-R:R + 1, -R:R + 1]
 far = np.hypot(x, y) / R; core = far < 1
 
 
-def frame_of(pid):
-    """The scanned head of one person in the room of the cameras (mm), and the turn from there to the head's own axes."""
+def frame_of(pid, k=None):
+    """The scanned head of one person in the room of the cameras (mm), at rest or in their k-th frame, and the turn from there
+    to the head's own axes."""
     z = np.load(ava.CACHE / 'people' / f'{pid}.npz')
     subject, frame, rest = str(z['subject']), int(z['frame']), z['rest'].astype(float)
     d = np.load(ava.mesh(subject))
+    if k is not None: frame = int(d['frame_ids'][k])
     V = d['vertices_world'][[int(i) for i in d['frame_ids']].index(frame)].astype(float)
     a, b = V[FRONT] - V[FRONT].mean(0), rest[FRONT] - rest[FRONT].mean(0)
     U, _, W = np.linalg.svd(a.T @ b)

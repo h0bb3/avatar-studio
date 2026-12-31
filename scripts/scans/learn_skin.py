@@ -153,6 +153,17 @@ def without_tail(v, P, px, reach=(.0088, .0040)):
     return v + (far - v) * (w * w * (3 - 2 * w))
 
 
+def without_edges(v, Z, P, px):
+    """Where the beards of bearded people are left out others are averaged, and the tone jumped there: a line across every
+    cheek. Another ran above the eyes, where the skin under the brows is filled in, and shows when the lids are shut."""
+    beard = cv2.dilate(Z['beard'].astype(np.uint8), np.ones((7, 7))); hole = (~px).astype(np.uint8); one = np.ones((3, 3))
+    x, y, z = np.abs(P[..., 0]), P[..., 1], P[..., 2]; rim = lambda q: cv2.dilate(q, one) != cv2.erode(q, one)
+    edge = rim(beard) & (x > .028) | rim(hole) & (y > .3085) & (y < .345) & (x < .072) & (z > .02)
+    w = np.exp(-(cv2.distanceTransform((~edge).astype(np.uint8), cv2.DIST_L2, 5) / 6.) ** 2)
+    w = cv2.GaussianBlur(w.astype(np.float32), (0, 0), 1.5)[..., None]
+    return v * (1 - w) + w * cv2.GaussianBlur(v.astype(np.float32), (0, 0), 4.)
+
+
 def main():
     OUT.mkdir(exist_ok=True)
     Z, P, cover = zones()
@@ -270,7 +281,7 @@ def export(mu, maps, px, keys, T, shine, Z, P):
     # takes the tone of the face whatever the settings. The cheeks are redder than a scalp
     face = lambda v: np.median(v[Z['cheek']], 0) * .2 + np.median(v[Z['forehead']], 0) * .8
     whole = lambda v, rest: back.gutter(back.carry(v, rest))
-    v = without_tail(spread(lip_red(unmask(mu, px), Z), px), P, px)
+    v = without_tail(without_edges(spread(lip_red(unmask(mu, px), Z), px), Z, P, px), P, px)
     # Where the photos are lighter or darker than the rig drawn from the same camera. twins.py measures it on this very
     # map, so the first build is without
     fix = ava.CACHE / 'photo_fix.npy'
@@ -278,7 +289,7 @@ def export(mu, maps, px, keys, T, shine, Z, P):
     # Without loss, or the two sides of the seam come out up to 3.5 % apart; it costs 30 kB
     save(bake.srgb(np.exp(whole(v, lambda V: face(v) + back.smooth(.24, .32, V[:, 1:2]) * np.array(SCALP)))), 'mean.webp', 100)
     sheet = np.zeros((rows * S, cols * S, 3), np.float32) + .5; scales = []
-    every = np.concatenate([spread(unmask(b, px), px) for b in maps], -1); every = whole(every, face(every))
+    every = np.concatenate([without_edges(spread(unmask(b, px), px), Z, P, px) for b in maps], -1); every = whole(every, face(every))
     for i, b in enumerate(np.split(every, len(maps), -1)):
         s = float(np.percentile(np.abs(b[px]), 99.9)); scales.append(round(s, 5))
         r, c = divmod(i, cols); sheet[r * S:(r + 1) * S, c * S:(c + 1) * S] = .5 + .5 * np.clip(b / s, -1, 1)

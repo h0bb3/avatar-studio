@@ -111,7 +111,7 @@ def fill_far(x, known, src):
     return x * w + tile * np.sqrt(np.clip(1 - w * w, 0, 1))
 
 
-def uneven(Z, skin):
+def uneven(Z, P, skin):
     """Uneven tone wider than a pore, up to some two centimetres, from ordinary people."""
     z = np.load(ava.CACHE / 'uneven.npz'); left = z['left'].astype(np.float32); hold = z['known']
     amount = np.array([np.sqrt((v[k & (Z['cheek'] | Z['forehead'])] ** 2).mean()) if (k & Z['cheek']).any() else np.nan for v, k in zip(left, hold)])
@@ -122,7 +122,11 @@ def uneven(Z, skin):
     some = [dict(x=even(i), v=hold[i]) for i in pick]
     for p in some:
         p['v'] = cv2.erode(p['v'].astype(np.uint8), np.ones((7, 7)))
-    un = np.stack([patchwork([dict(x=np.clip(p['x'][..., q], -.2, .2), v=p['v']) for p in some], 'x', 'v', 100, 8, size=512, tame=2.0)[0] for q in range(3)], -1)
+    sewn = [patchwork([dict(x=np.clip(p['x'][..., q], -.2, .2), v=p['v']) for p in some], 'x', 'v', 100, 8, size=512, tame=2.0) for q in range(3)]
+    # It dies out towards where few show bare skin, and round the eye, where what is left is lashes and the end of the fold:
+    # there it had edges, and every face a smudge beside the outer corner
+    many = blur(np.mean([cv2.erode(p['v'], np.ones((9, 9))) for p in some], 0).astype(np.float32), 5); eye = np.hypot((np.abs(P[..., 0]) - .034) / 1.3, P[..., 1] - .299)
+    un = np.stack([x for x, _ in sewn], -1) * (back.smooth(.25, .75, many) * np.where(P[..., 2] > .02, back.smooth(.013, .026, eye), 1))[..., None]
     un *= (cv2.resize(skin, (512, 512)) * (1 - np.clip(blur(cv2.dilate(Z['lips'].astype(np.float32), np.ones((9, 9))), 3), 0, 1)))[..., None]
     un = np.clip(un, -.25, .25)
     # Calmer than the face, or it reads as dirt
@@ -148,7 +152,9 @@ def finish(z):
     # Creases without the pores between them, and without the lashes and the edges of the lids by the corner of the eye:
     # they run together there in the scans, and every head draws the map out most there
     P = back.head(S)['P']; corner = np.hypot((np.abs(P[..., 0]) - .0475) / 1.25, P[..., 1] - .300)
-    creases = blur(z['creases'], 1.2) * np.where(P[..., 2] > .05, back.smooth(.0055, .0125, corner), 1)
+    # Round the eye only lines: what is wider than two millimetres was a dark blot on every face
+    eye = np.where(P[..., 2] > .03, 1 - back.smooth(.020, .034, np.hypot((np.abs(P[..., 0]) - .036) / 1.3, P[..., 1] - .297)), 0)
+    creases = (blur(z['creases'], 1.2) - .85 * eye * blur(z['creases'], 14)) * np.where(P[..., 2] > .05, back.smooth(.0055, .0125, corner), 1)
     x = back.sew(dict(creases=(np.float32(creases), True), blotches=(z['blotches'], False)))
     # Hardly any creases run over a scalp, some over a nape
     T = up(back.trust())
@@ -172,7 +178,7 @@ def main():
     DST.mkdir(parents=True, exist_ok=True); TMP.mkdir(exist_ok=True)
     Z, P, cover = L.zones()
     if '--uneven' in sys.argv:
-        return uneven(Z, not_hair())
+        return uneven(Z, P, not_hair())
     if '--grain' in sys.argv:
         return grain()
     if '--back' in sys.argv:
@@ -214,7 +220,7 @@ def main():
     edge = up(1 - blur(cv2.dilate((Z['lips'] | ~Z['skin']).astype(np.float32), np.ones((9, 9))), 2))
     sewn = {k: np.float32(v) for k, v in dict(even=a, pores=b, creases=c, blotches=bl * edge).items()}; np.savez(ava.CACHE / 'layers.npz', **sewn)
     finish(sewn)
-    uneven(Z, skin)
+    uneven(Z, P, skin)
     st, ks = patchwork(rank('stubble', few), 'hairs', 'chin', 80, 7)
     save(np.clip(st * 4.5, 0, 1), 'stubble.webp', 84)
     # Zones for the shader: beard, lips, hair-bearing scalp

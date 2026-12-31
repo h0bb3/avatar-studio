@@ -221,10 +221,13 @@ export function createEyeInnerMaterial(textures = {}, side = 'left') {
         float upperShadow = 1.0 - 0.50 * exp(-max(below, 0.0) / 0.20) - 0.38 * exp(-max(below, 0.0) / 0.085);
         float lowerShadow = 1.0 - 0.42 * exp(-max(above, 0.0) / 0.055);
         float sideShadow = 1.0 - 0.45 * smoothstep(0.46, 0.88, abs(eyeDir.x));
+        // The brow and the lid stand between the white and the light from above: on photos it is darker the higher up
+        sideShadow *= mix(1.10, 0.84, smoothstep(0.0, 1.0, above / max(above + below, 0.05)));
         // Light spreads inside the white, so even its darkest corner stays warm and never turns charcoal
         float lidShade = upperShadow * lowerShadow * sideShadow;
         finalCol *= mix(vec3(lidShade), mix(vec3(0.42, 0.35, 0.315), vec3(1.0), lidShade), 1.0 - irisMask);
-        // Close to the lids the white is pink with fine vessels
+        // Close to the lids the white is pink with fine vessels, and by the nose it passes into the red tissue
+        finalCol *= mix(vec3(1.0), vec3(0.94, 0.82, 0.80), (1.0 - irisMask) * smoothstep(0.42, 0.78, -headDir.x * uSideSign));
         finalCol *= mix(vec3(1.0), vec3(1.0, 0.87, 0.84), (1.0 - irisMask) * exp(-max(min(above, below), 0.0) / 0.07));
         float tearLine = exp(-pow((above - 0.006) / 0.010, 2.0)) * front * smoothstep(0.70, 0.45, abs(eyeDir.x)) * (1.0 - irisMask);
         finalCol += vec3(0.075, 0.071, 0.069) * tearLine;
