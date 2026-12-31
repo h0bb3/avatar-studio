@@ -716,13 +716,15 @@ export function createHairSystem() {
       lashU.fromArray(a.u).lerp(tmpA.fromArray(b.u), f).applyQuaternion(headQuat).normalize();
 
       const mid = Math.sin(Math.PI * ls.s), outer = smoothstep(0.42, 0.78, ls.s);
-      const long = length * ls.long * (ls.upper ? 1 : 0.45 + 0.55 * smoothstep(0.2, 0.45, ls.s)) * (ls.upper ? 0.0046 + 0.0036 * mid + 0.0024 * ls.s : 0.0046 + 0.0032 * mid + 0.0024 * ls.s);
+      // The last ones by the outer corner spread like a fan, finer and shorter: laid along the lid they were a black wedge
+      const last = ls.upper ? smoothstep(0.74, 0.95, ls.s) : 0;
+      const long = length * ls.long * (1 - 0.22 * last) * (ls.upper ? 1 : 0.45 + 0.55 * smoothstep(0.2, 0.45, ls.s)) * (ls.upper ? 0.0046 + 0.0036 * mid + 0.0024 * ls.s : 0.0046 + 0.0032 * mid + 0.0024 * ls.s);
       const step = long / LASH_SEGMENTS, down = smoothstep(0.25, 0.85, a.closed + (b.closed - a.closed) * f);      // from a shut lid they hang, and one sees them from above their bow
-      const sweep = mixNum(-0.42, 0.62, ls.s) - (ls.upper ? 0.16 * outer * (1 - smoothstep(0.80, 0.95, ls.s)) : 0) + ls.sweep * (1 + 0.8 * outer);
+      const sweep = mixNum(-0.42, 0.62, ls.s) - (ls.upper ? 0.16 * outer + 0.30 * last : 0) + ls.sweep * (1 + 0.8 * outer);
       for (let s = 0; s <= LASH_SEGMENTS; s++) {
         const t = s / LASH_SEGMENTS;
         // From the edge of the lid: first out and a little towards the eye's opening, then in a bow away from it
-        const turn = ls.upper ? Math.max(-1.15, -0.48 - 0.14 * outer - 0.18 * down + ls.start) + (1.34 - 0.95 * down) * ls.curl * t ** 1.3 - 0.12 * down : -0.42 + 0.46 * smoothstep(0.50, 0.92, ls.s) + 1.4 * ls.start + 0.80 * ls.curl * t ** 1.25;
+        const turn = ls.upper ? Math.max(-1.15, -0.48 - 0.14 * outer + 0.34 * last - 0.18 * down + (1 + 0.8 * last) * ls.start) + (1.34 - 0.95 * down) * ls.curl * t ** 1.3 - 0.12 * down : -0.42 + 0.46 * smoothstep(0.50, 0.92, ls.s) + 1.4 * ls.start + 0.80 * ls.curl * t ** 1.25;
         tangent.copy(lashE).multiplyScalar(Math.cos(turn)).addScaledVector(lashU, Math.sin(turn))
           .addScaledVector(lashL, sweep * (0.7 + 0.3 * t) + ls.lean * 9 * t + ls.bow * (2 * t - 1)).normalize();
         if (s > 0) pCur.addScaledVector(tangent, step);
@@ -730,7 +732,7 @@ export function createHairSystem() {
         if (side.lengthSq() < 1e-6) side.copy(lashL); else side.normalize();
         surfNorm.crossVectors(side, tangent).normalize();
         // Thickest a little way out, then thinner and thinner to a point
-        const fullW = ls.width * (0.78 + 0.22 * smoothstep(0, 0.22, t)) * (1 - 0.90 * smoothstep(0.22, 1.05, t));
+        const fullW = ls.width * (1 - 0.35 * last) * (0.78 + 0.22 * smoothstep(0, 0.22, t)) * (1 - 0.90 * smoothstep(0.22, 1.05, t));
         writeVertexPair(posArr, ctrArr, normArr, tanArr, widArr, n * LASH_VERTS + s * 2, pCur, side, fullW * 0.5, fullW, surfNorm, tangent);
       }
     });

@@ -22,6 +22,7 @@ const OUTER = 6;     // the head's own skin
 const FIRST_SKIN = INSIDE + TEARS + EDGE + TURN;
 export const LID_ROWS = FIRST_SKIN + SKIN + OUTER;
 const EVEN = 8;      // rounds that even out the skin between the lid and the head's own
+const EASE = 30;       // and how many the step below a shut lower lid is
 const POLYGON = 14;  // corners of the curve that the rows of the skin are drawn along
 // Where the corners lie on a lid without a fold, as a share of the way
 const PLAIN = [0, 0.09, 0.18, 0.26, 0.32, 0.37, 0.41, 0.45, 0.50, 0.57, 0.66, 0.77, 0.88, 1];
@@ -59,7 +60,7 @@ const HANGS = along.map((q) => (q < 5 ? -1 : 1 - smoothstep(q, 5.5, 8.9)));
 const ROOFED = along.map((q) => 0.9 - 0.6 * smoothstep(q, 5.5, 8.5));
 
 // How far down the lid a lamp from above throws the shadow of the fold, in mm
-const CAST = 2.6;
+const CAST = 3.6;
 
 /** The same number between -0.5 and 0.5 every time for the same place on the ring. */
 const chance = (c, r, side) => { const x = Math.sin(c * 12.9898 + r * 78.233 + side * 37.7) * 43758.5453; return x - Math.floor(x) - 0.5; };
@@ -207,23 +208,30 @@ export function createLids(buffer, { basePos, renderToOrig, indices, eyes }) {
   // beyond the outer corner, where the fold ends. Not the edge of the lid, nor the seam to the head. The fold is evened
   // only from the nose to the temple (`along`), so that it keeps its shape: its line swung to and fro near the temple,
   // since the columns there lean different ways, and that looked like a corner
-  const evened = [];
+  // A shut eye pushes the lower lid out over the cheek towards the temple, and the step between them was a sharp crease.
+  // There the skin is evened out once more, as far as the eye is shut
+  const evened = [], eased = [];
   for (let c = 0; c < COLS; c++) for (let n = 0; n < SKIN + OUTER - 1; n++) {
     const k = col[c], q = ((n + 1) / SKIN) * (POLYGON - 1);
     const beyond = smoothstep(k.s, k.upper ? 0.76 : 0.72, 0.94) * smoothstep(n, 0, 7);
     const soft = Math.max(beyond, k.upper ? smoothstep(q, 8.5, 11) : smoothstep(q, 2, 7)) * (n === SKIN + OUTER - 2 ? 0.5 : 1);
     const along = k.upper ? smoothstep(k.s, 0.30, 0.50) * smoothstep(n, 0, 5) * (1 - soft) : 0;
     const at = (column, row) => (((column + COLS) % COLS) * LID_ROWS + FIRST_SKIN + row) * 3;
-    if (soft + along) evened.push({ at: [at(c, n), at(c + 1, n), at(c - 1, n), at(c, n - 1), at(c, n + 1)], across: soft * 0.1875, along: soft * 0.1875 + along * 0.3 });
+    const here = [at(c, n), at(c + 1, n), at(c - 1, n), at(c, n - 1), at(c, n + 1)];
+    if (soft + along) evened.push({ at: here, across: soft * 0.1875, along: soft * 0.1875 + along * 0.3 });
+    const step = k.upper ? 0 : 0.24 * smoothstep(k.s, 0.40, 0.62) * (1 - smoothstep(k.s, 0.90, 1)) * smoothstep(n, 1, 6) * (n === SKIN + OUTER - 2 ? 0.5 : 1);
+    if (step) eased.push({ at: here, across: step, along: step });
   }
   // Those points, each with its four neighbours, as places in the list of numbers
-  const cells = Uint32Array.from(evened.flatMap((e) => e.at)), much = Float32Array.from(evened.flatMap((e) => [e.along, e.across])), moved = new Float32Array(evened.length * 3);
+  const lists = [evened, eased].map((points) => ({
+    cells: Uint32Array.from(points.flatMap((e) => e.at)), much: Float32Array.from(points.flatMap((e) => [e.along, e.across])), moved: new Float32Array(points.length * 3),
+  }));
   /** Lets every point of the ring lie as its neighbours do, as far as it is evened out. */
-  function even(out, base) {
-    const p = out.subarray(base * 3, (base + POINTS) * 3), points = evened.length;
-    for (let round = 0; round < EVEN; round++) {
+  function even(out, base, { cells, much, moved }, rounds, share = 1) {
+    const p = out.subarray(base * 3, (base + POINTS) * 3), points = moved.length / 3;
+    for (let round = 0; round < rounds; round++) {
       for (let k = 0, o = 0; k < points; k++) {
-        const i = cells[k * 5], a = cells[k * 5 + 1], b = cells[k * 5 + 2], c = cells[k * 5 + 3], d = cells[k * 5 + 4], v = much[k * 2], w = much[k * 2 + 1], own = 1 - 2 * (v + w);
+        const i = cells[k * 5], a = cells[k * 5 + 1], b = cells[k * 5 + 2], c = cells[k * 5 + 3], d = cells[k * 5 + 4], v = much[k * 2] * share, w = much[k * 2 + 1] * share, own = 1 - 2 * (v + w);
         moved[o++] = p[i] * own + v * (p[a] + p[b]) + w * (p[c] + p[d]);
         moved[o++] = p[i + 1] * own + v * (p[a + 1] + p[b + 1]) + w * (p[c + 1] + p[d + 1]);
         moved[o++] = p[i + 2] * own + v * (p[a + 2] + p[b + 2]) + w * (p[c + 2] + p[d + 2]);
@@ -490,7 +498,7 @@ export function createLids(buffer, { basePos, renderToOrig, indices, eyes }) {
         const nook = 0.40 * met * (1 - smoothstep(k.s, k.upper ? 0.04 : 0, k.upper ? 0.30 : 0.12));
         const hollow = (n) => nook * Math.exp(-((Math.max(0, pa[FIRST_SKIN + n] - pa[FIRST_SKIN - 1]) / 2.4) ** 2)) * (1 - smoothstep(n / SKIN, 0.45, 1));
         if (k.upper) for (let n = 0; n < TURN; n++) paint[(base + c * LID_ROWS + FIRST_SKIN - TURN + n) * 3 + 2] = lerp(0.72 * smoothstep(k.s, 0.08, 0.35), Math.max(1.5 * nook, [0.95, 0.7, 0.3, 0][n]), met);
-        for (let n = 0; n < EDGE; n++) paint[(base + c * LID_ROWS + INSIDE + TEARS + n) * 3 + 2] = Math.max(met, k.upper ? 0.9 * smoothstep(k.s, 0.05, 0.3) : 0);
+        for (let n = 0; n < EDGE; n++) paint[(base + c * LID_ROWS + INSIDE + TEARS + n) * 3 + 2] = Math.max(met, k.upper ? 0.9 * smoothstep(k.s, 0.05, 0.3) * (1 - 0.45 * smoothstep(k.s, 0.62, 0.92)) : 0);
         // Under the lip of the fold it is dark, and the lid below it is in its shade. Beyond both ends of the hanging skin
         // its line goes on as a fine crease, on photos from the red corner to a few millimetres past the outer one
         const dome = k.upper ? smoothstep(closed, 0.45, 1) * smoothstep(k.s, 0.05, 0.35) * (1 - smoothstep(k.s, 0.80, 0.98)) : 0;
@@ -519,7 +527,8 @@ export function createLids(buffer, { basePos, renderToOrig, indices, eyes }) {
         side.line[k.upper ? 'upper' : 'lower'].push([az, el]);
         side.edge[k.upper ? 'upper' : 'lower'].push({ s: k.s, point: base + c * LID_ROWS + LASH_ROW, e: E.toArray(), u: U.toArray(), closed });
       }
-      even(out, base);
+      even(out, base, lists[0], EVEN);
+      if (side.shutting > 0) even(out, base, lists[1], EASE, side.shutting);
       side.edge.lower.reverse(); side.line.lower.reverse();
     }
   }

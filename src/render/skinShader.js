@@ -903,7 +903,7 @@ export function createSkinMaterial(textures = {}, opts = {}) {
           float lidShade = max(vLid.z, 0.0), lidShut = max(-vLid.z, 0.0), lidCast = max(-vLid.x, 0.0);
           vec3 foldShade = mix(vec3(1.0), vec3(0.21, 0.12, 0.09), lidShade);
           // (a little less of the lamps' light, which throws shadows of its own)
-          reflectedLight.directDiffuse *= lipShade * min(mix(vec3(1.0), vec3(0.21, 0.12, 0.09), 0.75 * lidShade), mix(vec3(1.0), vec3(0.36, 0.29, 0.27), 0.65 * lidCast));
+          reflectedLight.directDiffuse *= lipShade * min(mix(vec3(1.0), vec3(0.21, 0.12, 0.09), 0.75 * lidShade), mix(vec3(1.0), vec3(0.34, 0.28, 0.26), 0.92 * lidCast));
           reflectedLight.indirectDiffuse *= lipShade * min(foldShade, mix(vec3(1.0), vec3(0.36, 0.29, 0.27), 0.30 * lidCast));
           // The light on the skin beside a fold seeps into it, red most of all: on photos the line of the fold has a third
           // of the light of the skin above it, and without this it had a hundredth under a lamp
