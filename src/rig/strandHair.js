@@ -165,7 +165,7 @@ const VERT = /* glsl */ `
     float root = mix(1.0, smoothstep(0.0, 0.005, s), uFine * (1.0 - uBuzz) * (1.0 - uSoft));
     P += across / max(length(across), 1e-4) * (position.y * 0.5 * wide * root);
     // Down is paler than hair, and the last of it is hardly seen
-    alpha *= mix(1.0, (1.0 - smoothstep(0.55, 1.0, t)) * smoothstep(0.000012, 0.000046, p1.w), uRim);
+    alpha *= mix(1.0, (1.0 - smoothstep(0.55, 1.0, t)) * smoothstep(0.000008, 0.000042, p1.w), uRim);
     vEdge = vec2(position.y, alpha);
 
     // --- Shade of this hair
