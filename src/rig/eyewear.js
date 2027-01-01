@@ -177,7 +177,7 @@ export function createEyewear(gnmModel) {
    * how high the skin stands over that plane.
    */
   function seat(sign, y, z) {
-        const middle = (head.eyes[0].x + head.eyes[1].x) / 2;
+    const middle = (head.eyes[0].x + head.eyes[1].x) / 2;
     const ridge = (h) => {
       let [sum, x, top] = [0, 0, -Infinity];
       for (let d = -0.007; d <= 0.007; d += 0.0005) top = Math.max(top, head.front(middle + d, h));
