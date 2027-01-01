@@ -1149,7 +1149,7 @@ def curtain(gr, seed, line, count, k, reach=(0.62, 1.0), wide=0.017, clumps=26, 
         P = P + np.stack([side[:, None] * np.sin(q), 0 * q, 0.9 * np.cos(q)], -1) * (swing * smoothstep(0.335, 0.250, P[..., 1]))[..., None]
     P = push_out(P, gr.f, gr.fs, (0.0012 + (0.0030 + 0.0030 * rng.random((m, 1))) * smoothstep(0.0, 0.015, s) * (smoothstep(0.345, 0.315, P[..., 1]) if swing or bangs else 1)))
     wd, tile = soften_edge(gr, i, rng, card_width(k, rng.uniform(*wid, m), tip=0.35), pick_tiles(rng, m, MIXED), reach=0.021)
-    return dict(P=resample(smooth_path(P, 4), k), width=wd, tile=tile, root=i, roll=0.25)
+    return dict(falls=True, P=resample(smooth_path(P, 4), k), width=wd, tile=tile, root=i, roll=0.25)
 
 
 # Where hair that parts on the shoulder hangs, metres by height: height, then the edge towards the shoulder and the far
@@ -1805,7 +1805,8 @@ def write_style(gr, sid, label, layers, kind="groom"):
         for l in layers:
             r = l["P"][:, 0]
             far, at = out_of.query(r, workers=8)
-            keep = (rng.random(len(r)) < smoothstep(0.003, 0.010 if sid == "buzz" else 0.017, dd[at])) | (far > 0.004)
+            # (of long hair nearly all stay: they are what frames the face)
+            keep = (rng.random(len(r)) < smoothstep(*((0.001, 0.008) if sid in LONG else (0.003, 0.010) if sid == "buzz" else (0.003, 0.017)), dd[at])) | (far > 0.004)
             # and none of the short, airy ones that used to veil a bare edge: over the fine hairs they are twigs
             L = np.linalg.norm(np.diff(l["P"], axis=1), axis=-1).sum(1)
             off, by = out_of.query(l["P"].reshape(-1, 3), workers=8)
@@ -1818,6 +1819,8 @@ def write_style(gr, sid, label, layers, kind="groom"):
             l["width"][:, 0] = np.minimum(l["width"][:, 0], l["width"][:, 1] * lerp(0.36, 0.72, soft))
             if sid != "buzz":
                 keep &= ~((l["tile"] >= 5) & (L < 0.028) & (dd[at] < 0.024) & (far < 0.004)) & ~(over & (L < 0.030))
+            if l.get("falls"):  # locks that are meant to fall over it
+                keep[:] = True
             for key in ("P", "width", "tile", "root", "vi"):
                 if key in l and not np.isscalar(l[key]):
                     l[key] = l[key][keep]

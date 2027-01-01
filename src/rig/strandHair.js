@@ -170,7 +170,7 @@ const VERT = /* glsl */ `
     base *= mix(mix(0.74, 1.05, edge), 1.12, smoothstep(0.0, 0.75, v));
     base = mix(base, base * vec3(1.14, 1.0, 0.86), (q.y - 0.5) * 0.7);
     // So near the skin they take its warm light
-    base *= mix(vec3(1.0), mix(vec3(1.12, 1.0, 0.86), vec3(0.98, 1.0, 1.04), smoothstep(0.02, 0.16, dot(base, vec3(0.30, 0.59, 0.11)))), uRim);
+    base *= mix(vec3(1.0), mix(vec3(1.06, 1.0, 0.92), vec3(0.98, 1.0, 1.04), smoothstep(0.02, 0.16, dot(base, vec3(0.30, 0.59, 0.11)))), uRim);
     float turned = smoothstep(tone * 0.80, tone * 0.80 + 0.12, uGray);
     turned = mix(uGray * sqrt(uGray), turned, mix(0.70 * apart, 0.9, uRim)) * smoothstep(0.0, 0.05, uGray);
     base = mix(base, vec3(0.40, 0.395, 0.385) * mix(0.72, 1.20, q.x), turned * 0.96);
@@ -274,7 +274,9 @@ export function createStrands(g, shared, own, { beard, buzz, single, hairs, rim,
   const geom = new THREE.InstancedBufferGeometry();
   const pos = [], index = [];
   for (let j = 0; j < steps; j++) {
-    pos.push(j / (steps - 1), -1, 0, j / (steps - 1), 1, 0);
+    // Long hair bends most where it leaves the head: shorter steps there
+    const at = (j / (steps - 1)) ** (k > 11 && k <= 20 ? 1.5 : 1);
+    pos.push(at, -1, 0, at, 1, 0);
     if (j) index.push(2 * j - 2, 2 * j - 1, 2 * j, 2 * j - 1, 2 * j + 1, 2 * j);
   }
   geom.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
