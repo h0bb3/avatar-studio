@@ -210,13 +210,13 @@ def scalp_samples(head, rng, count=260000, hairline=_HL, out=0.0):
     return p[ok], n[ok], vi[ok], ins[ok], area.sum()
 
 
-def poisson(p, n_want, rng, weight=None):
-    """Even random subset: random order, rejecting neighbours nearer than an adaptive radius."""
+def poisson(p, n_want, rng, weight=None, area=0.052):
+    """Even random subset: random order, rejecting neighbours nearer than an adaptive radius (area: of the skin, m2)."""
     tree = cKDTree(p)
     order = rng.permutation(len(p))
     if weight is not None:
         order = order[rng.random(len(p))[order] < weight[order]]
-    r = np.sqrt(0.052 / n_want) * 0.86
+    r = np.sqrt(area / n_want) * 0.86
     for _ in range(14):
         alive = np.ones(len(p), bool)
         out = []
@@ -530,6 +530,33 @@ def soften_edge(gr, i, rng, width, tile, reach=0.021):
 RIM = dict(dense=1.7e6, far=0.024, long=(0.005, 0.018), burn=(0.004, 0.010), nape=(0.004, 0.011), thick=(0.024, 0.072), up=0.0, stray=0.17, bent=42, tuft=0.38, wander=1.0, down=(0.0025, 0.0070), curl=None)
 
 
+def walk(gr, p, n, L, comb, turn, bend, rise, steps=12):
+    """Single hairs from their roots: along the combing, each turned and bent its own way, and lifted off the skin."""
+    m = len(p)
+    ds = (L / steps)[:, None]
+    g = n
+    t = comb(p, np.zeros(m))
+    t = unit(t - g * (t * g).sum(-1, keepdims=True))
+    t = unit(t * np.cos(turn)[:, None] + np.cross(g, t) * np.sin(turn)[:, None])
+    path, s = [p + n * 0.0001], np.zeros(m)
+    for j in range(steps):
+        want = comb(path[-1], np.full(m, (j + 1) / steps))
+        a = (bend * L / steps)[:, None]
+        t = unit(t + np.cross(g, t) * a + 0.05 * unit(want))
+        x = path[-1] + t * ds
+        s = s + L / steps
+        g = gr.f.grad(x)
+        x = x + g * (0.0002 + rise * (1 - np.exp(-s / 0.007)) - gr.f.val(x))[:, None]
+        t = unit(x - path[-1])
+        path.append(x)
+    return np.stack(path, 1)
+
+
+def skin_each(p, r=0.004):
+    """Square metres of skin that each of the evenly strewn points stands for."""
+    return np.pi * r**2 / cKDTree(p).query_ball_point(p, r, workers=8, return_length=True)
+
+
 def rim_hairs(gr, seed, comb, **own):
     """The hairs of the hairline, each on its own: from down on the forehead to full hair 17 mm in.
 
@@ -542,14 +569,13 @@ def rim_hairs(gr, seed, comb, **own):
     p, n, vi, d = gr.rim
     # The line itself wanders, by a millimetre or two over one to three centimetres
     e = d + o["wander"] * lerp(1, 1.6, smoothstep(0.0, -0.02, p[:, 2])) * (0.0022 * noise3(p, 40, seed)[:, 0] + 0.0013 * noise3(p, 110, seed + 1)[:, 1])
+    e = e + 0.0022 * noise3(p, 18, seed + 9)[:, 2]  # and over the whole forehead: an even arc is a wig's
     dens = np.interp(e, [-0.0075, -0.0045, -0.002, 0.001, 0.005, 0.009, 0.7 * o["far"], o["far"]], [0, 0.05, 0.22, 0.54, 0.92, 1, 0.9, 0.2]) * (e < o["far"])
     # Thicker here and thinner there
-    dens = dens * (1 + 0.7 * o["wander"] * noise3(p, 130, seed + 6)[:, 0] * smoothstep(0.012, 0.004, e)).clip(0.25, 1.6)
+    dens = dens * (1 + 0.7 * o["wander"] * noise3(p, 130, seed + 6)[:, 0] * smoothstep(0.012, 0.004, e) * smoothstep(-0.005, 0.003, e)).clip(0.25, 1.6)
     # A sideburn is so narrow that these hairs are all it has
     dens = dens * lerp(1, 1.7, in_front_of_ear(p) * smoothstep(-0.001, 0.004, e))
-    q = p[::10]
-    near = cKDTree(q).query_ball_point(q, 0.004, workers=8, return_length=True)
-    area = np.pi * 0.004**2 / near          # of skin per sample of q
+    area = skin_each(p[::10])
     # Hair grows in groups of one to three out of the same pore, at the very edge one by one
     many = smoothstep(-0.002, 0.008, e)
     # Among them down: short, fine and pale, and it lies every way. There is most of it where the others end
@@ -569,26 +595,9 @@ def rim_hairs(gr, seed, comb, **own):
     # Neighbours lean and bend alike. Only the finest, out on the skin, go their own way
     turn = 0.30 * noise3(p, 45, seed + 2)[:, 0] + rng.normal(0, 1, m) * lerp(0.40, o["stray"], smoothstep(-0.004, 0.005, e)) * (1 + 0.5 * burn)
     bend = 26 * noise3(p, 38, seed + 3)[:, 1] + rng.normal(0, o["bent"], m)
-    turn, bend = turn + fuzz * rng.normal(0, 0.8, m), bend + fuzz * rng.normal(0, 150, m)
+    turn, bend = turn + fuzz * rng.normal(0, 0.55, m), bend + fuzz * rng.normal(0, 150, m)
     rise = lerp(0.0004, 0.0024, smoothstep(-0.002, 0.009, e)) * rng.uniform(0.3, 1.3, m) + o["up"] * L
-    steps = 12
-    ds = (L / steps)[:, None]
-    g = n
-    t = comb(p, np.zeros(m))
-    t = unit(t - g * (t * g).sum(-1, keepdims=True))
-    t = unit(t * np.cos(turn)[:, None] + np.cross(g, t) * np.sin(turn)[:, None])
-    path, s = [p + n * 0.0001], np.zeros(m)
-    for j in range(steps):
-        want = comb(path[-1], np.full(m, (j + 1) / steps))
-        a = (bend * L / steps)[:, None]
-        t = unit(t + np.cross(g, t) * a + 0.05 * unit(want))
-        x = path[-1] + t * ds
-        s = s + L / steps
-        g = gr.f.grad(x)
-        x = x + g * (0.0002 + rise * (1 - np.exp(-s / 0.007)) - gr.f.val(x))[:, None]
-        t = unit(x - path[-1])
-        path.append(x)
-    P, k = np.stack(path, 1), 4
+    P, k = walk(gr, p, n, L, comb, turn, bend, rise), 4
     # Some draw together in small tufts, more in one place than in the next: a comb leaves them all apart
     tuft = rng.choice(m, m // 16, replace=False)
     _, own = cKDTree(p[tuft]).query(p, workers=8)
@@ -679,9 +688,11 @@ def style_buzz(gr):
     w = card_width(3, rng.uniform(0.0034, 0.0056, len(i)) * lerp(0.45, 1, smoothstep(0.001, 0.012, gr.ins[i])), root=1, tip=1)
     # A whole tuft by itself on the skin is a crumb: the tufts begin behind the hairline, and single hairs lead up to them
     far = rng.random(len(i)) < smoothstep(0.003, 0.011, gr.ins[i])
-    tufts = dict(P=resample(P, 3)[far], width=w[far], tile=np.full(far.sum(), 7), root=i[far], roll=0.15)
+    P = resample(P, 3)
+    P[:, 1] = lerp(P[:, 1], (P[:, 0] + P[:, 2]) / 2, 0.6)  # clipped hair is too short to bend much
+    tufts = dict(P=P[far], width=w[far], tile=np.full(far.sum(), 7), root=i[far], roll=0.15)
     return [tufts, rim_hairs(gr, 13, lambda q, u: unit(np.cross(gr.fs.grad(q), q - WHORL) * 0.5 + q - WHORL) + noise3(q, 60, 5) * 0.25,
-                             long=(0.0025, 0.0062), burn=(0.0025, 0.0055), nape=(0.0025, 0.0055), thick=(0.024, 0.066), dense=2.1e6, far=0.026, up=0.45, stray=0.20, bent=70, tuft=0.0, wander=0.45, down=(0.0015, 0.0040))]
+                             long=(0.0025, 0.0062), burn=(0.0025, 0.0055), nape=(0.0025, 0.0055), thick=(0.022, 0.058), dense=2.3e6, far=0.026, up=0.45, stray=0.20, bent=40, tuft=0.0, wander=0.45, down=(0.0015, 0.0040))]
 
 
 # ---------------------------------------------------------------------------
@@ -799,6 +810,33 @@ def style_stubble(gr, count=17000, length=0.0034):
     return [dict(P=P, width=np.full((m, 3), 0.0003), tile=np.full(m, 7), vi=g.vi[i], root=i, roll=0.5)]
 
 
+def beard_way(q, tache):
+    """Which way a beard grows: down, forward under the jaw, and to the sides above the lip."""
+    sx, ax = np.sign(q[:, 0]), np.abs(q[:, 0])
+    under = smoothstep(0.205, 0.19, q[:, 1])[:, None]
+    d = lerp(v3(0.10 * sx, -1.0, 0.15 + 0.0 * ax), v3(-0.15 * sx, -0.45, 1.0), under * 0.6)
+    must = v3(sx * lerp(0.25, 1.0, smoothstep(0.001, 0.010, ax)), -0.75 + 0.0 * ax, 0.10)
+    return unit(np.where(tache[:, None], must, d))
+
+
+def beard_rim(gr, g, tache, seed, length):
+    """The edge of a beard, each hair on its own as in `rim_hairs`. Its locks begin where these stand close: a lock that
+    starts out on the cheek is a tuft of grass."""
+    rng = np.random.default_rng(seed)
+    d = g.ins / 0.014 * (1 + 0.5 * noise3(g.p, 120, seed)[:, 0]) + 0.10 * noise3(g.p, 45, seed + 1)[:, 1]
+    dens = np.interp(d, [0.02, 0.15, 0.40, 0.65, 0.90, 1.05], [0.03, 0.22, 0.75, 1, 0.55, 0.12])
+    dens = np.where(tache > 0.3, np.maximum(dens, 0.7 * smoothstep(0.1, 0.5, d)), dens)  # a moustache is so low that it is all edge
+    each = skin_each(g.p[::10]) * dens[::10]
+    i = poisson(g.p, int(each.sum() * 0.95e6), rng, weight=dens, area=each.sum())
+    p, n, vi, e, tm, m = g.p[i], g.n[i], g.vi[i], d[i].clip(0, 1), tache[i] > 0.3, len(i)
+    L = length * lerp(0.35, 1.0, smoothstep(0.05, 0.8, e)) * rng.uniform(0.5, 1.2, m)
+    thick = lerp(0.030, 0.072, smoothstep(0.0, 0.7, e)) * rng.uniform(0.75, 1.25, m) * 1e-3
+    P = walk(gr, p, n, L, lambda q, u: beard_way(q, tm), 0.35 * noise3(p, 60, seed + 2)[:, 0] + rng.normal(0, 0.28, m),
+             rng.normal(0, 60, m), rng.uniform(0.0004, 0.0016, m) + 0.18 * L)
+    P, whole, _ = trim_at_lips(P, g.mouths, vi)
+    return dict(P=resample(P, 4, 1.0)[whole], width=np.repeat(thick[whole, None], 4, 1), tile=np.full(whole.sum(), 7), vi=vi[whole], root=i[whole], roll=0.0, rim=True)
+
+
 def style_beard(gr, kind, layers, length, chin_length, curl, rise):
     g, tache, share = beard_skin(gr, kind)
     if kind != "full":
@@ -808,6 +846,7 @@ def style_beard(gr, kind, layers, length, chin_length, curl, rise):
         count = int(count * share)
         rng = np.random.default_rng(seed)
         i = beard_roots(g, count, rng)
+        i = i[(rng.random(len(i)) < smoothstep(0.35, 0.85, g.ins[i] / 0.014)) | (tache[i] > 0.5)]
         q0, m = g.p[i], len(i)
         x, tm = np.abs(q0[:, 0]), tache[i] > 0.3
         chin = smoothstep(0.045, 0.015, x) * smoothstep(0.236, 0.215, q0[:, 1])
@@ -817,15 +856,8 @@ def style_beard(gr, kind, layers, length, chin_length, curl, rise):
         phase = rng.uniform(0, 6.28, m)
 
         def comb(q, u):
-            sx = np.sign(q[:, 0])
-            ax = np.abs(q[:, 0])
-            cheek = v3(0.10 * sx, -1.0, 0.15 + 0.0 * ax)
-            under = smoothstep(0.205, 0.19, q[:, 1])[:, None]
-            d = lerp(cheek, v3(-0.15 * sx, -0.45, 1.0), under * 0.6)
-            must = v3(sx * lerp(0.25, 1.0, smoothstep(0.001, 0.010, ax)), -0.75 + 0.0 * ax, 0.10)
-            d = np.where(tm[:, None], must, d)
             wave = np.sin(phase + u * 7.0)[:, None] * bend
-            return unit(d) + wave + noise3(q, 45, seed) * 0.30
+            return beard_way(q, tm) + wave + noise3(q, 45, seed) * 0.30
 
         P = grow(gr.f, gr.fs, q0, g.n[i], L, comb, rise * lerp(0.6, 1.2, chin) * np.where(tm, 0.6, 1), 0.007, rng.uniform(*lay, m),
                  rng.uniform(0.22, 0.55, m), stiff=0.12, hug=0.15)
@@ -835,7 +867,7 @@ def style_beard(gr, kind, layers, length, chin_length, curl, rise):
         width = np.minimum(rng.uniform(*wid, m) * lerp(0.35, 1, g.ins[i] / 0.014), 2 * (room[whole] - 0.0008))
         width = card_width(k, width, root=0.7, tip=0.7)
         out.append(dict(P=resample(P, k), width=width, tile=pick_tiles(rng, m, probs), vi=g.vi[i], root=i, roll=0.5))
-    return out
+    return [*out, beard_rim(gr, g, tache, 46, 0.8 * length)]
 
 
 def trim_at_lips(P, mouths, vi, gap=0.0026):
@@ -1058,6 +1090,8 @@ def style_sidePart(gr):
             down = smoothstep(0.375, 0.33, q[:, 1])
             fr = smoothstep(0.05, 0.10, q[:, 2])
             d = v3(side0 * (1.0 - 0.55 * down), -0.15 - 1.5 * down - 1.3 * back, -0.42 - 0.30 * fr * (side0 < 0) - 0.25 * down)
+            # At the mouth of the parting neither side has them: they go back
+            d = d + (1 - side0**2)[:, None] * np.array([0.0, 0.55, -0.55])
             return sideburn(q, unit(d)) + noise3(q, 15, 54) * 0.10
 
         def comb(q, u):
@@ -1136,7 +1170,7 @@ def curtain(gr, seed, line, count, k, reach=(0.62, 1.0), wide=0.017, clumps=26, 
     ahead = P[np.arange(m), at, 2] - 0.8 * np.abs(P[np.arange(m), at, 0])
     ok = np.ones(m, bool)
     for sd in (-1, 1):
-        ok &= (side != sd) | (ahead < np.quantile(ahead[side == sd], 0.86 if bangs else 1.0))
+        ok &= (side != sd) | (ahead < np.quantile(ahead[side == sd], 0.55 if bangs else 1.0))
     return dict(falls=True, P=resample_bent(P, k)[ok], width=wd[ok], tile=tile[ok], root=i[ok], roll=0.25)
 
 
@@ -1768,6 +1802,8 @@ def write_rim(gr, sid, l, P, W):
     # In the shade of the style and of each other, or they end in a pale band before the darker hair behind them
     over = bake_visibility(P, W * 0.62, gr.sdf, at=p)
     vis = over * bake_visibility(p, l["width"], gr.sdf, at=p)
+    if sid in BEARDS:
+        vis = vis / (1 + 0.5 * vis)
     # Under long hair, behind the ears and at the nape, nobody sees them
     seen = over.max((1, 2)) > 0.08
     print(f"{sid:14s} rim {1 - seen.mean():.0%} under the hair")
@@ -1788,7 +1824,7 @@ def write_style(gr, sid, label, layers, kind="groom"):
     rng = np.random.default_rng(5)
     rim = next((l for l in layers if l.get("rim")), None)
     layers = [l for l in layers if not l.get("rim")]
-    if rim:
+    if rim and kind == "groom":
         # The locks begin where the hairs of the hairline stand close
         sk, _, _, dd = (gr.round if sid in LONG else gr).rim
         out_of = cKDTree(sk)
@@ -1809,6 +1845,9 @@ def write_style(gr, sid, label, layers, kind="groom"):
             if not l.get("falls"):
                 l["width"][:, 0] = np.minimum(l["width"][:, 0], l["width"][:, 1] * lerp(0.36, 0.72, soft))
             if sid != "buzz":
+                # Hair combed to the side or back does not hang over the forehead
+                if sid in ("sidePart", "sweptBack"):
+                    keep &= ~((inner < 0.004) & (l["P"][..., 2] > 0.06)).any(1)
                 keep &= ~((l["tile"] >= 5) & (L < 0.028) & (dd[at] < 0.024) & (far < 0.004)) & ~(over & (L < 0.030))
             if l.get("falls"):  # locks that are meant to fall over it
                 keep[:] = True
