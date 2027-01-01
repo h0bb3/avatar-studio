@@ -46,6 +46,12 @@ def move_lips(raw, steps):
     return raw + np.array(d['vectors']['lipFullness']) / lips['step'] * (b - a) + np.array(lips['bend']) * (b * b - a * a)
 
 
+def at_age(raw, steps):
+    """As `addSliders` in src/rig/sliders.js does the age."""
+    d = json.loads((ASSETS / 'semantic_sliders.json').read_text()); change = steps * np.array(d['vectors']['age']) + steps ** 2 * np.array(d['age']['bend'])
+    return move_lips(raw + np.r_[change, np.array(d['lips']['keep']) @ change], steps * d['age']['lips'])
+
+
 def in_front(p, skin, verts):
     """How far each point lies in front of the skin, seen from straight ahead; -1 beside it."""
     a, b, c = (p[skin[:, k]] for k in range(3))
@@ -73,12 +79,15 @@ def main():
     faces = {m[1]: {k: float(v) for k, v in re.findall(r'(\w+): ([\d.]+)', m[2])}
              for m in re.finditer(r"id: '(\w+)',\s*label: '[^']*',\s*expressions: \{([^}]*)\}", source)}
     rng = np.random.default_rng(3)
-    # Random heads differ in the learned modes and keep their mouth, as in the rig; the last modes are the lips' own
+    # Random heads differ in the learned modes and keep their mouth, as in the rig (`gnmModel.js`); the last modes are the lips' own
     learned = json.loads((ASSETS / 'semantic_sliders.json').read_text())['lips'].get('modes', [len(modes)])[0]
     keep = np.array(json.loads((ASSETS / 'semantic_sliders.json').read_text())['lips']['keep'])
-    raws = [np.zeros(len(modes))] + [np.r_[r, keep @ r] for r in rng.normal(0, .9, (HEADS, learned))]
+    d = json.loads((ASSETS / 'semantic_sliders.json').read_text()); draws = rng.normal(0, .9, (HEADS, learned))
+    draws -= np.outer(draws @ d['age']['reads'], d['vectors']['age'])                                # and their age
+    raws = [np.zeros(len(modes))] + [np.r_[r, keep @ r] for r in draws]
     heads = [mean + (r @ modes).reshape(-1, 3) for r in raws]
     heads += [mean + (move_lips(r, v) @ modes).reshape(-1, 3) for r in raws[:HEADS // 2] for v in (-2, 2)]     # the slider's ends
+    heads += [mean + (at_age(r, v) @ modes).reshape(-1, 3) for r in raws[:HEADS // 4] for v in (-1, 1)]       # the youngest and the oldest
     parts = {n: np.unique(ids(n)) for n in ('upper_teeth', 'lower_teeth', 'tongue')}
     def one(weights):
         worst = []

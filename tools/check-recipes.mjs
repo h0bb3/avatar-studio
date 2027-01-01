@@ -111,8 +111,16 @@ export async function checkRecipes(page, { assertCheck, snap, outDir }) {
   await upload('old.json');
   await toast('Loaded "Old"');
   const old = JSON.parse(await recipe());
-  assertCheck('recipe_of_version_1_loads', old.version === 2 && old.identity.gender === -0.6 && old.identityDetail?.length === 68 && old.identityDetail[67] === 0,
+  assertCheck('recipe_of_version_1_loads', old.version === 3 && old.identity.gender === -0.6 && old.identityDetail?.length === 68 && old.identityDetail[67] === 0,
     { version: old.version, gender: old.identity.gender, detail: old.identityDetail?.length });
+
+  // One of version 2 with a fitted face: what its age slider did to the shape is in the detail now
+  fs.writeFileSync(path.join(dir, 'aged.json'), JSON.stringify({ format: good.format, version: 2, name: 'Aged', identity: { age: -0.5 }, identityDetail: Array(68).fill(0) }));
+  await upload('aged.json');
+  await toast('Loaded "Aged"');
+  const aged = JSON.parse(await recipe());
+  const moved = Math.hypot(...(aged.identityDetail ?? [0]));
+  assertCheck('recipe_of_version_2_keeps_a_fitted_face', aged.version === 3 && !aged.identity.age && moved > 1.5 && moved < 2, { age: aged.identity.age, moved: Number(moved.toFixed(2)) });
 
   // A file without a name takes that of the file, which may be too long for one
   const { name: _, ...unnamed } = good;

@@ -231,7 +231,7 @@ def build_semantic_sliders(
     add_disp(d, w, brows, np.array([0.0, -0.002, 0.002]), 1.8)
     add_disp(d, w, neck_mask, np.stack([sgn_x[neck_mask] * 0.006, np.zeros(neck_mask.sum()), np.full(neck_mask.sum(), 0.005)], 1), 1.5)
     add_disp(d, w, chin, np.array([0.0, -0.002, -0.002]), 1.5)
-    specs.append(("age", "Age (Shape)", "Identity", -1.0, 1.0, 0.0, "Younger", "Older", d, w, 0.06, 4.0, 5.5, hockey | jaw_mask | neck_mask))
+    specs.append(("age", "Age", "Identity", -1.0, 1.0, 0.0, "Younger", "Older", d, w, 0.06, 4.0, 5.5, hockey | jaw_mask | neck_mask))
 
     # 3. Face Fullness (lean .. full)
     d, w = make_field()

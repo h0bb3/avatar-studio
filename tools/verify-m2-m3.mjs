@@ -112,7 +112,7 @@ async function run() {
   function deformCanonical(sliders, detail = null) {
     const out = new Float32Array(averagePos);
     const raw = Float64Array.from({ length: idK }, (_, k) => detail?.[k] || 0);
-    addSliders(raw, sliders, { sliderDefs: sliderData.sliders, sliderVectors: sliderData.vectors, lips: sliderData.lips });
+    addSliders(raw, sliders, { sliderDefs: sliderData.sliders, sliderVectors: sliderData.vectors, lips: sliderData.lips, age: sliderData.age });
     for (let k = 0; k < idK; k++) {
       const w = (raw[k] * idScales[k]) / 32767;
       if (Math.abs(w) < 1e-8) continue;
