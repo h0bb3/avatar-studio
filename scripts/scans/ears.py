@@ -82,6 +82,7 @@ class Ears:
         """The average head with well-made ears where its own were, as large as they were. On photos of ears the outline of the
         registered ones lies within a millimetre of the skin's, all the way round; only what is inside it is wrong."""
         T = self.T; way = head - T; self.smooth([way]); X = self.formed() + way
+        near = np.flatnonzero(self.far < UNTOUCHED); X[near] = (X[near] + X[self.mirror[near]] * [-1, 1, 1]) / 2        # the template's two sides differ by half a millimetre
         left = np.flatnonzero(self.ear & (T[:, 0] > 0)); q = np.c_[-T[left, 2], T[left, 1]]; q = q - q.mean(0); turn = np.arctan2(q[:, 1], q[:, 0])
         r = np.hypot(*q.T); near = np.abs((turn[:, None] - turn + np.pi) % (2 * np.pi) - np.pi) < RIM[0]
         rim = left[(r > np.where(near, r, 0).max(1) - RIM[1]) & (self.free[left] > RIM[2])]           # the outermost points, seen from the side
@@ -141,7 +142,7 @@ class Ears:
         w = np.array([(12 - i - j, i, j) for i in range(13) for j in range(13 - i)]) / 12
         S, N = (np.einsum('wk,fkd->wfd', w, a[G]).reshape(-1, 3) for a in (V, n)); N /= np.linalg.norm(N, axis=1, keepdims=True); tree = cKDTree(S)
 
-        def nearest(X, way, alike, within=9):
+        def nearest(X, way, alike):
             """the nearest point of that surface that faces the same way"""
             d, i = tree.query(X, k=40); d = np.where((N[i] * way[:, None]).sum(2) > alike, d, 9); j = d.argmin(1)
             return S[i[np.arange(len(X)), j]], d.min(1)
@@ -151,7 +152,8 @@ class Ears:
         for k in range(60):
             Q, d = nearest(s * (T[left] - c) @ R.T + c + t, own[left] @ R.T, .3); g = d < max(.02 * .92 ** k, .004)
             a, b = T[left][g], Q[g]; U, D, W = np.linalg.svd((a - a.mean(0)).T @ (b - b.mean(0)))
-            R = W.T @ np.diag([1, 1, np.sign(np.linalg.det(W.T @ U.T))]) @ U.T; s = D.sum() / ((a - a.mean(0)) ** 2).sum(); t = b.mean(0) - c - s * (a.mean(0) - c) @ R.T
+            same = np.array([1, 1, np.sign(np.linalg.det(W.T @ U.T))])
+            R = W.T @ np.diag(same) @ U.T; s = (D * same).sum() / ((a - a.mean(0)) ** 2).sum(); t = b.mean(0) - c - s * (a.mean(0) - c) @ R.T
         S, N = ((S - c - t) @ R) / s + c, N @ R; tree = cKDTree(S)
         # Then point by point, softer and softer, held where the head begins
         use = np.flatnonzero((self.far < .012) & (T[:, 0] > 0))

@@ -159,7 +159,7 @@ export function createSkinMaterial(textures = {}, opts = {}) {
     envMapIntensity: 0.66,
   });
 
-  material.customProgramCacheKey = () => 'avatar-studio-skin-v30';
+  material.customProgramCacheKey = () => 'avatar-studio-skin-v31';
   // By default the far sides cast the shadow, and light leaked in where the nose rests on the lip
   material.shadowSide = THREE.FrontSide;
   material.defines = { ...material.defines, SHADOW_LEANS: '' }; // see softboxShadow in scene.js
@@ -224,11 +224,11 @@ export function createSkinMaterial(textures = {}, opts = {}) {
         #define GRAIN_WIDE 0.072
         #define GRAIN_TEXELS 1024.0
         #define GRAIN_SLOPE ${GRAIN_SLOPE.toFixed(1)}
-        // The skin of an ear: thin and stretched over gristle, with pores half as wide and a third as deep as a cheek's.
+        // The skin of an ear: thin and stretched over gristle, with pores half as wide and half as deep as a cheek's.
         // On 39 ears of 20 people, in the scanner's even light, red is 1.20 times as strong against green as on the hairless
         // skin in front of them, whatever their tone, and green about as strong. The learned map has 1.08 and 0.78
         #define EAR_FINER 1.9
-        #define EAR_DEEP vec4(vec3(0.62), 0.35)
+        #define EAR_DEEP 0.5
         #define EAR_TINT vec3(1.24, 1.11, 1.09)
         #define EAR_ROUGH 0.55
         #define EAR_GLOW vec3(0.78, 0.21, 0.09)
@@ -421,13 +421,14 @@ export function createSkinMaterial(textures = {}, opts = {}) {
           return 1.0 - smoothstep(0.20, 0.42, sqrt(max(half_ - sqrt(max(half_ * half_ - (A * C - B * B) / whole, 0.0)), 0.0)));
           #endif
         }
-        // (finer: so many times smaller than on the face)
-        vec4 grainAt(float finer) {
-          float here = (1.0 - 0.5 * texture2D(uSkinMasks, vSkinUv).r)
+        // (finer: so many times smaller than on the face. What the lips take away and the steps to the next pixels are read
+        // outside every branch, as derivatives must be)
+        vec4 grainAt(float finer, float lip, vec3 stepX, vec3 stepY) {
+          float here = (1.0 - 0.5 * lip)
             * (1.0 - max(vLid.x, vLid.y)) * (1.0 - smoothstep(0.12, 0.78, vMouthSock));
           vec3 from = fract(uSkinSeed * vec3(0.37, 0.73, 0.19)) * GRAIN_WIDE;
           float wide = GRAIN_WIDE / finer;
-          vec3 at = (vGrain + from) / wide, ax = dFdx(vGrain) / wide, ay = dFdy(vGrain) / wide;
+          vec3 at = (vGrain + from) / wide, ax = stepX / wide, ay = stepY / wide;
           if (here < 0.004) return vec4(0.0);     // the wet edge of the lids and the inside of the mouth
           vec3 way = normalize(vGrainWay);
           vec4 g = vec4(0.0);
@@ -609,8 +610,9 @@ export function createSkinMaterial(textures = {}, opts = {}) {
         }
 
         // Pores are darker than the skin between them, and more red
-        skinGrain = vEar.x < 1.0 ? grainAt(1.0) * sqrt(1.0 - vEar.x) : vec4(0.0);
-        if (vEar.x > 0.0) skinGrain += grainAt(EAR_FINER) * EAR_DEEP * sqrt(vEar.x);
+        vec3 grainX = dFdx(vGrain), grainY = dFdy(vGrain);
+        skinGrain = vEar.x < 1.0 ? grainAt(1.0, sMask.r, grainX, grainY) * sqrt(1.0 - vEar.x) : vec4(0.0);
+        if (vEar.x > 0.0) skinGrain += grainAt(EAR_FINER, sMask.r, grainX, grainY) * EAR_DEEP * sqrt(vEar.x);
         skinGrain *= 1.0 - 0.9 * loose;
         // (the skin of the lids is thin and finer: there they are blotches)
         baseCol *= exp(vec3(0.77, 1.07, 1.37) * skinGrain.w * (1.0 - 0.6 * vLidSkin.z));
@@ -625,7 +627,6 @@ export function createSkinMaterial(textures = {}, opts = {}) {
           baseCol *= exp(vec3(-0.10, -0.15, -0.17) * lidLine.x);
         }
         crepe = vec3(0.0);
-        vec3 grainX = dFdx(vGrain), grainY = dFdy(vGrain);
         baseCol *= exp(50.0 * uGrooveDeep.y * min(groove(vGrain), 0.0));      // the learned skin holds the shade of an ordinary one
         float fine = smoothstep(0.30, 1.0, vLidSkin.z) * (1.0 - smoothstep(0.0435, 0.0475, abs(vSkinRestPos.x))) * (1.0 - max(vLid.x, vLid.y)) * (1.0 - smoothstep(0.07, 0.20, 1000.0 * max(length(grainX), length(grainY))));
         if (fine > 0.004) {
@@ -943,7 +944,7 @@ export function createSkinMaterial(textures = {}, opts = {}) {
           'getDirectionalLightInfo( directionalLight, directLight );',
           `getDirectionalLightInfo( directionalLight, directLight );
           #if UNROLLED_LOOP_INDEX > 0
-            if ( vEar.x > 0.0 ) directLight.color *= mix( 1.0, smoothstep( - 0.1, 0.6, dot( normalize( vEarOpen ), inverseTransformDirection( directLight.direction, viewMatrix ) ) ), vEar.x );
+            directLight.color *= mix( 1.0, smoothstep( - 0.1, 0.6, dot( vEarOpen, inverseTransformDirection( directLight.direction, viewMatrix ) ) / max( length( vEarOpen ), 0.01 ) ), vEar.x );
           #endif`
         )
       )
@@ -1044,12 +1045,12 @@ export function createSkinMaterial(textures = {}, opts = {}) {
               // The key light casts shadows: how much of the far side is lit, within the few millimetres light spreads
               if (i == 0 && lit > 0.0) {
                 vec4 far = vDirectionalShadowCoord[0] - directionalShadowMatrix[0] * vec4(n * 0.011, 0.0);
-                float turn = 6.2831853 * fract(52.9829189 * fract(dot(gl_FragCoord.xy, vec2(0.06711056, 0.00583715)))), open = 0.0;
+                float turn = 6.2831853 * fract(52.9829189 * fract(dot(gl_FragCoord.xy, vec2(0.06711056, 0.00583715)))), reached = 0.0;
                 for (int k = 0; k < 16; k++) {
                   float a = float(k) * 2.3999632 + turn;
-                  open += step(far.z - 0.0005, unpackRGBAToDepth(texture2D(directionalShadowMap[0], far.xy + 0.016 * sqrt((float(k) + 0.5) / 16.0) * vec2(cos(a), sin(a)))));
+                  reached += step(far.z - 0.0005, unpackRGBAToDepth(textureLod(directionalShadowMap[0], far.xy + 0.016 * sqrt((float(k) + 0.5) / 16.0) * vec2(cos(a), sin(a)), 0.0)));
                 }
-                lit *= open / 16.0;
+                lit *= reached / 16.0;
               }
               #endif
               if (i > 0) lit *= smoothstep(-0.15, 0.35, dot(lamp, aside));
