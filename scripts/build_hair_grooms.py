@@ -1165,13 +1165,17 @@ def curtain(gr, seed, line, count, k, reach=(0.62, 1.0), wide=0.017, clumps=26, 
         P = push_out(P, gr.f, gr.fs, 0.0010 + 0.0020 * smoothstep(0.01, 0.04, arclen(P)))
         P = lerp(smooth_path(P, 2), smooth_path(P, 30), wide_arc)
     P = push_out(P, gr.f, gr.fs, 0.0008)
-    # The foremost would hang alone before the others, with a wedge of bare skin behind it
-    at = np.abs(P[..., 1] - 0.335).argmin(1)
-    ahead = P[np.arange(m), at, 2] - 0.8 * np.abs(P[np.arange(m), at, 0])
+    # The foremost would hang alone before the others, with a wedge of bare skin behind it: the further forward, at any
+    # height along the temple, the fewer are kept. At one fixed depth they would end along a ruler
     ok = np.ones(m, bool)
-    for sd in (-1, 1):
-        if bangs:  # fewer and fewer, or they end along a ruler
-            ok &= (side != sd) | (rng.random(m) > smoothstep(*np.quantile(ahead[side == sd], (0.05, 0.60)), ahead))
+    if bangs:
+        P = smooth_path(P, 12)
+        luck = rng.random(m)
+        for y in (0.360, 0.335, 0.310, 0.290):
+            at = np.abs(P[..., 1] - y).argmin(1)
+            ahead = P[np.arange(m), at, 2] - 0.8 * np.abs(P[np.arange(m), at, 0])
+            for sd in (-1, 1):
+                ok &= (side != sd) | (luck > smoothstep(*np.quantile(ahead[side == sd], (0.10, 0.70)), ahead))
     return dict(falls=True, P=resample_bent(P, k)[ok], width=wd[ok], tile=tile[ok], root=i[ok], roll=0.25)
 
 

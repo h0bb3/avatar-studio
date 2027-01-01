@@ -142,11 +142,11 @@
    "kind": "groom",
    "label": "Soft Waves",
    "bin": "softWaves.bin",
-   "numCards": 5670,
+   "numCards": 5675,
    "pointsPerCard": 22,
-   "numTris": 238140,
-   "binBytes": 2137630,
-   "inHeadPct": 0.05,
+   "numTris": 238350,
+   "binBytes": 2139515,
+   "inHeadPct": 0.137,
    "author": "Avatar Studio",
    "license": "Apache-2.0",
    "source": "scripts/build_hair_grooms.py",
@@ -265,7 +265,7 @@
    "rim": "mustache-rim.bin"
   }
  ],
- "totalBytes": 18298237,
+ "totalBytes": 18300122,
  "cage": [
   12398,
   12358,
