@@ -96,9 +96,11 @@ export function createEyewear(gnmModel) {
   // The skin a frame can come near, with room for what identities do to it
   const region = (keep) => trianglesNear(data.basePos, triangles, keep);
   const parts = {
-    front: region((x, y, z) => z > 0.045 && y > 0.235 && y < 0.37 && Math.abs(x) < 0.075),
+    // without the edges of the lids, thousands of small triangles that no rim passes
+    front: region((x, y, z) => z > 0.045 && y > 0.235 && y < 0.37 && Math.abs(x) < 0.075
+      && eyes.every((e) => ((x - e.x) / 0.016) ** 2 + ((y - e.y) / 0.008) ** 2 > 1)),
     nose: region((x, y, z) => z > 0.085 && y > 0.275 && y < 0.335 && Math.abs(x) < 0.03),
-    sides: [1, -1].map((s) => region((x, y, z) => s * x > 0.045 && y > 0.235 && y < 0.34 && z > -0.045 && z < 0.11)),
+    sides: [1, -1].map((s) => region((x, y, z) => s * x > 0.045 && y > 0.235 && y < 0.35 && z > -0.06 && z < 0.11)),
     ears: [1, -1].map((s) => region((x, y, z) => s * x > 0.06 && y > 0.25 && y < 0.34 && z > -0.02 && z < 0.06)),
   };
   // and the skin around each eye, which its joint moves with
@@ -133,7 +135,7 @@ export function createEyewear(gnmModel) {
         const slope = Math.hypot((reach(p.x + e, p.y) - reach(p.x - e, p.y)) / (2 * e), (reach(p.x, p.y + e) - reach(p.x, p.y - e)) / (2 * e));
         return reach(p.x, p.y) + gap * Math.hypot(1, Number.isFinite(slope) ? slope : 0) - p.z;
       },
-      nose: (at) => trianglesNear(pos, parts.nose, (x, y, z) => Math.hypot(x - at.x, y - at.y, z - at.z) < 0.012),
+      nose: (at) => trianglesNear(pos, parts.nose, (x, y, z) => Math.hypot(x - at.x, y - at.y, z - at.z) < 0.0095),
       cast: (list, o, d) => castAt(pos, list, o.toArray(), d.toArray()),
       /** Half width of the head itself at a height and depth. The ear stands outside it. */
       side: (k, y, z) => {
@@ -145,12 +147,12 @@ export function createEyewear(gnmModel) {
       slot: (k, y, z) => {
         const s = k ? -1 : 1;
         const hits = sideways[k](y, z).map((h) => ({ x: h.at * s, out: h.out * s > 0 })).filter((h) => h.x > 0.04).sort((a, b) => a.x - b.x);
-        const first = hits.findIndex((h) => h.out);
-        const ear = hits.slice(first).find((h) => !h.out);
-        return ear ? ear.x - hits[first].x : Infinity;
+        const head = hits.findIndex((h) => h.out);
+        const ear = hits.find((h, i) => i > head && !h.out);
+        return head >= 0 && ear ? ear.x - hits[head].x : Infinity;
       },
-      /** The first skin below a point beside the head. */
-      floor: (k, x, y, z) => upwards[k](k ? -x : x, z).find((h) => h.at < y && h.out > 0)?.at ?? -Infinity,
+      /** The first skin below a point beside the head that something can rest on. The side of the head is too steep. */
+      floor: (k, x, y, z) => upwards[k](k ? -x : x, z).find((h) => h.at < y && h.out > 0.35)?.at ?? -Infinity,
     };
   }
 
@@ -206,9 +208,12 @@ export function createEyewear(gnmModel) {
       const h = 0.012 - head.cast(nearby, o, n.clone().negate());
       return Math.abs(h) < 0.008 ? h : 0;
     };
-    for (let round = 0; round < 4; round++) {
+    const turn = () => {
       v.copy(along).addScaledVector(n, -along.dot(n)).normalize();
       u.copy(v).cross(n);
+    };
+    turn();
+    for (let round = 0; round < 4; round++) {
       let [lift, across, up, count, aa, bb] = [0, 0, 0, 0, 0, 0];
       for (let i = -2; i <= 2; i++) {
         for (let j = -3; j <= 3; j++) {
@@ -224,6 +229,7 @@ export function createEyewear(gnmModel) {
       }
       c.addScaledVector(n, lift / count);
       n.addScaledVector(u, -across / aa).addScaledVector(v, -up / bb).normalize();
+      turn();
     }
     return { c, n, u, v, skinAt };
   }
@@ -269,7 +275,7 @@ export function createEyewear(gnmModel) {
     };
 
     // Room for the eyes, the brows and the cheeks. Beside a broad nose the bridge gets wider before the frame moves forward.
-    const back = (nasal) => [1, -1].flatMap((sign) => [-0.75, 0, 0.75].flatMap((k) => outline(sign, k * rim.wide, 48).map((p) => p.add(V(0, 0, -rim.deep * (k ? 0.75 : 1))))))
+    const back = (nasal) => [1, -1].flatMap((sign) => [-0.75, 0, 0.75].flatMap((k) => Array.from({ length: 64 }, (_, i) => around(sign, (i / 64) * 2 * Math.PI, k * rim.wide).add(V(0, 0, -rim.deep * (k ? 0.75 : 1))))))
       .filter((p) => Math.abs(p.x - middle) < 0.02 === nasal);
     const push = (nasal) => Math.max(...back(nasal).map((p) => head.push(p, CLEARANCE * (nasal ? 0.6 : 0.9))));
     z = Math.max(head.eyes[0].z, head.eyes[1].z) + CORNEA + VERTEX;
@@ -295,18 +301,20 @@ export function createEyewear(gnmModel) {
       const place = seat(sign, py, lean(V(middle + sign * 0.009, py, 0)).z - (slab ? 0.0055 : 0.0075));
       if (slab) {
         // It grows out of the back of the rim and ends on the skin
-        const rings = [0, 0.5, 0.88].map((size) => [size, 0]).concat(Array.from({ length: 9 }, (_, i) => [1, i / 8]));
-        add('pad', skinOver(rings.map(([size, way]) => Array.from({ length: 28 }, (_, i) => {
-          const t = (i / 28) * 2 * Math.PI;
+        const corners = Array.from({ length: 28 }, (_, i) => (i / 28) * 2 * Math.PI);
+        const foot = (t, size) => {
           const [a, b] = [size * PAD.wide * 0.9 * Math.cos(t), size * PAD.high * Math.sin(t)];
-          const foot = place.c.clone().addScaledVector(place.u, a).addScaledVector(place.v, b)
+          return place.c.clone().addScaledVector(place.u, a).addScaledVector(place.v, b)
             .addScaledVector(place.n, clamp(place.skinAt(a, b), -0.002, 0.002) + 0.00002 + (size === 1 ? 0.0002 : 0));
-          if (!way) return foot;
-          const on = rimAt(sign, -1, (py + 0.001 - y + Math.sin(t) * PAD.high * 1.5) / ry);
+        };
+        const walls = corners.map((t) => {
+          const from = foot(t, 1);
+          const on = rimAt(sign, -1, (py + 0.001 - y + Math.sin(t) * Math.min(PAD.high * 1.5, ry * 0.5)) / ry);
           on.x += Math.cos(t) * rim.wide * 0.7;
-          const reach = foot.distanceTo(on) * 0.45;
-          return new THREE.CubicBezierCurve3(foot, foot.clone().addScaledVector(place.n, reach), on.clone().add(V(0, 0, -reach)), on).getPoint(way);
-        }))));
+          const reach = from.distanceTo(on) * 0.45;
+          return bezier(from, from.clone().addScaledVector(place.n, reach), on.clone().add(V(0, 0, -reach)), on, 8);
+        });
+        add('pad', skinOver([...[0, 0.5, 0.88].map((size) => corners.map((t) => foot(t, size))), ...walls[0].map((_, way) => walls.map((wall) => wall[way]))]));
       } else {
         add('pad', cushion(place, PAD), silicone);
         add('plate', cushion(place, { wide: 0.0011, high: 0.0024, thick: 0.0011, low: PAD.thick * 0.7 }));
@@ -323,23 +331,24 @@ export function createEyewear(gnmModel) {
     function temple(sign) {
       const k = sign > 0 ? 0 : 1;
       const arm = slab ? { wide: wire * 0.75, deep: wire * 1.2, square: 3, facing: UP } : { wide: wire * 1.1, facing: UP, sides: 10 };
-      const r = Math.max(arm.wide, 0.0008); // the thinnest wire lies where an ordinary one would
+      const r = arm.wide;
       const ear = head.ears[k];
       const root = rimAt(sign, 1, slab ? 0.45 : 0.25);
       const hx = Math.max(sign * root.x + 0.004, side(k, root.y, root.z - 0.03) + 0.004);
       const hinge = V(sign * hx, root.y, root.z - 0.0065);
-      const corner = Math.min(0.006, hx - sign * root.x);
+      const corner = Math.min(0.006, (hx - sign * root.x) * 0.9);
       add('endpiece', rod([root, ...bezier(V(sign * (hx - corner), root.y, root.z), V(sign * (hx - corner * 0.35), root.y, root.z), V(sign * hx, root.y, root.z - 0.0005), hinge, 10)], { ...arm, wide: slab ? arm.wide : wire * 1.15 }));
-      const turn = V(sign * (hx - arm.wide * 0.9), hinge.y, hinge.z);
+      const turn = V(sign * (hx - r * 0.9), hinge.y, hinge.z);
       const barrel = V(0, slab ? wire * 0.5 : wire * 1.9, 0);
       add('hinge', rod([turn.clone().sub(barrel), turn.clone().add(barrel)], { wide: wire * (slab ? 0.7 : 1.05) }));
 
       // Where the ear grows out of the head it makes a shelf, highest at the front. What slides down along the head lands on it
+      const feel = Math.max(r, 0.0008);
       let shelf = V(0, -Infinity, ear.z);
       for (let z = ear.z + 0.03; z >= ear.z - 0.005; z -= 0.0015) {
         for (let h = ear.y + 0.046; h > Math.max(ear.y, shelf.y); h -= 0.002) {
           const x = side(k, h, z);
-          const below = Math.max(floor(k, x + r, h, z), floor(k, x + 2 * r, h, z));
+          const below = Math.max(floor(k, x + feel, h, z), floor(k, x + 2 * feel, h, z));
           if (below < h - 0.002) continue;
           if (below > shelf.y) shelf = V(0, below, z);
           break;
@@ -349,6 +358,12 @@ export function createEyewear(gnmModel) {
       shelf.y = tall + (Number.isFinite(shelf.y) ? shelf.y : ear.y + 0.03);
       /** Half width of the head beside the temple, over its whole height but where the ear grows out below it. */
       const beside = (p, down = p.z > ear.z + 0.03) => Math.max(...[0, 0.8, ...(down ? [-0.8] : [])].map((h) => side(k, p.y + h * tall, p.z)));
+      // The head leans, so what it rests on is looked up again where it came to lie
+      for (let round = 0; round < 3; round++) {
+        shelf.x = beside(shelf) + r + 0.0003;
+        const y = Math.max(...[-0.8, -0.4, 0, 0.4, 0.8].map((a) => floor(k, shelf.x + a * r, shelf.y, shelf.z) + tall * (slab ? 1 : Math.sqrt(1 - a * a))));
+        if (Math.abs(shelf.y - y) < 0.004) shelf.y = y;
+      }
       shelf.x = beside(shelf) + r + 0.0003;
       // Straight to the ear, pushed out only where the head is in the way
       const need = Array.from({ length: 25 }, (_, i) => {
@@ -422,7 +437,8 @@ export function createEyewear(gnmModel) {
     });
     let out = 0.0006;
     for (const [t, q] of arch) {
-      if (Math.abs(t) < 0.9) out = Math.max(out, (head.front(q.x, q.y - body.wide) + 0.001 + (body.deep || body.wide) - q.z) / (1 - t ** 4));
+      const face = Math.max(...[-1, 0, 1].map((h) => head.front(q.x, q.y + h * body.wide)));
+      if (Math.abs(t) < 0.9) out = Math.max(out, (face + 0.001 + (body.deep || body.wide) - q.z) / (1 - t ** 4));
     }
     add('bridge', rod(arch.map(([t, q]) => q.add(V(0, 0, out * (1 - t ** 4) - (slab ? wire * 0.3 * t ** 8 : 0)))), body));
   }
@@ -457,7 +473,7 @@ export function createEyewear(gnmModel) {
   }
 
   /** The pieces with their names and points, for the checks. */
-  const pieces = () => group.children.map((m) => ({ part: m.userData.part, points: m.geometry.attributes.position.array }));
+  const pieces = () => (group.visible ? group.children : []).map((m) => ({ part: m.userData.part, points: m.geometry.attributes.position.array }));
 
   function dispose() {
     clear();

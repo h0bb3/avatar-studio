@@ -6,7 +6,8 @@ import { EYEWEAR_STYLES } from '../src/api/eyewearStyles.js';
 
 const PRESETS = ['nordicStudio', 'elin', 'silverSage', 'warmEditorial', 'eastAsianPortrait', 'afroTexturedStudio', 'androgynousMinimal', 'leila', 'amara'];
 const NOSES = [{ noseWidth: 1 }, { noseWidth: -1 }, { noseBridge: 1 }, { noseBridge: -1 }, { noseLength: 1, eyeSpacing: -1 }, { eyeDepth: 1, browRidge: 1 }];
-const FRAMES = [{}, { size: 0.7 }, { size: 1.3 }, { lensHeight: 1.5 }, { lensHeight: 0.6 }, { thickness: 2 }, { height: 1 }, { height: -1 }];
+const FRAMES = [{}, { size: 0.7 }, { size: 1.3 }, { lensHeight: 1.5 }, { lensHeight: 0.6 }, { thickness: 2 }, { thickness: 0.5 }, { height: 1 }, { height: -1 }, { size: 0.7, lensHeight: 0.6 }, { size: 1.3, lensHeight: 1.5 }];
+const CROOKED = [{ asymmetry: 1, noseDeviation: 1, eyeHeightAsym: -1 }, { asymmetry: 1, asymmetrySeed: 5, noseDeviation: -1, eyeHeightAsym: 1 }];
 
 /** In the page: how far the points of each piece are from the skin, in millimetres and below 0 inside it. Nothing is looked for beyond 5.
  * `above`: how far a temple hangs straight over skin that faces up, the top of an ear's root. */
@@ -73,23 +74,25 @@ export function eyewearDistances({ pieces, head, index }) {
     }
     return angle > 2 * Math.PI;
   };
-  /** How far down from a point the skin is that faces up there. */
+  /** How far down from a point the skin is that faces up there, as the top of an ear's root does and the side of the head does not. */
   const drop = ([x, y, z]) => {
     let least = Infinity;
     for (let t = 0; t < index.length; t += 3) {
       const [a, b, c] = [index[t] * 3, index[t + 1] * 3, index[t + 2] * 3];
-      if (Math.abs(head[a] - x) > 0.008 || Math.abs(head[a + 2] - z) > 0.008) continue;
+      if (Math.min(head[a], head[b], head[c]) > x || Math.max(head[a], head[b], head[c]) < x) continue;
+      if (Math.min(head[a + 2], head[b + 2], head[c + 2]) > z || Math.max(head[a + 2], head[b + 2], head[c + 2]) < z) continue;
       const [u1, w1, u2, w2] = [head[b] - head[a], head[b + 2] - head[a + 2], head[c] - head[a], head[c + 2] - head[a + 2]];
       const area = w1 * u2 - u1 * w2; // above 0 where the triangle faces up
-      if (area < 1e-12) continue;
+      const [h1, h2] = [head[b + 1] - head[a + 1], head[c + 1] - head[a + 1]];
+      if (area < 1e-12 || area < 0.35 * Math.hypot(area, h1 * w2 - w1 * h2, u1 * h2 - h1 * u2)) continue;
       const [s, r] = [((z - head[a + 2]) * u2 - (x - head[a]) * w2) / area, (w1 * (x - head[a]) - u1 * (z - head[a + 2])) / area];
       if (s < 0 || r < 0 || s + r > 1) continue;
-      const gap = (y - head[a + 1] - s * (head[b + 1] - head[a + 1]) - r * (head[c + 1] - head[a + 1])) * 1000;
+      const gap = (y - head[a + 1] - s * h1 - r * h2) * 1000;
       if (gap > -2) least = Math.min(least, gap);
     }
     return least;
   };
-  return pieces.filter((piece) => piece.part !== 'lens').map(({ part, points }) => {
+  return pieces.map(({ part, points }) => {
     const all = [];
     for (let i = 0; i < points.length; i += part === 'pad' ? 3 : 9) {
       const p = [points[i], points[i + 1], points[i + 2]];
@@ -120,11 +123,12 @@ export async function checkEyewear(page, { assertCheck }) {
   const wear = async (list) => page.evaluate((cases, source) => {
     const s = window.__avatarStudio;
     const distances = new Function(`return ${source}`)();
-    return cases.map(({ preset, sliders, eyewear }) => {
+    return cases.map(({ preset, sliders, asymmetry, eyewear }) => {
       s.applyPreset(preset);
       if (sliders) s.setSemanticSliders(sliders);
+      if (asymmetry) s.setAsymmetry(asymmetry);
       s.setEyewear({ style: 'none', size: 1, lensHeight: 1, thickness: 1, height: 0, ...eyewear });
-      return { name: JSON.stringify({ preset, ...sliders, ...eyewear }), pieces: distances(s.getEyewearFit()) };
+      return { name: JSON.stringify({ preset, ...sliders, ...asymmetry, ...eyewear }), pieces: distances(s.getEyewearFit()) };
     });
   }, list, eyewearDistances.toString());
   const styles = Object.keys(EYEWEAR_STYLES).filter((id) => id !== 'none');
@@ -132,6 +136,7 @@ export async function checkEyewear(page, { assertCheck }) {
     ...PRESETS.flatMap((preset) => styles.map((style) => ({ preset, eyewear: { style } }))),
     ...NOSES.map((sliders, i) => ({ preset: 'nordicStudio', sliders, eyewear: { style: styles[i % styles.length] } })),
     ...FRAMES.map((eyewear, i) => ({ preset: PRESETS[i % PRESETS.length], eyewear: { style: styles[i % styles.length], ...eyewear } })),
+    ...CROOKED.flatMap((asymmetry) => ['round', 'classic'].map((style) => ({ preset: 'afroTexturedStudio', asymmetry, eyewear: { style } }))),
   ];
   const results = await wear(cases);
   const faults = results.map(({ name, pieces }) => ({ name, faults: eyewearFaults(pieces) })).filter((r) => r.faults.length);
