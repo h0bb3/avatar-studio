@@ -20,6 +20,7 @@ import * as THREE from 'three';
 
 const DIR = './assets/skin';
 const COLOR_SIZE = 512;
+const AGE_SKIN = 0.35;                // log colour at the ends of age.webp (SKIN in learn_age.py)
 const GRAIN_SIZE = 1024;
 const GRAIN_LINES = 0.35;              // how much of the net of fine lines is seen beside the pores
 /** The slope of the grain is stored this many times as steep. */
@@ -64,6 +65,8 @@ const SKIN_FRAG = /* glsl */ `
   uniform sampler2D uStubbleMap;
   uniform sampler2D uZones;     // r: beard zone, g: lips, b: scalp
   uniform sampler2D uUneven;
+  uniform sampler2D uAging;     // what a step of age does to the colour
+  uniform float uAge;
   uniform float uMottling;
   uniform float uFlip;
   uniform float uWrinkles;
@@ -119,6 +122,7 @@ const SKIN_FRAG = /* glsl */ `
         logCol = mix(skin, lip, smoothstep(-edge.w, edge.w, edge.x));
       }
     }
+    logCol += (texture2D(uAging, vUv).rgb - 0.5) * ${(2 * AGE_SKIN).toFixed(2)} * uAge;
     vec3 uneven = texture2D(uUneven, at).rgb - 0.5;
     logCol += mix(vec3(dot(uneven, vec3(0.3, 0.6, 0.1))), uneven, 0.6) * 0.75 * uMottling;
     logCol += vec3(0.80, 1.10, 1.22) * relief;
@@ -183,6 +187,22 @@ const SHADE_TWICE = { underEye: 0.4, lidShade: 1.6 };
 // Lips of light people are darker and redder than their skin, those of dark people hardly are (`together` in skin.json)
 const LIPS_BY_TONE = { depth: -0.51, red: 0.59 };
 
+/**
+ * The appearance at an age (steps of the slider: 0 is 35 years, 1 is 72). Measured on the scanned people: young skin has
+ * finer pores and is a little more even, creases and sun spots come after 35. They add to those set by hand.
+ */
+export function agedSkin(a, age = 0) {
+  const old = Math.max(0, age);
+  return {
+    ...a,
+    skinAge: age,
+    wrinkles: Math.min(1, Math.hypot(a.wrinkles ?? 0, old)),
+    ageSpots: Math.min(1, Math.hypot(a.ageSpots ?? 0, 0.35 * old)),
+    poreStrength: Math.min(1, (a.poreStrength ?? 0.35) * (1 + 0.6 * age)),
+    mottling: (a.mottling ?? 1) * (1 + 0.3 * old),
+  };
+}
+
 /** The appearance controls as settings for `render`. Zero redness, shadow and so on is less than people usually have. */
 export function skinSettings(a, stats) {
   const under = a.undertone ?? 'neutral';
@@ -204,6 +224,7 @@ export function skinSettings(a, stats) {
     seed: a.skinSeed ?? 1,
     variation: 0.9 * (a.skinVariation ?? 0.6),
     detail: a.skinDetail ?? null,
+    age: a.skinAge ?? 0,
     mottling: a.mottling ?? 1,
     pores: a.poreStrength ?? 0.35,
     wrinkles: a.wrinkles ?? 0,
@@ -249,8 +270,8 @@ export async function createSkinComposer(renderer, size = 2048) {
     if (!r.ok) throw new Error(`Failed to fetch ${DIR}/skin.json: ${r.status}`);
     return r.json();
   });
-  const [mean, maps, grain, wrinkles, spots, stubble, zones, shine, uneven] = await Promise.all(
-    ['mean.webp', 'maps.webp', 'grain.webp', 'wrinkles.webp', 'spots.webp', 'stubble.webp', 'zones.webp', 'shine.webp', 'uneven.webp'].map((n) => loadMap(n)));
+  const [mean, maps, grain, wrinkles, spots, stubble, zones, shine, uneven, aging] = await Promise.all(
+    ['mean.webp', 'maps.webp', 'grain.webp', 'wrinkles.webp', 'spots.webp', 'stubble.webp', 'zones.webp', 'shine.webp', 'uneven.webp', 'age.webp'].map((n) => loadMap(n)));
   const k = meta.scales.length;
   const names = Object.keys(meta.controls);
   const coef = new Float32Array(k);
@@ -272,7 +293,7 @@ export async function createSkinComposer(renderer, size = 2048) {
     vertexShader: QUAD_VERT, fragmentShader: SKIN_FRAG, depthTest: false, toneMapped: false, blending: THREE.NoBlending,
     uniforms: {
       uColor: { value: colorTarget.texture }, uCreases: { value: wrinkles }, uSpots: { value: spots },
-      uStubbleMap: { value: stubble }, uZones: { value: zones }, uUneven: { value: uneven }, uMottling: { value: 1 }, uFlip: { value: 0 },
+      uStubbleMap: { value: stubble }, uZones: { value: zones }, uUneven: { value: uneven }, uAging: { value: aging }, uAge: { value: 0 }, uMottling: { value: 1 }, uFlip: { value: 0 },
       uWrinkles: { value: 0 }, uFreckles: { value: 0 }, uAgeSpots: { value: 0 },
       uBlemishes: { value: 0 }, uStubble: { value: 0 }, uStubbleColor: { value: new THREE.Color('#2d221a') },
       uLipEdge: { value: Array.from({ length: LIP_POINTS }, () => new THREE.Vector2()) }, uLipBox: { value: new THREE.Vector4() },
@@ -333,6 +354,7 @@ export async function createSkinComposer(renderer, size = 2048) {
     for (let i = 0; i < k; i++) u[i] = coef[i] * meta.scales[i];
     const s = skinMat.uniforms;
     s.uFlip.value = Math.round(Number(seed) || 0) % 2;
+    s.uAge.value = f.age ?? 0;
     s.uMottling.value = f.mottling ?? 1;
     grainMat.uniforms.uPores.value = f.pores ?? 0.3;
     s.uWrinkles.value = f.wrinkles ?? 0;

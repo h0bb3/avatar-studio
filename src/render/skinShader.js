@@ -1094,7 +1094,8 @@ export function createSkinMaterial(textures = {}, opts = {}) {
         THREE.MathUtils.clamp(browRaise * 1.15, 0, 1.2) * THREE.MathUtils.lerp(0.55, 1.15, creased),
         // Crow's feet come with age: young skin only folds a little
         THREE.MathUtils.clamp(Math.max(cheekRaise, smile * 0.85, lidTight * 0.72), 0, 1.2) * THREE.MathUtils.lerp(0.15, 1.5, creased),
-        THREE.MathUtils.clamp(Math.max(smile * 1.05, cheekRaise * 0.75, noseWrinkle * 0.55), 0, 1.2),
+        // and so does the fold beside the nose
+        THREE.MathUtils.clamp(Math.max(smile * 1.05, cheekRaise * 0.75, noseWrinkle * 0.55), 0, 1.2) * THREE.MathUtils.lerp(0.6, 1.3, creased),
         THREE.MathUtils.clamp(Math.max(browLower * 1.25, noseWrinkle * 0.45), 0, 1.2)
       );
       uniforms.uJawOpen.value = exprVal(exprState, 'jaw_drop');

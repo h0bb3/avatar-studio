@@ -9,7 +9,7 @@ import { createStudioScene, LIGHTING_PRESETS } from './render/scene.js';
 import { createStudioCamera, CAMERA_PRESETS } from './render/camera.js';
 import { loadGnmModel } from './rig/gnmModel.js';
 import { addSliders } from './rig/sliders.js';
-import { createSkinComposer, skinSettings, faceColor } from './render/skinComposer.js';
+import { agedSkin, createSkinComposer, skinSettings, faceColor } from './render/skinComposer.js';
 import { personalExpression } from './anim/personal.js';
 import {
   createHairSystem,
@@ -631,7 +631,7 @@ async function init() {
     const bs = hs.beardStyle;
     const isCardBeard = bs === 'shortBoxed' || bs === 'fullBeard' || bs === 'goatee' || bs === 'mustache';
     return {
-      ...state.appearance,
+      ...agedSkin(state.appearance, state.identity.age),
       // Targeted under-shadow only in the active beard zone (uBeardMaskWeights)
       stubble: isCardBeard
         ? Math.max(state.appearance.stubble ?? 0, bs === 'fullBeard' ? 0.72 : bs === 'shortBoxed' ? 0.62 : 0.48)
@@ -1335,7 +1335,7 @@ async function init() {
       ui?.syncAsymmetry?.(state.asymmetry);
       gnmModel.setIdentityDetail(detail);
       state.restingFace = { ...rest }; // expression edits change this copy, not the fit
-      applySemanticSliders({ lidFold: 0, ...fit.sliders }, true); // the fold is not read from photos: not the last avatar's
+      applySemanticSliders({ lidFold: 0, age: 0, ...fit.sliders }, true); // these are not read from photos: not the last avatar's
       photoState.poses = fit.poses;
 
       // Apply calibrated appearance estimates

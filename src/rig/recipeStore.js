@@ -73,11 +73,24 @@ export function readRecipe(input, expressionNames) {
   return recipe;
 }
 
+// The age slider of versions 1 and 2, one step in the modes of `identityDetail`
+const OLD_AGE = [
+  0.217, 0.394, 0.907, -0.627, -0.037, -0.412, 0.003, 0.208, 1.137, 1.257, -0.634, 0.348,
+  0.999, -0.815, 0.003, 0.586, 0.075, -0.561, -0.19, 0.035, -0.025, -0.471, -0.003, 0.577,
+  -0.003, 0.47, -0.015, 0, 0.75, -0.008, -0.905, 0.158, 0.172, 0.002, 0.11, 0.113,
+  0.001, 0.619, -0.283, -0.003, 0.594, -0.261, -0, 0.181, 0.286, -0.092, 0.002, -0.527,
+  0.137, 0.16, -0, -0.154, 0, -0.177, 0.03, -0.178, 0.103, -0, 0.117, 0.153,
+  -0.056, -0.014, -0, -0.131, 0.341, 0.357, 0.384, 0.134,
+];
+
 /**
  * A recipe of an earlier version, said as today's.
  * Version 1 had 64 numbers of detail: the lips now have four modes of their own after them. Its gender slider was
  * drawn by hand and reached a third of the way to the average woman or man; today's is learned and reaches it at 1.
  * The faces it made are not kept exactly: lips and sex were what was wrong with them.
+ * Version 2 had an age slider drawn by hand, that hardly made anybody older. Today's is learned and changes the skin too.
+ * A face fitted to photos keeps its shape: what age did to it moves into the detail. Other faces keep the number, and
+ * now look it.
  */
 function asToday(recipe) {
   if (recipe.version === 1) {
@@ -85,6 +98,14 @@ function asToday(recipe) {
     const gender = recipe.identity?.gender;
     if (typeof gender === 'number') recipe.identity.gender = Math.max(-1, Math.min(1, 2 * gender));
     recipe.version = 2;
+  }
+  if (recipe.version === 2) {
+    const age = recipe.identity?.age;
+    if (typeof age === 'number' && Array.isArray(recipe.identityDetail)) {
+      recipe.identityDetail = recipe.identityDetail.map((v, k) => Math.max(-4, Math.min(4, v + age * (OLD_AGE[k] ?? 0))));
+      recipe.identity.age = 0;
+    }
+    recipe.version = 3;
   }
   return recipe;
 }
