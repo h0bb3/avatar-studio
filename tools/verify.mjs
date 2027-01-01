@@ -13,6 +13,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import puppeteer from 'puppeteer-core';
 import { checkRecipes } from './check-recipes.mjs';
+import { checkHairLoading } from './check-hair-loading.mjs';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -1210,6 +1211,8 @@ async function main() {
     }));
     assertCheck('mobile_390_eyes_no_overflow', !mobileEyesOverflow.hasOverflow, mobileEyesOverflow);
     await snap('mobile-390-eyes.png');
+
+    await checkHairLoading(browser, url, { assertCheck });
 
     const allAssertionsPassed = assertions.every((a) => a.passed);
     const failedAssertions = assertions.filter((a) => !a.passed);

@@ -932,7 +932,17 @@ export function createHairSystem() {
     update,
     dispose,
     // Resolves when the assets in use can be drawn (await it after changing hairstyle)
-    waitForReady: () => readyPromise.then(async () => (await Promise.all([scalpHair.ready(), beardHair.ready()])).every(Boolean)),
+    waitForReady: async () => {
+      await readyPromise;
+      let asked, ok;
+      do { // another hairstyle may be asked for while the beard loads
+        asked = scalpHair.getAsked() + beardHair.getAsked();
+        ok = await Promise.all([scalpHair.ready(), beardHair.ready()]);
+      } while (asked !== scalpHair.getAsked() + beardHair.getAsked());
+      return ok.every(Boolean);
+    },
+    /** What could not be loaded, in words, after `waitForReady` has answered false. */
+    getMissing: () => [['hairstyle', scalpHair], ['beard', beardHair]].filter(([, h]) => h.getMissing()).map(([what, h]) => `the ${what} "${h.getMissing()}"`).join(' and ') || 'the hair',
     scalpHair,
     getShade: scalpHair.getShade,
     /** Where each lash starts and ends, for the checks. */

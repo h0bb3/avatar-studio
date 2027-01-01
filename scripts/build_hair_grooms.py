@@ -1833,6 +1833,7 @@ def write_rim(gr, sid, l, P, W):
     buf += np.round(l["width"][o, 0] / wmax * 255).astype(np.uint8).tobytes() + np.round(np.clip(vis.mean(1), 0, 1) * 255).astype(np.uint8)[o].tobytes()
     (OUT / f"{sid}-rim.bin").write_bytes(buf)
     print(f"{sid:14s} rim {len(p)} hairs, {len(buf) / 1024:.0f} KB")
+    return len(buf)
 
 
 def write_style(gr, sid, label, layers, kind="groom"):
@@ -1899,7 +1900,7 @@ def write_style(gr, sid, label, layers, kind="groom"):
         # Out at its edge a beard stood in full light, and its first hairs looked white beside the rest
         vis = vis / (1 + 0.5 * vis)
     if rim:
-        write_rim(gr, sid, rim, P, W)
+        rim_bytes = write_rim(gr, sid, rim, P, W)
     n = len(P)
     d = gr.f.val(P[:, 1:])
     lo, hi = P.reshape(-1, 3).min(0), P.reshape(-1, 3).max(0)
@@ -1917,7 +1918,7 @@ def write_style(gr, sid, label, layers, kind="groom"):
                 binBytes=len(buf), inHeadPct=round(float((d < 0).mean() * 100), 3), author="Avatar Studio", license="Apache-2.0",
                 source="scripts/build_hair_grooms.py")
     if rim:
-        info["rim"] = f"{sid}-rim.bin"
+        info |= dict(rim=f"{sid}-rim.bin", rimBytes=rim_bytes)
     if kind == "groom":
         # The hairs of a full lock
         info["hairs"] = max(4, round((90000 if k > 11 else 120000) / sum(len(l["P"]) for l in layers)))
@@ -2091,7 +2092,7 @@ def main():
     man["cage"] = cage_vertices(head).tolist()
     man["hair"] = [have[s] for s in STYLES if s in have]
     man["beards"] = [have[s] for s in BEARDS if s in have]
-    man["totalBytes"] = sum(e["binBytes"] for e in man["hair"] + man["beards"])
+    man["totalBytes"] = sum(e["binBytes"] + e.get("rimBytes", 0) for e in man["hair"] + man["beards"])
     mf.write_text(json.dumps(man, indent=1) + "\n")
 
 

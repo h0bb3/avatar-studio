@@ -1443,8 +1443,13 @@ async function init() {
     });
   }
 
+  /** A picture or a model with the previous hair would look finished and be wrong. */
+  async function hairOrError() {
+    if ((await hairSystem?.waitForReady?.()) === false) throw new Error(`${hairSystem.getMissing()} could not be loaded`);
+  }
+
   async function exportGLBBytesInternal({ includeMorphs = true, download = false, includeBase64 = true, maxBase64Bytes = Infinity, filename } = {}) {
-    if ((await hairSystem?.waitForReady?.()) === false) throw new Error(`the hairstyle "${state.hair.style}" could not be loaded`);
+    await hairOrError();
     renderFrameNow(0);
     const shaderAppearance = buildShaderAppearance();
     paintSkin(shaderAppearance, true);
@@ -1545,6 +1550,7 @@ async function init() {
     getHairState: () => ({ ...state.hair }),
     getEyewearState: () => ({ ...state.eyewear }),
     waitForHairReady: () => hairSystem?.waitForReady?.(),
+    getMissingHair: () => hairSystem?.getMissing(),
     getStudioState: () => ({ ...state.studio }),
     getCameraState,
     getExpressions: () => ({ ...mergedExpr }),
@@ -1775,7 +1781,7 @@ async function init() {
       },
       onSnapshotPNG: async () => {
         try {
-          await hairSystem?.waitForReady?.();
+          await hairOrError();
           const dataUrl = snapshotDataURL();
           const a = document.createElement('a');
           a.href = dataUrl;
@@ -2006,6 +2012,7 @@ async function init() {
     },
     getHairState: () => ({ ...state.hair }),
     waitForHairReady: () => hairSystem?.waitForReady?.(),
+    getMissingHair: () => hairSystem?.getMissing(),
     getAppearanceState: () => ({ ...state.appearance }),
     getRecipe,
     applyRecipe: async (input) => {

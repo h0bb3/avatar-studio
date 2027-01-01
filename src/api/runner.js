@@ -113,7 +113,7 @@ const schemaOf = (tool) => TOOLS.find((t) => t.name === tool).inputSchema;
 
 export function createToolRunner(studio) {
   return async function runTool(name, args = {}) {
-    const hairMissing = () => ({ ok: false, error: `The hairstyle "${studio.getHairState().style}" could not be loaded; the previous one is still shown. Try again in a few seconds.` });
+    const hairMissing = () => ({ ok: false, error: `Could not load ${studio.getMissingHair()}; the previous one is still shown. Try again in a few seconds.` });
     try {
       const presetsInfo = () => studio.listPresets();
 
@@ -385,7 +385,7 @@ export function createToolRunner(studio) {
           }
           const width = args.width ? Math.max(128, Math.min(2048, Math.round(Number(args.width)))) : null;
           const height = args.height ? Math.max(128, Math.min(2048, Math.round(Number(args.height)))) : null;
-          await studio.waitForHairReady();
+          if ((await studio.waitForHairReady()) === false) return hairMissing();
           const png = studio.renderImage({ camera, width, height });
           return {
             ok: true,

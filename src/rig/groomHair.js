@@ -197,7 +197,7 @@ function octDecode(src, o, out, w) {
 
 const ROOT_REACH = 0.025; // metres of hair over which a root's own movement dies out
 
-function parseGroom(buf, reach) {
+function readGroom(buf) {
   const dv = new DataView(buf);
   const kind = String.fromCharCode(...new Uint8Array(buf, 0, 4));
   if (kind !== 'AGR1' && kind !== 'AGH1') throw new Error('Not a hair groom');
@@ -221,11 +221,15 @@ function parseGroom(buf, reach) {
   for (let i = 0; i < m; i++) {
     for (let a = 0; a < 3; a++) centers[i * 3 + a] = f[a] + (q[i * 3 + a] / 65535) * (f[3 + a] - f[a]);
   }
+  return { centers, rootVert, roots: [...new Set(rootVert)], side, nrm, width, vis, tile, n, k, maxWidth: f[6] };
+}
 
-  const V = m * 2;
+/** The locks as flat cards. */
+function cardGeometry({ centers, rootVert, roots, side, nrm, width, vis, tile, n, k }, reach) {
+  const V = n * k * 2;
   const pos = new Float32Array(V * 3), uv = new Uint16Array(V * 2);
   const aSide = new Int8Array(V * 4), aNrm = new Int8Array(V * 4), aTan = new Int8Array(V * 4), aRoot = new Uint16Array(V * 2);
-  const roots = [...new Set(rootVert)], row = new Map(roots.map((r, i) => [r, i]));
+  const row = new Map(roots.map((r, i) => [r, i]));
   const aVisA = new Uint8Array(V * 4), aVisB = new Uint8Array(V * 4);
   const index = new Uint32Array(n * (k - 1) * 6);
   const rng = mulberry32(31);
@@ -273,7 +277,7 @@ function parseGroom(buf, reach) {
   geom.setAttribute('aVisB', new THREE.BufferAttribute(aVisB, 4, true));
   geom.setIndex(new THREE.BufferAttribute(index, 1));
   geom.boundingSphere = new THREE.Sphere(new THREE.Vector3(0, 0.27, 0), 0.4);
-  return { geom, centers, rootVert, roots, side, nrm, width, vis, tile, n, k, maxWidth: f[6] };
+  return geom;
 }
 
 // ---------------------------------------------------------------------------
@@ -322,6 +326,9 @@ export function createGroomHair({ beard = false } = {}) {
   let wanted = null;
   let shown = null;
   let prefetching = false;
+  let gone = false;
+  let asked = 0; // counts the changes of style
+  const waiting = new Set(); // for a style to load, or for another one to be asked for
 
   const shared = {
     uAtlas: { value: atlas },
@@ -337,29 +344,41 @@ export function createGroomHair({ beard = false } = {}) {
     uLightCol: { value: [new THREE.Color(2, 2, 2), new THREE.Color(1, 1, 1), new THREE.Color(1, 1, 1)] },
   };
 
-  function makeRecord(entry, buf, shade, rimBuf) {
-    const g = parseGroom(buf, reach);
-    const rows = Math.ceil(g.roots.length / ROOT_W);
+  /** What a style needs to be drawn. `rim`: the hairs of its hairline, which are only ever drawn one by one. */
+  function makeRecord(entry, g, shade, rim, rimOf) {
+    const { n, k, centers, rootVert, roots, maxWidth } = g;
+    const rows = Math.ceil(roots.length / ROOT_W);
     const rootTex = new THREE.DataTexture(new Float32Array(ROOT_W * rows * 4), ROOT_W, rows, THREE.RGBAFormat, THREE.FloatType);
     rootTex.needsUpdate = true;
-    const own = { uRoots: { value: rootTex }, uWidth: { value: g.maxWidth } };
-    const uniforms = { ...shared, ...own };
-    const strands = createStrands(g, shared, own, { beard, buzz: entry.id === 'buzz' || entry.rimOf === 'buzz', single: entry.id === 'stubble' || entry.rimOf, rim: entry.rimOf, fine: !!rimBuf, hairs: entry.hairs });
-    // The locks as flat cards: never seen, but they cast the shadow and go into a GLB
-    const mesh = new THREE.Mesh(g.geom, new THREE.MeshBasicMaterial({ colorWrite: false, depthWrite: false, depthTest: false }));
-    mesh.name = beard ? 'beardCardsCore' : 'hairCardsCore';
-    mesh.castShadow = true;
-    mesh.visible = false;
-    mesh.customDepthMaterial = new THREE.ShaderMaterial({
-      uniforms, vertexShader: DEPTH_VERT, fragmentShader: DEPTH_FRAG, side: THREE.DoubleSide,
-    });
-    mesh.add(...strands.meshes);
-    mesh.userData = { assetId: entry.id, bakeExport: () => ({ geometry: bakeGeometry(rec), atlas: atlas.image }) };
-    group.add(mesh);
-    if (entry.rimOf) { mesh.material.visible = false; mesh.userData.exportSkip = true; }
-    const rec = { id: entry.id, ...g, shade, mesh, strands, own, at: new Float32Array(g.centers.length), bind: null, version: -1, pose: -1 };
-    if (rimBuf) rec.rim = makeRecord({ id: `${entry.id}-rim`, rimOf: entry.id }, rimBuf, null);
+    const own = { uRoots: { value: rootTex }, uWidth: { value: maxWidth } };
+    const strands = createStrands(g, shared, own, { beard, buzz: entry.id === 'buzz', single: entry.id === 'stubble' || rimOf, rim: rimOf, fine: !!rim, hairs: entry.hairs });
+    const rec = { id: entry.id, n, k, centers, rootVert, roots, maxWidth, shade, strands, own, at: null, bind: null, version: -1, pose: -1 };
+    if (rimOf) {
+      rec.mesh = new THREE.Group();
+    } else {
+      // The locks as flat cards: never seen, but they cast the shadow and go into a GLB
+      rec.geom = cardGeometry(g, reach);
+      rec.mesh = new THREE.Mesh(rec.geom, new THREE.MeshBasicMaterial({ colorWrite: false, depthWrite: false, depthTest: false }));
+      rec.mesh.name = beard ? 'beardCardsCore' : 'hairCardsCore';
+      rec.mesh.castShadow = true;
+      rec.mesh.customDepthMaterial = new THREE.ShaderMaterial({
+        uniforms: { ...shared, ...own }, vertexShader: DEPTH_VERT, fragmentShader: DEPTH_FRAG, side: THREE.DoubleSide,
+      });
+      rec.mesh.userData = { assetId: entry.id, bakeExport: () => ({ geometry: bakeGeometry(rec), atlas: atlas.image }) };
+    }
+    rec.mesh.visible = false;
+    rec.mesh.add(...strands.meshes);
+    group.add(rec.mesh);
+    if (rim) rec.rim = makeRecord(entry, rim, null, null, true);
     return rec;
+  }
+
+  function release(rec) {
+    if (rec.rim) release(rec.rim);
+    group.remove(rec.mesh);
+    rec.strands.dispose();
+    rec.own.uRoots.value.dispose();
+    for (const part of [rec.geom, rec.mesh.material, rec.mesh.customDepthMaterial, rec.shade]) part?.dispose();
   }
 
   function load(id) {
@@ -373,7 +392,14 @@ export function createGroomHair({ beard = false } = {}) {
       };
       const shade = entry.shade ? new THREE.TextureLoader().loadAsync(`./assets/hair/${entry.shade}`) : null;
       records.set(id, Promise.all([load(entry.bin), shade, entry.rim && load(entry.rim)])
-        .then(([buf, map, rimBuf]) => { const rec = makeRecord(entry, buf, map, rimBuf); records.set(id, rec); return rec; })
+        .then(([buf, map, rimBuf]) => {
+          if (gone) { map?.dispose(); return null; }
+          // Both are read before anything is made of them: a broken file must leave nothing behind
+          const locks = readGroom(buf), rim = rimBuf && readGroom(rimBuf);
+          const rec = makeRecord(entry, locks, map, rim);
+          records.set(id, rec);
+          return rec;
+        })
         .catch((err) => {
           console.error('[Hair] Could not load', id, err);
           setTimeout(() => records.delete(id), 5000); // then it may be tried again
@@ -391,7 +417,8 @@ export function createGroomHair({ beard = false } = {}) {
     const N = cage.length;
     const d = new Float32Array(N * 3);
     for (let i = 0; i < N; i++) for (let a = 0; a < 3; a++) d[i * 3 + a] = now[cage[i] * 3 + a] - base[cage[i] * 3 + a];
-    const pos = rec.geom.attributes.position.array;
+    const pos = rec.geom?.attributes.position.array;
+    rec.at ??= new Float32Array(centers.length);
     const way = new Float32Array(k * 3); // how far each point of one lock moves
     for (let c = 0; c < n; c++) {
       for (let j = 0; j < k; j++) {
@@ -415,11 +442,12 @@ export function createGroomHair({ beard = false } = {}) {
         const f = Math.exp(-s / reach);
         for (let a = 0; a < 3; a++) {
           const at = centers[p3 + a] + way[j * 3 + a] + (now[r + a] - base[r + a] - way[a]) * f;
-          pos[o + a] = pos[o + 3 + a] = rec.at[p3 + a] = at;
+          rec.at[p3 + a] = at;
+          if (pos) pos[o + a] = pos[o + 3 + a] = at;
         }
       }
     }
-    rec.geom.attributes.position.needsUpdate = true;
+    if (pos) rec.geom.attributes.position.needsUpdate = true;
     rec.strands.move(rec.at);
   }
 
@@ -463,12 +491,12 @@ export function createGroomHair({ beard = false } = {}) {
     }
     inv.copy(shared.uHeadMat.value).invert();
     shared.uLightHead.value.forEach((v, i) => v.copy(shared.uLightDir.value[i]).transformDirection(inv));
-    wanted = style;
+    if (wanted !== style) { wanted = style; asked++; waiting.forEach((done) => done(null)); }
     if (!cage) return;
     if (!entries.has(style)) { show(null, model); return; }
     const rec = records.get(style);
-    if (!rec) { load(style); return; } // keeps the previous style until the new one is here
-    if (rec instanceof Promise) return;
+    if (!rec) load(style);
+    if (!rec || rec instanceof Promise) { show(shown, model); return; } // the previous style stays, and follows the face, until the new one is here
     show(rec, model);
     if (!prefetching) { // the style in use first, then the others in the background
       prefetching = true;
@@ -573,16 +601,24 @@ export function createGroomHair({ beard = false } = {}) {
     },
     /** Waits until the style last asked for is loaded and shown. False: it could not be loaded, the one before is still on. */
     async ready() {
-      let id, rec;
-      do { id = wanted; rec = await load(id); } while (id !== wanted);
+      let change, rec, stop;
+      do {
+        change = asked;
+        // A style nobody wants any more is not waited for
+        rec = await new Promise((done) => { stop = done; waiting.add(done); load(wanted).then(done); });
+        waiting.delete(stop);
+      } while (change !== asked);
       if (last) update(...last);
-      return Boolean(rec) || (cage !== null && !entries.has(id));
+      return Boolean(rec) || (cage !== null && !entries.has(wanted));
     },
+    /** Goes up each time another style is asked for. */
+    getAsked: () => asked,
+    /** The style asked for, when it is not the one that shows. */
+    getMissing: () => (entries.has(wanted) && shown?.id !== wanted ? wanted : null),
     dispose() {
-      for (const rec of records.values()) {
-        if (rec instanceof Promise) continue;
-        rec.geom.dispose(); rec.strands.dispose(); rec.mesh.material.dispose(); rec.own.uRoots.value.dispose(); rec.mesh.customDepthMaterial.dispose(); rec.shade?.dispose();
-      }
+      gone = true;
+      for (const rec of records.values()) if (!(rec instanceof Promise)) release(rec);
+      records.clear();
       atlas.dispose();
     },
   };

@@ -15,6 +15,7 @@
    "license": "Apache-2.0",
    "source": "scripts/build_hair_grooms.py",
    "rim": "buzz-rim.bin",
+   "rimBytes": 1298851,
    "hairs": 11,
    "shade": "buzz.png"
   },
@@ -32,6 +33,7 @@
    "license": "Apache-2.0",
    "source": "scripts/build_hair_grooms.py",
    "rim": "shortTextured-rim.bin",
+   "rimBytes": 1085546,
    "hairs": 19,
    "shade": "shortTextured.png"
   },
@@ -49,6 +51,7 @@
    "license": "Apache-2.0",
    "source": "scripts/build_hair_grooms.py",
    "rim": "sweptBack-rim.bin",
+   "rimBytes": 1033894,
    "hairs": 26,
    "shade": "sweptBack.png"
   },
@@ -66,6 +69,7 @@
    "license": "Apache-2.0",
    "source": "scripts/build_hair_grooms.py",
    "rim": "sidePart-rim.bin",
+   "rimBytes": 1033894,
    "hairs": 24,
    "shade": "sidePart.png"
   },
@@ -83,6 +87,7 @@
    "license": "Apache-2.0",
    "source": "scripts/build_hair_grooms.py",
    "rim": "mediumWavy-rim.bin",
+   "rimBytes": 397531,
    "hairs": 17,
    "shade": "mediumWavy.png"
   },
@@ -100,6 +105,7 @@
    "license": "Apache-2.0",
    "source": "scripts/build_hair_grooms.py",
    "rim": "classicBob-rim.bin",
+   "rimBytes": 436529,
    "hairs": 17,
    "shade": "classicBob.png"
   },
@@ -117,6 +123,7 @@
    "license": "Apache-2.0",
    "source": "scripts/build_hair_grooms.py",
    "rim": "longLayered-rim.bin",
+   "rimBytes": 426650,
    "hairs": 16,
    "shade": "longLayered.png"
   },
@@ -134,6 +141,7 @@
    "license": "Apache-2.0",
    "source": "scripts/build_hair_grooms.py",
    "rim": "highBun-rim.bin",
+   "rimBytes": 1090171,
    "hairs": 27,
    "shade": "highBun.png"
   },
@@ -151,6 +159,7 @@
    "license": "Apache-2.0",
    "source": "scripts/build_hair_grooms.py",
    "rim": "softWaves-rim.bin",
+   "rimBytes": 369855,
    "hairs": 16,
    "shade": "softWaves.png"
   },
@@ -168,6 +177,7 @@
    "license": "Apache-2.0",
    "source": "scripts/build_hair_grooms.py",
    "rim": "lowBun-rim.bin",
+   "rimBytes": 791951,
    "hairs": 15,
    "shade": "lowBun.png"
   },
@@ -185,6 +195,7 @@
    "license": "Apache-2.0",
    "source": "scripts/build_hair_grooms.py",
    "rim": "curls-rim.bin",
+   "rimBytes": 1012544,
    "hairs": 21,
    "shade": "curls.png"
   }
@@ -217,7 +228,8 @@
    "author": "Avatar Studio",
    "license": "Apache-2.0",
    "source": "scripts/build_hair_grooms.py",
-   "rim": "shortBoxed-rim.bin"
+   "rim": "shortBoxed-rim.bin",
+   "rimBytes": 502463
   },
   {
    "id": "fullBeard",
@@ -232,7 +244,8 @@
    "author": "Avatar Studio",
    "license": "Apache-2.0",
    "source": "scripts/build_hair_grooms.py",
-   "rim": "fullBeard-rim.bin"
+   "rim": "fullBeard-rim.bin",
+   "rimBytes": 480263
   },
   {
    "id": "goatee",
@@ -247,7 +260,8 @@
    "author": "Avatar Studio",
    "license": "Apache-2.0",
    "source": "scripts/build_hair_grooms.py",
-   "rim": "goatee-rim.bin"
+   "rim": "goatee-rim.bin",
+   "rimBytes": 123398
   },
   {
    "id": "mustache",
@@ -262,10 +276,11 @@
    "author": "Avatar Studio",
    "license": "Apache-2.0",
    "source": "scripts/build_hair_grooms.py",
-   "rim": "mustache-rim.bin"
+   "rim": "mustache-rim.bin",
+   "rimBytes": 31490
   }
  ],
- "totalBytes": 18290320,
+ "totalBytes": 28405350,
  "cage": [
   12398,
   12358,
