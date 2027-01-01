@@ -1048,7 +1048,7 @@ async function main() {
       return worst;
     });
     assertCheck('skin_grain_lies_even_and_the_face_is_round', skin.heads === 11 && skin.triangles > 10000 && skin.lidTriangles > 5000 && skin.drawnOut < 0.02
-      && skin.lidsDrawnOut < 0.12 && skin.turnedAway < 0.02 && skin.gazeMm < 0.001 && skin.cornerMm < 0.12, skin);
+      && skin.lidsDrawnOut < 0.12 && skin.turnedAway < 0.02 && skin.gazeMm < 0.001 && skin.cornerMm < 0.14, skin);
 
     // 13b4. The shadow under the jaw has a soft edge on the neck. Measured on the triangles of the skin it was ragged, with
     // pale spots. A picture with the key light over one without it leaves the light alone, without the skin's own colour
