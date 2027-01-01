@@ -69,7 +69,8 @@ avatar-studio/
 │   │   ├── finer.js          # More points where the skin bends, and evener light on flat skin
 │   │   ├── hairSystem.js     # Beards, brows, lashes; owns groomHair
 │   │   ├── sparseMorphs.js   # Writes the expressions of a GLB without their zeros
-│   │   ├── eyewear.js
+│   │   ├── eyewear.js        # Spectacles seated on the nose and ears
+│   │   ├── skinCast.js       # Where straight lines go through the skin
 │   │   ├── presets.js
 │   │   └── recipeStore.js    # A whole avatar as JSON: capture, check, keep in the browser
 │   ├── anim/                 # Expression map, live performance, lip-sync, store
@@ -103,6 +104,7 @@ avatar-studio/
     ├── face-shots.mjs        # Large portraits of the presets
     ├── hair-shots.mjs        # Contact sheets of the hairstyles (views, colour, sliders, --magenta)
     ├── check-recipes.mjs     # The recipe checks verify.mjs runs
+    ├── check-eyewear.mjs     # Do the glasses rest on the nose and the ears
     ├── check-hair-loading.mjs # Slow, missing and broken hair files, run by verify.mjs
     ├── face-skin.mjs         # Compares skin in two pictures at the same places of the face
     ├── verify.mjs            # M1 headless Chromium WebGL2 verifier (--gpu: seconds, not minutes)
@@ -322,6 +324,9 @@ avatar-studio/
 - **Lips (`src/anim/lipsync.js`):** `puckered` (oo, u, w) is mostly pucker, because the funnel shapes bare the teeth. Rounding starts up to 95 ms before the sound, and vowels open towards their middle instead of holding still.
 - **Resting expressions:** A fit may leave a small `restingFace`. Setting an expression replaces it, so explicit weights stay absolute.
 - **Eyewear (`src/rig/eyewear.js`, `set_eyewear`):** Frames are built from the fitted face, never from a fixed size. `lensHeight` makes an oval rounder. Match the frame in the photo before choosing photo skin, or its rim stays on the cheek. Only thick frames cast a shadow, since a thin wire left broken dark lines under the shadow's `normalBias`.
+- **Glasses rest on the head (`t1600`, Tobias 2027-01-01: «the nose support of the glasses is wrong»):** the pads stood in the air on long sticks, since their depth came from the nearest point of a mesh whose points lie 3 mm apart at the nose, and their angle was fixed. The frame is now seated as an optician does it, in this order. The front stands 12.5 mm from the cornea, or further out where brows and cheeks need it. Beside a broad nose the bridge gets wider (4 mm at most) before the frame moves forward. Each pad is then laid on the side of the nose about 9 mm from the ridge and 7.5 mm behind the front (`seat`): a plane is fitted to the skin under it, its long side follows the ridge halfway, and its underside takes the shape of the skin. The arm is whatever curve joins it to the rim, so flat noses get longer arms. An `acetate` style has its pads grown out of the rim instead. The temples go straight to where the ear grows out of the head, and their ends bend down as steeply as the gap behind the ear allows.
+- **It is fitted to the head as it is drawn** (`getIdentityOrigVertices`, with asymmetry), not to the modes alone as before. Everything is read from the skin with straight lines through its triangles (`skinCast.js`), so a change to noses or ears needs no change here.
+- **Check:** `tools/check-eyewear.mjs` (run by `verify.mjs`) measures every point of 59 frames to the nearest skin: pads touch, rims and bridge are clear, temples reach the ears. The published glasses failed it on all 36 frames with pads, and so do the new ones when they are moved 1 mm. Over 805 frames (nine avatars with every slider at its ends, 71 heads in all) no pad stood more than 0.02 mm off the nose. What is left: a temple presses up to 0.9 mm into the skin at the ear at ordinary thickness, 1.4 at the thickest; in a laugh the cheeks can reach a large frame, since it does not lift.
 - **Shadows:** three.js ignores `shadow.radius` for `PCFSoftShadowMap`. `scene.js` replaces the lookup with a softbox, where `radius` is the light's size as seen from the face, times 100.
 - **Skin normals:** Derivatives of UV and position are around 1e-4, so guards on their squares must be near 1e-24. The old 1e-10 switched the pores off in ordinary views.
 - **Checks:** `tools/verify-shape-fit.mjs 8` (unknown random heads, root mean square after alignment: average 3.50 mm, sliders 3.27, both stages 2.95-3.01; on 2026-12-30 3.80, 3.57 and 3.37 with the faces of `t1508`, and 3.50, 3.25 and 3.10 on the published build: the unknown heads are now drawn over 68 modes, not 64, and lie further from the average head, and the fit leaves the same share of that, 0.89) and `tools/verify-appearance.mjs` (measured 2026-12-30: tone error 0.049, eye colour 20 of 441, brow height 2.4 mm and ends 3.7 mm, a line read in 15 of 15; the eye colour is read against the white, so its gain in `appearance.js` must be set again when the lids or the white change). `tools/align.mjs` compares heads after the best translation, turn and scale, since people carry their heads differently. Verifiers must start from the average head (`meanPos`), not the template, and with `faceVariation` 0.
