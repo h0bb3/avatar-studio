@@ -1,7 +1,7 @@
 /**
  * Checks that evening out the skin's normals (`calmNormals` in src/rig/finer.js) does not make them lean. The net of the
- * head is laid on a smooth ellipsoid, where the right normal of every point is known. Where the net goes from large
- * triangles to small ones halfway along the jaw, points once leaned by up to 1.7 degrees in a row, and the edge of the
+ * average head is laid on a smooth ellipsoid, where the right normal of every point is known. Where the net goes from large
+ * triangles to small ones halfway along the jaw, points once leaned by up to 1.4 degrees in a row, and the edge of the
  * light bent there like a corner (t1588).
  *
  *   node tools/check-normals.mjs     verify.mjs runs it too
@@ -28,8 +28,11 @@ function facing(faces, P) {
 export function checkNormals() {
   const meta = JSON.parse(fs.readFileSync(new URL('gnm_meta.json', ASSETS))), mesh = fs.readFileSync(new URL('gnm_mesh.bin', ASSETS));
   const read = ({ offset, count }, Type) => new Type(mesh.buffer.slice(mesh.byteOffset + offset, mesh.byteOffset + offset + count * Type.BYTES_PER_ELEMENT));
-  const own = read(meta.parts.skin.renderToOrig, Uint16Array), head = read(meta.canonical.positions, Float32Array);
+  const own = read(meta.parts.skin.renderToOrig, Uint16Array), base = read(meta.canonical.positions, Float32Array);
   const faces = read(meta.parts.skin.indices, Uint32Array).map((v) => own[v]);
+  // The average head, read as gnmModel.js reads it
+  const identity = fs.readFileSync(new URL('gnm_identity.bin', ASSETS)), joints = 8 + identity.readUInt32LE(0) * 52, scale = identity.readFloatLE(joints + 48) / 32767;
+  const head = base.map((v, i) => v + identity.readInt16LE(joints + 52 + i * 2) * scale);
 
   const middle = [0, 0.27, 0.02], size = [0.075, 0.11, 0.095];       // of a head, in metres
   const P = new Float32Array(head.length), right = new Float32Array(head.length);
@@ -38,7 +41,7 @@ export function checkNormals() {
     for (let k = 0; k < 3; k++) { P[i + k] = middle[k] + d[k] / far; right[i + k] = n[k] / len; }
   }
   const N = facing(faces, P), outward = facing(faces, head);
-  calmNormals(faces, P)(N);
+  calmNormals(faces, head)(N);       // weighed on the average head and used on another shape, as in the rig
 
   let sum = 0, most = 0, points = 0;
   for (const o of new Set(faces)) {
@@ -51,8 +54,11 @@ export function checkNormals() {
   return { points, mean: sum / points, most };
 }
 
-/** The net's own unevenness on a round shape leaves up to half a degree. */
-export const normalsOk = ({ points, mean, most }) => points > 400 && mean < 0.25 && most < 0.8;
+/**
+ * 0.16 and 0.45 degrees now: the net's own unevenness on a round shape. Alike weights give 0.46 and 1.44, no evening 0.28
+ * and 1.06, and the nearest miss of five wrong formulas (the two sides of a triangle mixed up) 0.27 and 0.74.
+ */
+export const normalsOk = ({ points, mean, most }) => points > 400 && mean < 0.22 && most < 0.65;
 
 if (process.argv[1] === fileURLToPath(import.meta.url)) {
   const found = checkNormals();
