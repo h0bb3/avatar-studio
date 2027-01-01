@@ -134,7 +134,8 @@ const VERT = /* glsl */ `
     // Roots of neighbouring locks mix, so that the skin does not show in between
     // Short hairs keep their distance: drawn together over a few millimetres each would start with a bend
     vec3 off = S * (o.x * mix(1.05, mix(0.5, 0.95, shorn), rise) * w);
-    off += mix(T * ((o.y * 0.6 - 0.22) * 0.45 * w), N * ((o.y * 0.5 + 0.35) * 0.55 * w), rise);
+    // (so clipped hair keeps its place from root to tip: the change is a hook on a hair of six millimetres)
+    off += mix(T * ((o.y * 0.6 - 0.22) * 0.45 * w), N * ((o.y * 0.5 + 0.35) * 0.55 * w), rise * (1.0 - uBuzz * (1.0 - uBeard)));
     // No hair is quite straight, and some go their own way
     float s = v * len;
     float wob = 0.00045 * smoothstep(0.0, 0.012, s) * (0.4 + 1.2 * q.x) * (1.0 - 0.4 * uBuzz) * (1.0 - 0.7 * shorn);
