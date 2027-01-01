@@ -1048,6 +1048,46 @@ async function main() {
     assertCheck('skin_grain_lies_even_and_the_face_is_round', skin.heads === 11 && skin.triangles > 10000 && skin.lidTriangles > 5000 && skin.drawnOut < 0.02
       && skin.lidsDrawnOut < 0.12 && skin.turnedAway < 0.02 && skin.gazeMm < 0.001 && skin.cornerMm < 0.12, skin);
 
+    // 13b4. The shadow under the jaw has a soft edge on the neck. Measured on the triangles of the skin it was ragged, with
+    // pale spots. A picture with the key light over one without it leaves the light alone, without the skin's own colour
+    const jaw = await page.evaluate(async () => {
+      const s = window.__avatarStudio, W = 640, H = 480, ragged = {};
+      const draw = async () => {
+        const img = new Image();
+        img.src = s.renderPose({ yaw: -1.05, pitch: 0.05, roll: 0, invD: 1, scale: 3400, tx: 280, ty: 60 }, { width: W, height: H }, { height: H }).png;
+        await img.decode();
+        const g = new OffscreenCanvas(W, H).getContext('2d');
+        g.drawImage(img, 0, 0);
+        return g.getImageData(0, 0, W, H).data;
+      };
+      for (const preset of ['elin', 'warmEditorial']) {
+        s.applyPreset(preset);
+        s.setHair({ style: 'bald', beardStyle: 'none' });
+        s.setAppearance({ poreStrength: 0, moles: 0, freckles: 0, wrinkles: 0, skinRoughness: 0.8 });
+        await s.waitForHairReady();
+        s.renderFrames(2);
+        const lit = await draw();
+        s.setStudio({ keyIntensity: 0 });
+        const unlit = await draw();
+        const skin = (i) => unlit[i * 4] > unlit[i * 4 + 2] + 3, value = (v) => (v / 255) ** 2.2 + 0.004;
+        const light = Float32Array.from({ length: W * H }, (_, i) => Math.log(value(lit[i * 4 + 1]) / value(unlit[i * 4 + 1])));
+        const soft = (i) => [-W - 1, -W, -W + 1, -1, 0, 1, W - 1, W, W + 1].reduce((sum, d) => sum + light[i + d], 0) / 9;
+        // From below the mouth down the neck, away from the outline
+        let pixels = 0, edges = 0;
+        for (let y = 172; y < 420; y++) for (let x = 152; x < W - 10; x++) {
+          const i = y * W + x;
+          if (![0, -7, 7, -7 * W, 7 * W].every((d) => skin(i + d))) continue;
+          pixels++;
+          if (Math.abs(4 * soft(i) - soft(i - 2) - soft(i + 2) - soft(i - 2 * W) - soft(i + 2 * W)) > 0.2) edges++;
+        }
+        ragged[preset] = { pixels, edges };
+      }
+      s.setStudio({ lightingPreset: 'studioSoft' });
+      s.applyPreset('nordicStudio');
+      return ragged;
+    });
+    assertCheck('jaw_shadow_has_a_soft_edge', Object.values(jaw).every((j) => j.pixels > 50000 && j.edges < 150), jaw);
+
     // 13c. Swedish decimal & spaced-thousands expansion assertion
     const svTimeline = await page.evaluate(() =>
       window.__avatarStudio.getLipSyncTimeline?.('Hej 3,14 och 1 000', 1.0, 'sv-SE') || null
