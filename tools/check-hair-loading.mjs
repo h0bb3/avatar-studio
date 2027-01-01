@@ -5,14 +5,17 @@ export async function checkHairLoading(browser, url, { assertCheck }) {
     await page.setViewport({ width: 900, height: 700 });
     await page.evaluateOnNewDocument(() => {
       const real = window.fetch, held = {};
-      const faults = window.__faults = { 'mustache-rim.bin': 'hold', 'buzz-rim.bin': 'hold', 'curls.bin': 'hold', 'fullBeard-rim.bin': 'hold', 'goatee-rim.bin': 'missing', 'highBun-rim.bin': 'hold' };
+      const faults = window.__faults = { 'mustache-rim.bin': 'hold', 'buzz-rim.bin': 'hold', 'curls.bin': 'hold', 'fullBeard-rim.bin': 'hold', 'goatee-rim.bin': 'missing', 'sidePart-rim.bin': 'hold', 'highBun-rim.bin': 'hold', 'lowBun-rim.bin': 'hold' };
       window.fetch = async (...args) => {
         const file = String(args[0]).split('/').pop();
         if (faults[file] === 'hold') await (held[file] ??= Promise.withResolvers()).promise;
         const fault = faults[file];
         if (fault === 'missing') return new Response('', { status: 404 });
         const response = await real(...args);
-        return fault === 'cut' ? new Response((await response.arrayBuffer()).slice(0, 100)) : response;
+        if (!fault) return response;
+        const bytes = await response.arrayBuffer();
+        if (fault === 'pointless') new DataView(bytes).setUint32(8, 0, true); // hairs of no points
+        return new Response(fault === 'cut' ? bytes.slice(0, 100) : bytes);
       };
       window.__release = (file, next) => { faults[file] = next; held[file]?.resolve(); };
     });
@@ -22,6 +25,7 @@ export async function checkHairLoading(browser, url, { assertCheck }) {
       const s = window.__avatarStudio, out = {};
       const pause = (ms) => new Promise((done) => setTimeout(done, ms));
       const within = (promise, ms) => Promise.race([promise, pause(ms).then(() => 'waits')]);
+      const missing = async (what) => { for (let i = 0; i < 150 && s.getMissingHair() !== what; i++) await pause(50); return s.getMissingHair(); };
       const toast = async (button) => {
         document.querySelectorAll('.toast').forEach((t) => t.remove());
         [...document.querySelectorAll('button')].find((b) => b.textContent.trim() === button).click();
@@ -40,9 +44,10 @@ export async function checkHairLoading(browser, url, { assertCheck }) {
       await pause(50);
       s.setHair({ style: 'buzz' });
       window.__release('mustache-rim.bin');
-      out.hairStillLoads = await within(both, 1500);
+      out.onlyHairMissing = await missing('the hairstyle "buzz"');
+      out.hairStillLoads = await within(both, 500);
       window.__release('buzz-rim.bin');
-      out.bothAreHere = [await within(both, 20000), s.getMissingHair?.()];
+      out.bothAreHere = [await within(both, 20000), s.getMissingHair()];
 
       // A style nobody wants any more is not waited for
       s.setHair({ style: 'curls' });
@@ -79,26 +84,38 @@ export async function checkHairLoading(browser, url, { assertCheck }) {
 
       // No picture and no model with the wrong beard
       s.setHair({ beardStyle: 'goatee' });
-      out.missing = await s.waitForHairReady();
+      out.missing = await within(s.waitForHairReady(), 20000);
       s.setTab('studio');
       out.toasts = [await toast('Snapshot PNG'), await toast('Export GLB')];
 
-      // A broken file leaves nothing behind, and the style loads once the file is whole
-      s.setHair({ beardStyle: 'none' });
-      await s.waitForHairReady();
+      // The beard comes on a second try, while the hairstyle still loads
+      window.__release('goatee-rim.bin');
+      s.setHair({ style: 'sidePart' });
+      const late = s.waitForHairReady();
+      out.beardCame = await missing('the hairstyle "sidePart"');
+      window.__release('sidePart-rim.bin');
+      out.late = await within(late, 20000);
+
+      window.__release('curls.bin');
+      // A broken file leaves nothing behind. All else is loaded first, or what comes in the background is counted too
+      for (const { id } of (await (await fetch('./assets/hair/manifest.json')).json()).hair) {
+        if (['highBun', 'lowBun'].includes(id)) continue;
+        s.setHair({ style: id });
+        await within(s.waitForHairReady(), 10000);
+      }
       const { verts } = s.getStats();
-      window.__release('highBun-rim.bin', 'cut');
-      s.setHair({ style: 'highBun' });
-      out.broken = await s.waitForHairReady();
-      out.leftovers = s.getStats().verts - verts;
-      window.__release('highBun-rim.bin');
-      await pause(5200);
-      out.again = [await within(s.waitForHairReady(), 20000), s.getMissingHair?.()];
+      out.broken = [];
+      for (const [style, fault] of [['highBun', 'cut'], ['lowBun', 'pointless']]) {
+        window.__release(`${style}-rim.bin`, fault);
+        s.setHair({ style });
+        out.broken.push(await within(s.waitForHairReady(), 20000), s.getStats().verts - verts);
+      }
       return out;
     });
-    const ok = seen.hairStillLoads === 'waits' && seen.bothAreHere[0] === true && seen.bothAreHere[1] === 'the hair' && seen.leftBehind === true
-      && seen.beardLeftBehind[1] < 0.05 && seen.beardLeftBehind[2] > 1 && seen.nextBeard === true && seen.missing === false
-      && seen.toasts.every((t) => t?.includes('failed: the beard "goatee" could not be loaded')) && seen.broken === false && seen.leftovers === 0 && seen.again[0] === true;
+    const ok = seen.onlyHairMissing === 'the hairstyle "buzz"' && seen.hairStillLoads === 'waits' && seen.bothAreHere[0] === true && seen.bothAreHere[1] === 'the hair'
+      && seen.leftBehind === true && seen.beard === true && seen.beardLeftBehind[1] < 0.05 && seen.beardLeftBehind[2] > 1 && seen.nextBeard === true
+      && seen.missing === false && seen.toasts.every((t) => t?.includes('failed: the beard "goatee" could not be loaded'))
+      && seen.beardCame === 'the hairstyle "sidePart"' && seen.late === true && String(seen.broken) === 'false,0,false,0';
     assertCheck('slow_missing_and_broken_hair_files', ok, seen);
   } finally {
     await page.close();

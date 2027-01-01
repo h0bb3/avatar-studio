@@ -197,11 +197,11 @@ function octDecode(src, o, out, w) {
 
 const ROOT_REACH = 0.025; // metres of hair over which a root's own movement dies out
 
-function readGroom(buf) {
+function readGroom(buf, kind) {
   const dv = new DataView(buf);
-  const kind = String.fromCharCode(...new Uint8Array(buf, 0, 4));
-  if (kind !== 'AGR1' && kind !== 'AGH1') throw new Error('Not a hair groom');
   const n = dv.getUint32(4, true), k = dv.getUint32(8, true), m = n * k;
+  const bytes = 40 + m * 6 + n * 2 + (kind === 'AGR1' ? m * 11 + n : n * 11);
+  if (String.fromCharCode(...new Uint8Array(buf, 0, 4)) !== kind || n < 1 || k < 2 || k > 64 || buf.byteLength !== bytes) throw new Error(`Not a whole ${kind} file`);
   const f = Array.from({ length: 7 }, (_, i) => dv.getFloat32(12 + i * 4, true));
   let off = 40;
   const take = (C, count) => { const a = new C(buf, off, count); off += a.byteLength; return a; };
@@ -368,7 +368,6 @@ export function createGroomHair({ beard = false } = {}) {
     }
     rec.mesh.visible = false;
     rec.mesh.add(...strands.meshes);
-    group.add(rec.mesh);
     if (rim) rec.rim = makeRecord(entry, rim, null, null, true);
     return rec;
   }
@@ -383,7 +382,7 @@ export function createGroomHair({ beard = false } = {}) {
 
   function load(id) {
     const entry = entries.get(id);
-    if (!entry) return Promise.resolve(null);
+    if (!entry || gone) return Promise.resolve(null);
     if (!records.has(id)) {
       const load = async (file) => {
         const r = await fetch(`./assets/hair/${file}`);
@@ -394,9 +393,9 @@ export function createGroomHair({ beard = false } = {}) {
       records.set(id, Promise.all([load(entry.bin), shade, entry.rim && load(entry.rim)])
         .then(([buf, map, rimBuf]) => {
           if (gone) { map?.dispose(); return null; }
-          // Both are read before anything is made of them: a broken file must leave nothing behind
-          const locks = readGroom(buf), rim = rimBuf && readGroom(rimBuf);
-          const rec = makeRecord(entry, locks, map, rim);
+          const rec = makeRecord(entry, readGroom(buf, 'AGR1'), map, rimBuf && readGroom(rimBuf, 'AGH1'));
+          // Not before both are made: a broken file must leave nothing behind
+          for (const r of [rec, rec.rim]) if (r) group.add(r.mesh);
           records.set(id, rec);
           return rec;
         })
@@ -477,6 +476,7 @@ export function createGroomHair({ beard = false } = {}) {
   const inv = new THREE.Matrix4();
 
   function update(hair, model, lights) {
+    if (gone) return;
     const { style, color, gray, density, trim = 0 } = hair; // trim: cut to this length, for stubble
     last = [hair, model, lights];
     shared.uHeadMat.value.copy(model.getHeadMatrix());
@@ -491,7 +491,7 @@ export function createGroomHair({ beard = false } = {}) {
     }
     inv.copy(shared.uHeadMat.value).invert();
     shared.uLightHead.value.forEach((v, i) => v.copy(shared.uLightDir.value[i]).transformDirection(inv));
-    if (wanted !== style) { wanted = style; asked++; waiting.forEach((done) => done(null)); }
+    if (wanted !== style) { wanted = style; asked++; waiting.forEach((done) => done()); }
     if (!cage) return;
     if (!entries.has(style)) { show(null, model); return; }
     const rec = records.get(style);
@@ -599,17 +599,16 @@ export function createGroomHair({ beard = false } = {}) {
       const rec = records.get(style);
       return (rec && !(rec instanceof Promise) ? rec : shown)?.shade ?? null;
     },
-    /** Waits until the style last asked for is loaded and shown. False: it could not be loaded, the one before is still on. */
+    /** Waits until the style last asked for is loaded and shown, or could not be: see `getMissing`. */
     async ready() {
-      let change, rec, stop;
+      let change, stop;
       do {
         change = asked;
         // A style nobody wants any more is not waited for
-        rec = await new Promise((done) => { stop = done; waiting.add(done); load(wanted).then(done); });
+        await new Promise((done) => { stop = done; waiting.add(done); load(wanted).then(done); });
         waiting.delete(stop);
       } while (change !== asked);
       if (last) update(...last);
-      return Boolean(rec) || (cage !== null && !entries.has(wanted));
     },
     /** Goes up each time another style is asked for. */
     getAsked: () => asked,
@@ -619,6 +618,8 @@ export function createGroomHair({ beard = false } = {}) {
       gone = true;
       for (const rec of records.values()) if (!(rec instanceof Promise)) release(rec);
       records.clear();
+      shown = null;
+      waiting.forEach((done) => done());
       atlas.dispose();
     },
   };

@@ -460,15 +460,18 @@ export function createHairSystem() {
   const tmpKeyDir = new THREE.Vector3();
   const tmpLashBase = new THREE.Color('#080707');
 
-  const readyPromise = (async () => {
+  let started = false, gone = false;
+  const readyPromise = (async function start() {
     try {
       const resp = await fetch('./assets/hair/manifest.json');
       if (!resp.ok) throw new Error(`manifest HTTP ${resp.status}`);
       const manifest = await resp.json();
       scalpHair.start(manifest);
       beardHair.start(manifest);
+      started = true;
     } catch (err) {
       console.error('[HairSystem] Failed to load hair assets:', err);
+      setTimeout(() => gone || start(), 5000); // as for a style: it may be tried again
     }
     ready = true;
   })();
@@ -917,6 +920,7 @@ export function createHairSystem() {
   }
 
   function dispose() {
+    gone = true;
     scalpHair.dispose();
     beardHair.dispose();
     browMeshRef.mesh?.geometry.dispose();
@@ -934,12 +938,13 @@ export function createHairSystem() {
     // Resolves when the assets in use can be drawn (await it after changing hairstyle)
     waitForReady: async () => {
       await readyPromise;
-      let asked, ok;
+      let asked;
       do { // another hairstyle may be asked for while the beard loads
         asked = scalpHair.getAsked() + beardHair.getAsked();
-        ok = await Promise.all([scalpHair.ready(), beardHair.ready()]);
+        await Promise.all([scalpHair.ready(), beardHair.ready()]);
       } while (asked !== scalpHair.getAsked() + beardHair.getAsked());
-      return ok.every(Boolean);
+      // As it is now: one that failed may have come while the other loaded
+      return started && !gone && !scalpHair.getMissing() && !beardHair.getMissing();
     },
     /** What could not be loaded, in words, after `waitForReady` has answered false. */
     getMissing: () => [['hairstyle', scalpHair], ['beard', beardHair]].filter(([, h]) => h.getMissing()).map(([what, h]) => `the ${what} "${h.getMissing()}"`).join(' and ') || 'the hair',
