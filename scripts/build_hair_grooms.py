@@ -1727,7 +1727,7 @@ def style_curls(gr):
         # Not to either side from the very middle: that leaves a bare spot with hair all round it
         return v3(np.tanh(q[:, 0] / 0.025 + 0.9 * noise3(q, 25, 162)[:, 0]) * 0.6, 0.6, -0.7) + noise3(q, 60, 161) * 1.2
 
-    out.append(rim_hairs(gr, 160, edge, curl=(0.0016, 0.0095)))
+    out.append(rim_hairs(gr, 160, edge, curl=(0.0016, 0.0095), dense=1.35e6, far=0.018))
     return [l if "vi" in l else l | dict(vi=gr.vi[l['root']]) for l in out]
 
 

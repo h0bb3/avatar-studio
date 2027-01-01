@@ -325,7 +325,7 @@ export function createStrands(g, shared, own, { beard, buzz, single, hairs, rim,
       uniforms.uPixel.value = 2 / (camera.projectionMatrix.elements[5] * height);
       const pixel = uniforms.uPixel.value * camera.position.distanceTo(middle.set(0, 0.30, 0.04).applyMatrix4(shared.uHeadMat.value));
       // Close up the bends of a hair show. Where few hairs are drawn, the machine is slow
-      const most = few + (many - few) * (0.25 + 0.75 * share);
+      const most = few + (many - few) * share;
       uniforms.uSteps.value = Math.round(Math.min(most, Math.max(few, few * 0.00019 / pixel)));
       geom.setDrawRange(0, 6 * uniforms.uSteps.value);
       if (!rim) return;
