@@ -1688,9 +1688,11 @@ def style_lowBun(gr):
         out.append(dict(P=resample(P, k)[ok], width=w[ok], tile=tile[ok], root=i[ok], roll=0.15))
 
     def fine(q, u):
-        return comb(q, u) + noise3(q, 30, 139) * 0.25
+        # At the mouth of the parting they go back a little: straight to the side they stand on end there
+        mouth = np.exp(-(((q[:, 0] - line(q)) / 0.022) ** 2)) * smoothstep(0.02, 0.05, q[:, 2])
+        return comb(q, u) + mouth[:, None] * np.array([0.0, 0.22, -0.25]) + noise3(q, 30, 139) * 0.18
 
-    out.append(rim_hairs(gr, 135, hang_free(fine), burn=(0.005, 0.014), nape=(0.005, 0.013)))
+    out.append(rim_hairs(gr, 135, hang_free(fine), bent=22, tuft=0.15, burn=(0.005, 0.014), nape=(0.005, 0.013)))
     # Single hairs beside the parting, to either side: its edge is soft, or it looks like a zip from the front. They are
     # drawn out to a point, which `strandHair.js` takes as hairline: light at the root, each with its own start
     i, rng = gr.roots(3400, 141, where=lambda q: (np.abs(q[:, 0] - line(q)) < 0.0036) * (q[:, 1] > 0.355) * smoothstep(-0.050, -0.030, q[:, 2]))
