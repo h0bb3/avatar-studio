@@ -356,7 +356,7 @@ export function createGroomHair({ beard = false } = {}) {
     mesh.add(...strands.meshes);
     mesh.userData = { assetId: entry.id, bakeExport: () => ({ geometry: bakeGeometry(rec), atlas: atlas.image }) };
     group.add(mesh);
-    if (entry.rimOf) { mesh.castShadow = false; mesh.userData.exportSkip = true; }
+    if (entry.rimOf) { mesh.material.visible = false; mesh.userData.exportSkip = true; }
     const rec = { id: entry.id, ...g, shade, mesh, strands, own, at: new Float32Array(g.centers.length), bind: null, version: -1, pose: -1 };
     if (rimBuf) rec.rim = makeRecord({ id: `${entry.id}-rim`, rimOf: entry.id }, rimBuf, null);
     return rec;
@@ -366,11 +366,13 @@ export function createGroomHair({ beard = false } = {}) {
     const entry = entries.get(id);
     if (!entry) return Promise.resolve(null);
     if (!records.has(id)) {
-      const locks = fetch(`./assets/hair/${entry.bin}`)
-        .then((r) => { if (!r.ok) throw new Error(`HTTP ${r.status} for ${entry.bin}`); return r.arrayBuffer(); });
+      const load = async (file) => {
+        const r = await fetch(`./assets/hair/${file}`);
+        if (!r.ok) throw new Error(`HTTP ${r.status} for ${file}`);
+        return r.arrayBuffer();
+      };
       const shade = entry.shade ? new THREE.TextureLoader().loadAsync(`./assets/hair/${entry.shade}`) : null;
-      const rim = entry.rim ? fetch(`./assets/hair/${entry.rim}`).then((r) => r.arrayBuffer()) : null;
-      records.set(id, Promise.all([locks, shade, rim])
+      records.set(id, Promise.all([load(entry.bin), shade, entry.rim && load(entry.rim)])
         .then(([buf, map, rimBuf]) => { const rec = makeRecord(entry, buf, map, rimBuf); records.set(id, rec); return rec; })
         .catch((err) => {
           console.error('[Hair] Could not load', id, err);

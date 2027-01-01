@@ -164,7 +164,8 @@ const VERT = /* glsl */ `
     // A root is no blunt end
     float root = mix(1.0, smoothstep(0.0, 0.005, s), uFine * (1.0 - uBuzz) * (1.0 - uSoft));
     P += across / max(length(across), 1e-4) * (position.y * 0.5 * wide * root);
-    alpha *= mix(1.0, 1.0 - smoothstep(0.55, 1.0, t), uRim);
+    // Down is paler than hair, and the last of it is hardly seen
+    alpha *= mix(1.0, (1.0 - smoothstep(0.55, 1.0, t)) * smoothstep(0.000012, 0.000046, p1.w), uRim);
     vEdge = vec2(position.y, alpha);
 
     // --- Shade of this hair
@@ -177,7 +178,8 @@ const VERT = /* glsl */ `
     base *= mix(vec3(1.0), mix(vec3(1.06, 1.0, 0.92), vec3(0.98, 1.0, 1.04), smoothstep(0.02, 0.16, dot(base, vec3(0.30, 0.59, 0.11)))), uRim);
     float turned = smoothstep(tone * 0.80, tone * 0.80 + 0.12, uGray);
     turned = mix(uGray * sqrt(uGray), turned, mix(0.70 * apart, 0.9, uRim)) * smoothstep(0.0, 0.05, uGray);
-    base = mix(base, vec3(0.40, 0.395, 0.385) * mix(0.72, 1.20, q.x), turned * 0.96);
+    // (the single ones along the hairline from dark to white, or they fade into the skin)
+    base = mix(base, vec3(0.40, 0.395, 0.385) * mix(mix(0.72, 0.22, uRim), 1.20, q.x), turned * 0.96);
     float lum = dot(base, vec3(0.30, 0.59, 0.11));
     base = mix(base, vec3(lum) * vec3(1.06, 1.0, 0.92), 0.10 + 0.50 * smoothstep(0.03, 0.40, lum));
     vec3 bodyCol = base * (1.0 - 0.45 * lum);

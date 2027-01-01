@@ -541,8 +541,10 @@ def rim_hairs(gr, seed, comb, **own):
     rng = np.random.default_rng(seed)
     p, n, vi, d = gr.rim
     # The line itself wanders, by a millimetre or two over one to three centimetres
-    e = d + 0.0016 * noise3(p, 40, seed)[:, 0] + 0.0010 * noise3(p, 100, seed + 1)[:, 1]
-    dens = np.interp(e, [-0.0075, -0.0045, -0.002, 0.001, 0.005, 0.009, 0.7 * o["far"], o["far"]], [0, 0.07, 0.24, 0.56, 0.92, 1, 0.9, 0.2]) * (e < o["far"])
+    e = d + 0.0022 * noise3(p, 40, seed)[:, 0] + 0.0013 * noise3(p, 110, seed + 1)[:, 1]
+    dens = np.interp(e, [-0.0075, -0.0045, -0.002, 0.001, 0.005, 0.009, 0.7 * o["far"], o["far"]], [0, 0.04, 0.19, 0.54, 0.92, 1, 0.9, 0.2]) * (e < o["far"])
+    # Thicker here and thinner there
+    dens = dens * (1 + 0.7 * noise3(p, 130, seed + 6)[:, 0] * smoothstep(0.012, 0.004, e)).clip(0.25, 1.6)
     # A sideburn is so narrow that these hairs are all it has
     dens = dens * lerp(1, 1.7, in_front_of_ear(p) * smoothstep(-0.001, 0.004, e))
     area = 0.0
@@ -562,7 +564,7 @@ def rim_hairs(gr, seed, comb, **own):
     L = lerp(*(lerp(lerp(f, b, burn), a, back) for f, b, a in zip(o["long"], o["burn"], o["nape"])), into) * rng.uniform(0.35, 1.3, m)
     thick = lerp(*o["thick"], into) * rng.uniform(0.75, 1.25, m) * 1e-3
     # Neighbours lean and bend alike. Only the finest, out on the skin, go their own way
-    turn = 0.30 * noise3(p, 45, seed + 2)[:, 0] + rng.normal(0, 1, m) * lerp(0.40, o["stray"], smoothstep(-0.004, 0.005, e))
+    turn = 0.30 * noise3(p, 45, seed + 2)[:, 0] + rng.normal(0, 1, m) * lerp(0.40, o["stray"], smoothstep(-0.004, 0.005, e)) * (1 + 0.5 * burn)
     bend = 26 * noise3(p, 38, seed + 3)[:, 1] + rng.normal(0, 24, m)
     rise = lerp(0.0004, 0.0024, smoothstep(-0.002, 0.009, e)) * rng.uniform(0.3, 1.3, m) + o["up"] * L
     steps = 12
@@ -589,7 +591,7 @@ def rim_hairs(gr, seed, comb, **own):
     own = tuft[own]
     u = np.linspace(0, 1, P.shape[1])[None, :, None]
     near = P[own] + (p - p[own])[:, None]           # as the middle one goes, each from its own root
-    hold = (0.55 * smoothstep(-0.2, 0.7, noise3(p, 70, seed + 5)[:, 0]) * rng.uniform(0.3, 1, m) * (1 - 2 * o["up"]))[:, None, None]
+    hold = (0.55 * smoothstep(-0.2, 0.7, noise3(p, 70, seed + 5)[:, 0]) * rng.uniform(0.3, 1, m) * (1 - 2 * o["up"]) * (1 - 0.6 * back))[:, None, None]
     near = near - (p - p[own])[:, None] * 0.75 * u
     P = push_out(lerp(P, near, hold * u ** 1.2 * (L[own] / L).clip(0, 1)[:, None, None]), gr.f, gr.fs, 0.0002)
     if o["curl"]:
@@ -1116,8 +1118,8 @@ def curtain(gr, seed, line, count, k, reach=(0.62, 1.0), wide=0.017, clumps=26, 
     P = push_out(P, gr.f, gr.fs, (0.0012 + (0.0030 + 0.0030 * rng.random((m, 1))) * smoothstep(0.0, 0.015, s) * (smoothstep(0.345, 0.315, P[..., 1]) if swing or bangs else 1)))
     wd, tile = soften_edge(gr, i, rng, card_width(k, rng.uniform(*wid, m), tip=0.35), pick_tiles(rng, m, MIXED), reach=0.021)
     # Over the temple they swing in one wide arc: a sharp bend there is a wire's
-    wide_arc = smoothstep(0.270, 0.305, P[..., 1])[..., None]
-    P = push_out(lerp(smooth_path(P, 4), smooth_path(P, 30), wide_arc), gr.f, gr.fs, 0.0010)
+    wide_arc = smoothstep(0.255, 0.300, P[..., 1])[..., None]
+    P = push_out(lerp(smooth_path(P, 4), smooth_path(P, 80), wide_arc), gr.f, gr.fs, 0.0010)
     return dict(falls=True, P=resample_bent(P, k), width=wd, tile=tile, root=i, roll=0.25)
 
 
@@ -1378,7 +1380,7 @@ def long_style(gr, *, seed, part_x, part_bend, layers, ylen, rise, wave=None, cl
         out.append(curtain(gr, seed + 20, line, 900, k, reach=(0.86, 1.0), wide=0.024, clumps=60, wid=(0.0040, 0.0076), deep=0.020, tight=(0.1, 0.45), bangs=bangs))
 
     # Single hairs from the parting itself, to either side: without them its edge is a row of teeth
-    i, rng = gr.roots(2000, seed + 12, where=lambda q: at_part(q) * (np.abs(q[:, 0] - line(q)) < 0.0035))
+    i, rng = gr.roots(2000, seed + 12, where=lambda q: at_part(q) * (np.abs(q[:, 0] - line(q)) < 0.0035) * (inside(q, gr.hairline) > 0.013))
     m = len(i)
     way = np.where(gr.p[i, 0] - line(gr.p[i]) + rng.normal(0, 0.0022, m) >= 0, 1.0, -1.0)
     own = rng.normal(0, 0.22, (m, 3))
@@ -1703,7 +1705,8 @@ def style_curls(gr):
         out.append(dict(P=resample(P, k, 1.0)[ok], width=w[ok], tile=tile[ok], root=i[ok], roll=0.5))
 
     def edge(q, u):
-        return v3(np.sign(q[:, 0]) * 0.6, 0.6, -0.7) + noise3(q, 60, 161) * 1.2
+        # Not to either side from the very middle: that leaves a bare spot with hair all round it
+        return v3(np.tanh(q[:, 0] / 0.025 + 0.9 * noise3(q, 25, 162)[:, 0]) * 0.6, 0.6, -0.7) + noise3(q, 60, 161) * 1.2
 
     out.append(rim_hairs(gr, 160, edge, curl=(0.0016, 0.0095)))
     return [l if "vi" in l else l | dict(vi=gr.vi[l['root']]) for l in out]

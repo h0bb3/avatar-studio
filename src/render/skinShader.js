@@ -687,7 +687,7 @@ export function createSkinMaterial(textures = {}, opts = {}) {
         #endif
         float scalpUnder = hairOver.r * uHairlineTint;
         // The hairs of the hairline take a little of the light from the skin between them
-        baseCol *= 1.0 - vec3(0.10, 0.13, 0.15) * hairOver.b;
+        baseCol *= 1.0 - vec3(0.10, 0.13, 0.15) * (hairOver.b * uHairlineTint);
         if (scalpUnder > 0.005) {
           float hairLum = dot(uHairColor, vec3(0.2126, 0.7152, 0.0722));
           vec3 effHairCol = mix(uHairColor, vec3(mix(0.42, 0.78, hairLum)), clamp(uHairGray, 0.0, 1.0));
