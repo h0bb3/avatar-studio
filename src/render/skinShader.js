@@ -320,7 +320,7 @@ export function createSkinMaterial(textures = {}, opts = {}) {
         // Height of the skin in a groove one deep between nose and lip, p as the head lies at rest (groove() in export_shape.py).
         // Only there: the back of the neck is as high up and as near the middle, and higher up the width ends in nothing
         float groove(vec3 p) {
-          float up = p.y - uGroove.y, tall = uGroove.w - uGroove.y, t = up / (up < 0.0 ? min(tall, 0.0113) : tall);   // no further into the red on a long lip
+          float t = (p.y - uGroove.y) / (uGroove.w - uGroove.y);
           if (p.z < 0.05 || t < -0.45 || t > 1.35) return 0.0;
           float x = abs(p.x - mix(uGroove.x, uGroove.z, t)) / mix(uGrooveWide.x, uGrooveWide.y, t);
           float across = (x < 1.0 ? -0.5 - 0.5 * cos(3.14159265 * x) : 0.0) + 0.12 * exp(-(x - 1.0) * (x - 1.0) / 0.16);
