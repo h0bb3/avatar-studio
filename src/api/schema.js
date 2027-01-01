@@ -117,9 +117,9 @@ const sliderProps = Object.fromEntries(
         : key === 'age'
         ? 'How old the head and its skin are, learned from real people: -1 a teenager, -0.5 mid-twenties, 0 about 35, 0.5 about 45, 1 between 45 and 60 (older with gray hair). Changes shape, lips, skin colour, pores, wrinkles and sun spots; the settings for wrinkles, poreStrength and ageSpots add to it. Gray hair is set apart. A face fitted to photos starts at 0, whatever its age, and is made younger or older from there.'
         : key === 'lipBow'
-        ? "Cupid's bow: how far the edge of the upper lip dips between its two tops. -1 next to flat, 0 ordinary for this face (about 1.2 mm, a little more on men and on the young, and different on every faceSeed), 1 clear (2.5 mm, what one person in fifty has)."
+        ? "Cupid's bow: how far the edge of the upper lip dips between its two tops. -1 next to flat, 0 ordinary for this face (about 1.5 mm, a little more on men and on the young, and different on every faceSeed), 1 clear (3 mm, as much as people have)."
         : key === 'philtrum'
-        ? 'The groove between nose and upper lip: -1 next to smooth, 0 ordinary for this face (about 2 mm deep, shallower with age, and different on every faceSeed), 1 deep with clear ridges (4 mm).'
+        ? 'The groove between nose and upper lip: -1 next to smooth, 0 ordinary for this face (about 1.2 mm deep, shallower with age, and different on every faceSeed), 1 deep with clear ridges (2.3 mm).'
         : key === 'lidFold'
         ? 'Fold of the upper eyelid: -1 none, with skin over the corner by the nose (monolid with epicanthus), -0.6 a low narrow fold, 0 ordinary, 1 deep and high. Does not move the brows.'
         : `Semantic identity slider "${key}" in [-1, 1].`,

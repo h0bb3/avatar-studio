@@ -1055,7 +1055,7 @@ async function main() {
       const edge = lips.upper.at(-1), mid = (edge.length - 1) / 2, mm = (v) => Number((1000 * v).toFixed(2));
       const [lip, , left, right] = lips.groove.points;
       const measure = () => {
-        const p = s._model.getIdentityOrigVertices(), y = (c) => p[edge[c] * 3 + 1], z = (v) => p[v * 3 + 2];
+        const p = (s.renderFrames(1), s.getRestingHead()), y = (c) => p[edge[c] * 3 + 1], z = (v) => p[v * 3 + 2];
         const top = (way) => Math.max(...[2, 3, 4].map((c) => y(mid + way * c)));
         return { bow: mm((top(-1) + top(1)) / 2 - y(mid)), lip: mm(z(lip) - (z(left) + z(right)) / 2) };
       };

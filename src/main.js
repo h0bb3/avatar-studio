@@ -1335,7 +1335,7 @@ async function init() {
       ui?.syncAsymmetry?.(state.asymmetry);
       gnmModel.setIdentityDetail(detail);
       state.restingFace = { ...rest }; // expression edits change this copy, not the fit
-      applySemanticSliders({ lidFold: 0, age: 0, lipBow: 0, philtrum: 0, ...fit.sliders }, true); // these are not read from photos: not the last avatar's
+      applySemanticSliders({ lidFold: 0, age: 0, lipBow: 0, philtrum: 0, ...fit.sliders }, true); // not read from photos, the last two when only the coarse fit worked: not the last avatar's
       photoState.poses = fit.poses;
 
       // Apply calibrated appearance estimates
@@ -1983,6 +1983,8 @@ async function init() {
       renderFrameNow(0);
     },
     getEyeForwardVectors: () => gnmModel.getEyeForwardVectors?.(),
+    /** For the checks: every point of the head at rest, x, y and z in metres. */
+    getRestingHead: () => gnmModel.getIdentityOrigVertices(),
     /** For the checks: the skin's triangles, and where their corners lie, face and have their grain. `inner`: wet or in the mouth. `lids`: first and last point of the lids. */
     getSkin: () => {
       const { geom: { index, attributes: a }, lids } = gnmModel.getSkinSurface();

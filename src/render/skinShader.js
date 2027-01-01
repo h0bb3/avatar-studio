@@ -382,7 +382,7 @@ export function createSkinMaterial(textures = {}, opts = {}) {
         vec3 lidLine;      // how deep the folds under the eye are here, and one pixel to the right and up
         vec3 crepe;        // the same of the crepe
         vec3 cornered;     // and of the crease beyond the outer corner
-        float grooveWall = 0.0;      // how steep the side of the groove between nose and lip is here
+        float grooveWall = 0.0;      // how steep the side of the groove between nose and lip is here, where it turns away from the eye
 
         // The grain of the skin, laid on the person's own head from the sides it faces, so that it is as dense and as even
         // in all directions everywhere. Nine sides: with three, skin halfway between two is drawn out 1.4 times. No more
@@ -871,7 +871,7 @@ export function createSkinMaterial(textures = {}, opts = {}) {
           vec2 slope = 0.8 * uGrooveDeep.x * vec2(groove(vGrain.xy + vec2(1e-4, 0.0)) - grooved, groove(vGrain.xy + vec2(0.0, 1e-4)) - grooved) * 1e4;
           vec3 ahead = (viewMatrix * vec4(uHeadTurn[2], 0.0)).xyz;
           normal = normalize(normal - max(dot(normal, ahead), 0.0) * (viewMatrix * vec4(uHeadTurn * vec3(slope, 0.0), 0.0)).xyz);
-          grooveWall = min(1.0, 4.0 * length(slope));
+          grooveWall = min(1.0, 4.0 * length(slope)) * (1.0 - smoothstep(0.35, 0.80, dot(normal, normalize(vViewPosition))));
           if (lidLine.x > 0.0) normal = perturbByHeight(normal, stepX, stepY, lidLine.x - lidLine.y, lidLine.x - lidLine.z, 0.00008);
 
           vec4 wSmoothN = evalSmoothWrinkles(vCrease);
@@ -945,8 +945,9 @@ export function createSkinMaterial(textures = {}, opts = {}) {
           reflectedLight.indirectDiffuse += diffuseColor.rgb * RECIPROCAL_PI * uKeyLightColor * uKeyLightPower * max(uKeyLightDir.z, 0.0) * vec3(0.30, 0.175, 0.13) * seep;
           // The thin skin of the lids hardly shines
           lipShade *= (1.0 - 0.55 * vLidSkin.z * (1.0 - max(vLid.x, vLid.y))) * (1.0 - 0.8 * max(lidShade, 0.75 * lidCast));
-          // In the groove between nose and lip the two sides shade each other: the blue side lamp drew a thin violet line there
-          lipShade *= 1.0 - 0.45 * grooveWall;
+          // A side of the groove between nose and lip that turns away from the eye lies in the shade of the other: the blue
+          // side lamp drew a thin violet line there
+          lipShade *= 1.0 - 0.6 * grooveWall;
           // The rounded front of the wet edge caught the lamps from the side as a hard white wire
           lipShade *= 1.0 - 0.6 * smoothstep(0.0, 0.3, vLid.x) * (1.0 - vLid.y);
           // Tears stand along the inside of the lower edge, and what light there is glints in them, here more and there less
