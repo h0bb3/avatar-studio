@@ -11,6 +11,9 @@ import * as THREE from 'three';
 THREE.ShaderChunk.shadowmap_pars_fragment = THREE.ShaderChunk.shadowmap_pars_fragment.replace(
   'float getShadow(',
   /* glsl */ `
+  #ifdef SHADOW_LEANS
+    uniform mat4 directionalShadowMatrix[ NUM_DIR_LIGHT_SHADOWS ];
+  #endif
   float softboxShadow( sampler2D map, vec2 mapSize, float bias, float softbox, vec4 coord ) {
     vec3 p = coord.xyz / coord.w;
     if ( p.z > 1.0 || any( lessThan( p.xy, vec2( 0.0 ) ) ) || any( greaterThan( p.xy, vec2( 1.0 ) ) ) ) return 1.0;
@@ -23,12 +26,15 @@ THREE.ShaderChunk.shadowmap_pars_fragment = THREE.ShaderChunk.shadowmap_pars_fra
     // turns past the lamp, and the shadow under the jaw got a ragged edge with pale spots.
     vec2 lean = vec2( 0.0 ), aside = vec2( 0.0 );
     #ifdef SHADOW_LEANS
-      vec3 z = directionalLights[ 0 ].direction, x = normalize( cross( viewMatrix[ 1 ].xyz, z ) ); // axes of the lamp's map
-      vec3 n = normalize( vNormal );
-      n = vec3( dot( n, x ), dot( n, cross( z, x ) ), dot( n, z ) );
-      lean = n.xy / max( n.z, 0.25 ) / deep;
+      // Across, up and into the lamp's map, each as long as a metre is in the map; and the normal along them
+      mat3 axes = transpose( mat3( directionalShadowMatrix[ 0 ] ) );
+      vec3 size = vec3( length( axes[ 0 ] ), length( axes[ 1 ] ), length( axes[ 2 ] ) );
+      vec3 n = inverseTransformDirection( vNormal, viewMatrix );
+      vec2 away = vec2( dot( n, axes[ 0 ] ), dot( n, axes[ 1 ] ) );
+      float facing = - dot( n, axes[ 2 ] ) / size.z;
+      lean = away / ( size.xy * size.xy ) * size.z / max( facing, 0.25 );
       // The light that still reaches skin turned away (litSkin) comes in over its own horizon, so look past that
-      aside = n.xy * 0.18 * max( 0.3 - n.z, 0.0 ) * deep;
+      aside = away / size.z * 0.18 * max( 0.3 - facing, 0.0 );
     #endif
     float turn = 6.2831853 * fract( 52.9829189 * fract( dot( gl_FragCoord.xy, vec2( 0.06711056, 0.00583715 ) ) ) );
     float spread = softbox * 0.01 * deep;
@@ -45,6 +51,7 @@ THREE.ShaderChunk.shadowmap_pars_fragment = THREE.ShaderChunk.shadowmap_pars_fra
     float gap = sum / hits;
     float width = clamp( gap * spread, 1.5 / mapSize.x, 0.02 );
     vec2 middle = gap * aside;
+    middle *= min( 1.0, 0.6 * width / max( length( middle ), 1e-6 ) ); // or light leaks in far behind the jaw
     float lit = 0.0;
     for ( int i = 0; i < 24; i ++ ) {
       float a = float( i ) * 2.3999632 + turn;
