@@ -1985,6 +1985,15 @@ async function init() {
     getEyeForwardVectors: () => gnmModel.getEyeForwardVectors?.(),
     /** For the checks: a copy of every point of the head at rest, x, y and z in metres. */
     getRestingHead: () => gnmModel.getIdentityOrigVertices().slice(),
+    /**
+     * For the checks: the spectacles in pieces, and the skin they are fitted to. `index` are triangles of points in
+     * `getRestingHead()`, and the points of the pieces lie in the same space.
+     */
+    getEyewearFit: () => {
+      eyewear.update(state.eyewear);
+      const { skinIndices, skinRenderToOrig } = gnmModel.getPhotoFitData();
+      return { pieces: eyewear.pieces(), head: gnmModel.getIdentityOrigVertices(), index: skinIndices.map((i) => skinRenderToOrig[i]) };
+    },
     /** For the checks: the skin's triangles, and where their corners lie, face and have their grain. `inner`: wet or in the mouth. `lids`: first and last point of the lids. */
     getSkin: () => {
       const { geom: { index, attributes: a }, lids } = gnmModel.getSkinSurface();

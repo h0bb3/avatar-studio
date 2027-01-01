@@ -14,6 +14,7 @@ import { fileURLToPath } from 'node:url';
 import puppeteer from 'puppeteer-core';
 import { checkRecipes } from './check-recipes.mjs';
 import { checkHairLoading } from './check-hair-loading.mjs';
+import { checkEyewear } from './check-eyewear.mjs';
 import { checkNormals, normalsOk } from './check-normals.mjs';
 
 const __filename = fileURLToPath(import.meta.url);
@@ -1199,6 +1200,7 @@ async function main() {
     });
 
     await checkRecipes(page, { assertCheck, snap, outDir: OUT_DIR });
+    await checkEyewear(page, { assertCheck });
 
     // 8. Mobile 390x844 (bust)
     await page.setViewport({ width: 390, height: 844, deviceScaleFactor: 2 });

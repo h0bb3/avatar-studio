@@ -1,14 +1,75 @@
 /**
- * Spectacles fitted to the head: rims, bridge, nose pads and temples.
+ * Spectacles fitted to the head, the way an optician does it: the front stands clear of the eyes, brows and cheeks, the
+ * pads lie flat against the sides of the nose, and the temples rest where the ears grow out of the head.
  *
- * Everything is measured on the identity shape without expressions, so the
- * frame keeps its place while the face moves. It follows the head rigidly.
+ * Everything is measured on the head at rest, so the frame keeps its place while the face moves. It follows the head rigidly.
  */
 import * as THREE from 'three';
 import { EYEWEAR_STYLES } from '../api/eyewearStyles.js';
+import { castAt, linesAlong, trianglesNear } from './skinCast.js';
 
-const TILT = 0.10; // lenses lean in at the bottom
-const CLEARANCE = 0.0025;
+const TILT = 0.10; // the lenses lean in at the bottom
+const WRAP = 0.06; // and follow the face round
+const CORNEA = 0.0146; // from the middle of the eye to the front of it
+const VERTEX = 0.0125; // from there to the lens: room for the lashes
+const CLEARANCE = 0.0014; // between the front and the skin
+const PAD = { wide: 0.0034, high: 0.0062, thick: 0.0019 }; // half sizes, and how thick the silicone is
+
+const V = (x, y, z) => new THREE.Vector3(x, y, z);
+const UP = V(0, 1, 0);
+const FORWARD = V(0, 0, 1);
+const bend = (v, power) => Math.sign(v) * Math.abs(v) ** power;
+const clamp = (v, a, b) => Math.min(b, Math.max(a, v));
+const through = (points, count, closed = false) => {
+  const out = new THREE.CatmullRomCurve3(points, closed, 'centripetal').getSpacedPoints(count);
+  return closed ? out.slice(0, -1) : out;
+};
+const bezier = (a, b, c, d, count) => new THREE.CubicBezierCurve3(a, b, c, d).getPoints(count);
+
+/** A surface through rings of equally many points. */
+function skinOver(rings, closed = false) {
+  const n = rings[0].length;
+  const index = [];
+  for (let r = 0; r < rings.length - (closed ? 0 : 1); r++) {
+    const [a, b] = [r * n, ((r + 1) % rings.length) * n];
+    for (let i = 0; i < n; i++) {
+      const j = (i + 1) % n;
+      index.push(a + i, a + j, b + i, a + j, b + j, b + i);
+    }
+  }
+  const g = new THREE.BufferGeometry();
+  g.setAttribute('position', new THREE.Float32BufferAttribute(rings.flat().flatMap((p) => [p.x, p.y, p.z]), 3));
+  g.setIndex(index);
+  g.computeVertexNormals();
+  return g;
+}
+
+/**
+ * A rod along `points` with round ends. Its section is `deep` (half) towards `facing` and `wide` across; `square` is 2 for
+ * an oval and more for a slab with rounded edges. `grow(0 to 1)` scales `wide`, and `deep` with it, but a slab gets a little thinner where it is wider.
+ */
+function rod(points, { wide, deep = wide, square = 2, facing = FORWARD, closed = false, sides = 14, grow = () => 1 }) {
+  const last = points.length - 1;
+  const ends = [[0, 1], [0.5, 0.87], [0.87, 0.5]];
+  const stops = points.map((_, i) => [i, 1, 0]);
+  if (!closed) {
+    stops.unshift(...ends.map(([size, out]) => [0, size, -out]));
+    stops.push(...ends.map(([size, out]) => [last, size, out]).reverse());
+  }
+  return skinOver(stops.map(([i, size, out]) => {
+    const t = (closed ? points[(i + 1) % points.length] : points[Math.min(last, i + 1)]).clone()
+      .sub(closed ? points[(i + last) % points.length] : points[Math.max(0, i - 1)]).normalize();
+    const v = facing.clone().addScaledVector(t, -facing.dot(t)).normalize();
+    const u = v.clone().cross(t);
+    const k = grow(i / last);
+    const [w, d] = [size * wide * k, size * deep * (square > 2 ? k ** -0.25 : k)];
+    return Array.from({ length: sides }, (_, j) => {
+      const a = (j / sides) * 2 * Math.PI;
+      return points[i].clone().addScaledVector(t, out * Math.min(wide, deep) * (closed ? 0 : 0.9))
+        .addScaledVector(u, w * bend(Math.cos(a), 2 / square)).addScaledVector(v, d * bend(Math.sin(a), 2 / square));
+    });
+  }), closed);
+}
 
 export function createEyewear(gnmModel) {
   const group = new THREE.Group();
@@ -19,39 +80,78 @@ export function createEyewear(gnmModel) {
   const lens = new THREE.MeshPhysicalMaterial({
     name: 'eyewearLens', transparent: true, roughness: 0.03, metalness: 0, depthWrite: false, side: THREE.DoubleSide, specularIntensity: 0.6,
   });
+  const silicone = new THREE.MeshPhysicalMaterial({ name: 'eyewearPad', color: '#f0e9df', transparent: true, opacity: 0.34, roughness: 0.16, metalness: 0 });
+  // Clear silicone shows at its edge and by what it mirrors, more than by its colour
+  silicone.onBeforeCompile = (shader) => {
+    shader.fragmentShader = shader.fragmentShader.replace('#include <opaque_fragment>', `
+      float edge = 1.0 - abs( dot( normalize( normal ), normalize( vViewPosition ) ) );
+      diffuseColor.a = clamp( diffuseColor.a * mix( 0.65, 2.1, edge * edge ) + dot( totalSpecular, vec3( 0.5 ) ), 0.0, 1.0 );
+      #include <opaque_fragment>`);
+  };
   const data = gnmModel.getPhotoFitData();
+  const triangles = Array.from(data.skinIndices, (i) => data.skinRenderToOrig[i]);
   const skin = [...new Set(data.skinRenderToOrig)];
-  const eyes = ['left', 'right'].map((s) => new THREE.Vector3(...gnmModel.anchors.eyeCenters[s].center));
-  let shapeKey = null;
+  const eyes = ['left', 'right'].map((s) => V(...gnmModel.anchors.eyeCenters[s].center));
+  const ears = ['earLeft', 'earRight'].map((e) => gnmModel.anchors.landmarks[e]);
+  // The skin a frame can come near, with room for what identities do to it
+  const region = (keep) => trianglesNear(data.basePos, triangles, keep);
+  const parts = {
+    front: region((x, y, z) => z > 0.045 && y > 0.235 && y < 0.37 && Math.abs(x) < 0.075),
+    nose: region((x, y, z) => z > 0.085 && y > 0.275 && y < 0.335 && Math.abs(x) < 0.03),
+    sides: [1, -1].map((s) => region((x, y, z) => s * x > 0.045 && y > 0.235 && y < 0.34 && z > -0.045 && z < 0.11)),
+    ears: [1, -1].map((s) => region((x, y, z) => s * x > 0.06 && y > 0.25 && y < 0.34 && z > -0.02 && z < 0.06)),
+  };
+  // and the skin around each eye, which its joint moves with
+  const lids = eyes.map((e) => skin.flatMap((v) => {
+    const d2 = (data.basePos[v * 3] - e.x) ** 2 + (data.basePos[v * 3 + 1] - e.y) ** 2;
+    return d2 > 0.0004 || data.basePos[v * 3 + 2] < 0.08 ? [] : [[v, Math.exp(-d2 / 0.0001)]];
+  }));
+  let shapeVersion = -1;
   let styleKey = '';
-  let shape = null;
+  let head = null;
   let shadows = false; // a thin wire so near the skin only leaves scraps of a shadow
 
-  function identityShape(z) {
-    const pos = Float32Array.from(data.meanPos);
-    for (let k = 0; k < z.length; k++) {
-      const w = (z[k] * data.idScales[k]) / 32767;
-      if (w) for (let i = 0, o = k * pos.length; i < pos.length; i++) pos[i] += w * data.idQ[o + i];
-    }
-    return pos;
-  }
-
-  /** Surface height towards the camera in a box around (x, y). */
-  function frontOf(pos, x, y, rx, ry) {
-    let best = -Infinity;
-    for (const v of skin) {
-      if (Math.abs(pos[v * 3] - x) < rx && Math.abs(pos[v * 3 + 1] - y) < ry) best = Math.max(best, pos[v * 3 + 2]);
-    }
-    return best;
-  }
-
-  /** Half width of the head beside a temple, without the outer ear. */
-  function sideAt(pos, y, z, sign) {
-    let best = 0;
-    for (const v of skin) {
-      if (Math.abs(pos[v * 3 + 1] - y) < 0.004 && Math.abs(pos[v * 3 + 2] - z) < 0.005) best = Math.max(best, sign * pos[v * 3]);
-    }
-    return best;
+  /** What the frame is fitted to: where the eyes are, the face seen from the front and the sides of the head. */
+  function measure(pos) {
+    const forward = linesAlong(2, pos, parts.front);
+    const sideways = parts.sides.map((list) => linesAlong(0, pos, list));
+    const upwards = parts.ears.map((list) => linesAlong(1, pos, list));
+    const eyesAt = eyes.map((e, k) => {
+      const sum = lids[k].reduce((all, [, w]) => all + w, 0);
+      return V(...['x', 'y', 'z'].map((a, q) => e[a] + lids[k].reduce((all, [v, w]) => all + w * (pos[v * 3 + q] - data.basePos[v * 3 + q]), 0) / sum));
+    });
+    const earsAt = ears.map((v) => V(pos[v * 3], pos[v * 3 + 1], pos[v * 3 + 2]));
+    const reach = (x, y) => forward(x, y)[0]?.at ?? -Infinity;
+    return {
+      eyes: eyesAt,
+      ears: earsAt,
+      /** How far forward the face reaches. */
+      front: reach,
+      /** How much further forward a point must be to stand `gap` from the face, square to it. */
+      push: (p, gap) => {
+        const e = 0.0008;
+        const slope = Math.hypot((reach(p.x + e, p.y) - reach(p.x - e, p.y)) / (2 * e), (reach(p.x, p.y + e) - reach(p.x, p.y - e)) / (2 * e));
+        return reach(p.x, p.y) + gap * Math.hypot(1, Number.isFinite(slope) ? slope : 0) - p.z;
+      },
+      nose: (at) => trianglesNear(pos, parts.nose, (x, y, z) => Math.hypot(x - at.x, y - at.y, z - at.z) < 0.012),
+      cast: (list, o, d) => castAt(pos, list, o.toArray(), d.toArray()),
+      /** Half width of the head itself at a height and depth. The ear stands outside it. */
+      side: (k, y, z) => {
+        const s = k ? -1 : 1;
+        const hits = sideways[k](y, z).filter((h) => h.out * s > 0).map((h) => h.at * s).filter((x) => x > 0.04);
+        return hits.length ? (z < earsAt[k].z + 0.03 ? Math.min : Math.max)(...hits) : 0;
+      },
+      /** How wide the gap between the head and the ear is there. */
+      slot: (k, y, z) => {
+        const s = k ? -1 : 1;
+        const hits = sideways[k](y, z).map((h) => ({ x: h.at * s, out: h.out * s > 0 })).filter((h) => h.x > 0.04).sort((a, b) => a.x - b.x);
+        const first = hits.findIndex((h) => h.out);
+        const ear = hits.slice(first).find((h) => !h.out);
+        return ear ? ear.x - hits[first].x : Infinity;
+      },
+      /** The first skin below a point beside the head. */
+      floor: (k, x, y, z) => upwards[k](k ? -x : x, z).find((h) => h.at < y && h.out > 0)?.at ?? -Infinity,
+    };
   }
 
   function clear() {
@@ -61,142 +161,278 @@ export function createEyewear(gnmModel) {
     }
   }
 
-  function add(geometry, material, name) {
+  function add(part, geometry, material = frame) {
     const mesh = new THREE.Mesh(geometry, material);
-    mesh.name = name;
+    mesh.name = material === lens ? 'eyewear_lens' : material === silicone ? 'eyewear_pad' : 'eyewear_frame';
+    mesh.userData.part = part;
     mesh.castShadow = shadows && material === frame;
     mesh.receiveShadow = material === frame;
-    if (material === lens) mesh.renderOrder = 6;
+    if (material !== frame) mesh.renderOrder = material === lens ? 6 : 5;
     group.add(mesh);
   }
-  const tube = (points, radius, closed = false, segments = 40) =>
-    add(new THREE.TubeGeometry(new THREE.CatmullRomCurve3(points, closed, 'centripetal'), segments, radius, 10, closed), frame, 'eyewear_frame');
-  const ball = (p, radius) => add(new THREE.SphereGeometry(radius, 14, 10).translate(p.x, p.y, p.z), frame, 'eyewear_frame');
+
+  /**
+   * The place for a pad on one side of the nose: near the height `y` and the depth `z`, and not too far from 9 mm beside
+   * the ridge. `c` is its middle on the skin, `n` points out from it, `v` up along the nose and `u` across. `skinAt` tells
+   * how high the skin stands over that plane.
+   */
+  function seat(sign, y, z) {
+        const middle = (head.eyes[0].x + head.eyes[1].x) / 2;
+    const ridge = (h) => {
+      let [sum, x, top] = [0, 0, -Infinity];
+      for (let d = -0.007; d <= 0.007; d += 0.0005) top = Math.max(top, head.front(middle + d, h));
+      for (let d = -0.007; d <= 0.007; d += 0.0005) {
+        const w = Math.exp((head.front(middle + d, h) - top) / 0.0007);
+        sum += w;
+        x += w * (middle + d);
+      }
+      return V(x / sum, h, top);
+    };
+    const r = ridge(y);
+    let best = null;
+    for (let d = 0.0055; d <= 0.0145; d += 0.0002) {
+      const at = head.front(r.x + sign * d, y);
+      const cost = ((at - z) / 0.003) ** 2 + ((d - 0.0092) / 0.002) ** 2;
+      if (!best || cost < best.cost) best = { cost, c: V(r.x + sign * d, y, at) };
+    }
+    const along = ridge(y + 0.005).sub(ridge(y - 0.005)).normalize().add(UP).normalize();
+    const c = best.c;
+    const nearby = head.nose(c);
+    const e = 0.0015;
+    const n = V(head.front(c.x - e, y) - head.front(c.x + e, y), head.front(c.x, y - e) - head.front(c.x, y + e), 2 * e).normalize();
+    const [u, v] = [V(0, 0, 0), V(0, 0, 0)];
+    const skinAt = (a, b) => {
+      const o = c.clone().addScaledVector(u, a).addScaledVector(v, b).addScaledVector(n, 0.012);
+      const h = 0.012 - head.cast(nearby, o, n.clone().negate());
+      return Math.abs(h) < 0.008 ? h : 0;
+    };
+    for (let round = 0; round < 4; round++) {
+      v.copy(along).addScaledVector(n, -along.dot(n)).normalize();
+      u.copy(v).cross(n);
+      let [lift, across, up, count, aa, bb] = [0, 0, 0, 0, 0, 0];
+      for (let i = -2; i <= 2; i++) {
+        for (let j = -3; j <= 3; j++) {
+          const [a, b] = [(i / 2) * PAD.wide * 0.8, (j / 3) * PAD.high * 0.8];
+          const h = skinAt(a, b);
+          lift += h;
+          across += h * a;
+          up += h * b;
+          aa += a * a;
+          bb += b * b;
+          count++;
+        }
+      }
+      c.addScaledVector(n, lift / count);
+      n.addScaledVector(u, -across / aa).addScaledVector(v, -up / bb).normalize();
+    }
+    return { c, n, u, v, skinAt };
+  }
+
+  /** A cushion on a seat: its underside follows the skin, or lies `low` above it. It is `thick` and rounded at the edge. */
+  function cushion({ c, n, u, v, skinAt }, { wide, high, thick, low }) {
+    const corners = Array.from({ length: 28 }, (_, k) => [wide * bend(Math.cos((k / 14) * Math.PI), 0.85), high * bend(Math.sin((k / 14) * Math.PI), 0.85)]);
+    const ring = (size) => corners.map(([a, b]) => ({ a: size * a, b: size * b, base: low ?? clamp(skinAt(size * a, size * b), -0.002, 0.0017) + 0.00002 }));
+    const [middle, third, most, near, edge] = [0, 0.35, 0.7, 0.92, 1].map(ring);
+    return skinOver([[middle, 0], [third, 0], [most, 0], [near, 0], [edge, 0.25], [edge, 0.6], [near, 0.88], [most, 1], [third, 1.02], [middle, 1.02]].map(([points, up]) => points
+      .map(({ a, b, base }) => c.clone().addScaledVector(u, a).addScaledVector(v, b).addScaledVector(n, base + up * ((low || 0) + thick - base)))));
+  }
 
   function build(state) {
     clear();
     const style = EYEWEAR_STYLES[state.style];
-    const pos = shape;
-    const at = (v) => new THREE.Vector3(pos[v * 3], pos[v * 3 + 1], pos[v * 3 + 2]);
-    // The eye joints move with the skin around them.
-    const near = eyes.map((e) => {
-      let sum = 0;
-      const shift = new THREE.Vector3();
-      for (const v of skin) {
-        const d2 = (data.basePos[v * 3] - e.x) ** 2 + (data.basePos[v * 3 + 1] - e.y) ** 2;
-        if (d2 > 0.0004 || data.basePos[v * 3 + 2] < 0.08) continue;
-        const w = Math.exp(-d2 / 0.0001);
-        sum += w;
-        for (const [q, a] of ['x', 'y', 'z'].entries()) shift[a] += w * (pos[v * 3 + q] - data.basePos[v * 3 + q]);
-      }
-      return e.clone().addScaledVector(shift, 1 / Math.max(sum, 1e-9));
-    });
-    const half = (near[0].x - near[1].x) / 2;
-    const middle = (near[0].x + near[1].x) / 2;
+    const { side, slot, floor } = head;
+    const half = (head.eyes[0].x - head.eyes[1].x) / 2;
+    const middle = (head.eyes[0].x + head.eyes[1].x) / 2;
     const scale = state.size * (half / 0.0309);
     const rx = style.rx * scale;
     const ry = style.ry * scale * state.lensHeight;
     const wire = style.wire * state.thickness;
+    const slab = Boolean(style.acetate);
+    const rim = slab ? { wide: wire * 1.1, deep: wire * 0.95, square: 3.6, sides: 20 } : { wide: wire, deep: wire };
     shadows = wire >= 0.0016;
-    const y = (near[0].y + near[1].y) / 2 - 0.001 + state.height * 0.01;
-    // Keep room for the bridge between large lenses.
-    const cx = Math.max(half + 0.0005, rx + 0.0065);
-    let z = -Infinity;
-    for (const s of [1, -1]) z = Math.max(z, frontOf(pos, middle + s * cx, y, rx * 0.75, ry * 0.75));
-    z += CLEARANCE + wire;
-    const lean = (p) => new THREE.Vector3(p.x, p.y, z + (p.y - y) * TILT - (Math.abs(p.x - middle) - cx) * 0.06);
+    const y = (head.eyes[0].y + head.eyes[1].y) / 2 - 0.001 + state.height * 0.01;
+    let cx = Math.max(half + 0.0005, rx + 0.0075 + (slab ? wire * 0.6 : 0));
+    let z = 0;
 
-    const outline = (sign, inset = 0, count = 56) => Array.from({ length: count }, (_, i) => {
-      const a = (i / count) * 2 * Math.PI;
-      const c = Math.cos(a);
-      const s = Math.sin(a);
-      const e = 2 / style.power;
-      // Aviators and classic frames narrow towards the nose at the bottom.
+    const lean = (p) => V(p.x, p.y, z + (p.y - y) * TILT - (Math.abs(p.x - middle) - cx) * WRAP);
+    const around = (sign, a, inset = 0) => {
+      const [c, s, e] = [Math.cos(a), Math.sin(a), 2 / style.power];
+      // Aviators and classic frames narrow towards the nose at the bottom
       const drop = 1 - (style.drop || 0) * Math.max(0, -s) * Math.max(0, -c);
-      return lean(new THREE.Vector3(
-        middle + sign * (cx + (rx - inset) * Math.sign(c) * Math.abs(c) ** e * drop),
-        y + (ry - inset) * Math.sign(s) * Math.abs(s) ** e,
-        0,
-      ));
-    });
+      return lean(V(middle + sign * (cx + (rx - inset) * bend(c, e) * drop), y + (ry - inset) * bend(s, e), 0));
+    };
+    const outline = (sign, inset = 0, count = 96) => through(Array.from({ length: count }, (_, i) => around(sign, (i / count) * 2 * Math.PI, inset)), count, true);
+    /** The rim at a height (-1 to 1 of the lens), on the side of the nose (-1) or of the temple (1). */
+    const rimAt = (sign, to, h) => {
+      const s = bend(clamp(h, -0.96, 0.96), style.power / 2);
+      return around(sign, to < 0 ? Math.PI - Math.asin(s) : Math.asin(s));
+    };
 
-    for (const sign of [1, -1]) {
-      tube(outline(sign), wire, true, 96);
-      const rim = outline(sign, wire * 0.4);
-      const centre = lean(new THREE.Vector3(middle + sign * cx, y, 0));
-      const vertices = [centre.x, centre.y, centre.z + 0.0008];
-      for (const p of rim) vertices.push(p.x, p.y, p.z);
-      const index = [];
-      for (let i = 0; i < rim.length; i++) {
-        const a = i + 1;
-        const b = ((i + 1) % rim.length) + 1;
-        index.push(0, ...(sign > 0 ? [a, b] : [b, a]));
+    // Room for the eyes, the brows and the cheeks. Beside a broad nose the bridge gets wider before the frame moves forward.
+    const back = (nasal) => [1, -1].flatMap((sign) => [-0.75, 0, 0.75].flatMap((k) => outline(sign, k * rim.wide, 48).map((p) => p.add(V(0, 0, -rim.deep * (k ? 0.75 : 1))))))
+      .filter((p) => Math.abs(p.x - middle) < 0.02 === nasal);
+    const push = (nasal) => Math.max(...back(nasal).map((p) => head.push(p, CLEARANCE * (nasal ? 0.6 : 0.9))));
+    z = Math.max(head.eyes[0].z, head.eyes[1].z) + CORNEA + VERTEX;
+    z += Math.max(0, push(false));
+    if (push(true) > 0) {
+      const narrow = cx;
+      for (let step = 0.002; step > 0.0001; step /= 2) {
+        cx += step;
+        if (push(true) <= 0) cx -= step;
       }
-      const g = new THREE.BufferGeometry();
-      g.setAttribute('position', new THREE.Float32BufferAttribute(vertices, 3));
-      g.setIndex(index);
-      g.computeVertexNormals();
-      add(g, lens, 'eyewear_lens');
-
-      // Hinge, temple over the ear and the bend behind it.
-      const ear = at(gnmModel.anchors.landmarks[sign > 0 ? 'earLeft' : 'earRight']);
-      const root = lean(new THREE.Vector3(middle + sign * (cx + rx), y + ry * 0.12, 0));
-      const hinge = new THREE.Vector3(Math.max(sign * root.x + 0.005, sideAt(pos, y, z - 0.03, sign) + 0.004) * sign, root.y, root.z - 0.004);
-      tube([root, new THREE.Vector3((root.x + hinge.x) / 2, root.y, root.z + 0.0004), hinge], wire * 1.1, false, 12);
-      ball(root, wire * 1.7);
-      ball(hinge, wire * 1.8);
-      let top = ear.y;
-      for (const v of skin) {
-        if (sign * pos[v * 3] > sign * ear.x - 0.012 && Math.abs(pos[v * 3 + 2] - ear.z) < 0.02 && Math.abs(pos[v * 3 + 1] - ear.y) < 0.045) top = Math.max(top, pos[v * 3 + 1]);
-      }
-      const rest = new THREE.Vector3(0, top - 0.010, ear.z + 0.002);
-      // The head widens towards the ear. The ear itself sticks out, so the
-      // last stretch keeps the width measured just in front of it.
-      const path = [hinge];
-      let width = sign * hinge.x;
-      for (const f of [0.2, 0.4, 0.6, 0.8, 1]) {
-        const py = hinge.y + (rest.y - hinge.y) * f;
-        const pz = hinge.z + (rest.z - hinge.z) * f;
-        const side = sideAt(pos, py, Math.max(pz, ear.z + 0.022), sign) + wire * 1.15 + 0.001;
-        width = Math.max(side, width - 0.0015);
-        path.push(new THREE.Vector3(sign * width, py, pz));
-      }
-      const last = path.at(-1);
-      path.push(new THREE.Vector3(last.x - sign * 0.002, last.y - 0.006, last.z - 0.012));
-      path.push(new THREE.Vector3(last.x - sign * 0.005, last.y - 0.024, last.z - 0.022));
-      tube(path, wire * 1.15, false, 70);
-
-      // Nose pad on its arm.
-      const inner = lean(new THREE.Vector3(middle + sign * (cx - rx), y - ry * 0.25, 0));
-      if (wire < 0.0016) {
-        const px = Math.max(0.0065, sign * (inner.x - middle) - 0.003);
-        const pad = new THREE.Vector3(middle + sign * px, inner.y - 0.002, Math.max(frontOf(pos, middle + sign * px, inner.y - 0.002, 0.0025, 0.003), z - 0.016) + 0.0012);
-        tube([inner, new THREE.Vector3((inner.x + pad.x) / 2, inner.y + 0.001, Math.min(inner.z, pad.z) - 0.002), pad], wire * 0.7, false, 14);
-        const g = new THREE.SphereGeometry(1, 14, 10).scale(0.0009, 0.0038, 0.0019).rotateY(sign * 0.7).translate(pad.x, pad.y, pad.z);
-        add(g, frame, 'eyewear_frame');
-      }
+      cx = Math.min(cx + 0.00013, narrow + 0.004);
+      z += Math.max(0, push(true));
     }
 
-    // The bridge arches over the nose without touching it.
-    const by = y + ry * 0.22;
-    const gap = cx - rx;
-    const nose = frontOf(pos, middle, by + 0.003, 0.004, 0.005) + 0.0015 + wire;
-    const side = (s) => lean(new THREE.Vector3(middle + s * gap, by, 0));
-    const crown = new THREE.Vector3(middle, by + Math.min(0.0045, gap * 0.4), Math.max(z + 0.001, nose));
-    const shoulder = (s) => new THREE.Vector3(middle + s * gap * 0.5, by + Math.min(0.0032, gap * 0.3), Math.max(z + 0.0008, nose - 0.002));
-    tube([side(-1), shoulder(-1), crown, shoulder(1), side(1)], wire * 1.15, false, 32);
+    for (const sign of [1, -1]) {
+      add('rim', rod(outline(sign), { ...rim, closed: true }));
+      const edge = outline(sign, wire * 0.4, 56);
+      const centre = lean(V(middle + sign * cx, y, 0));
+      add('lens', skinOver([1, 0.8, 0.6, 0.4, 0.2, 0].map((r) => edge.map((p) => centre.clone().lerp(p, r).add(V(0, 0, 0.0011 * (1 - r * r)))))), lens);
+
+      // The pad: of silicone on an arm, or part of an acetate frame
+      const py = y - 0.0045;
+      const place = seat(sign, py, lean(V(middle + sign * 0.009, py, 0)).z - (slab ? 0.0055 : 0.0075));
+      if (slab) {
+        // It grows out of the back of the rim and ends on the skin
+        const rings = [0, 0.5, 0.88].map((size) => [size, 0]).concat(Array.from({ length: 9 }, (_, i) => [1, i / 8]));
+        add('pad', skinOver(rings.map(([size, way]) => Array.from({ length: 28 }, (_, i) => {
+          const t = (i / 28) * 2 * Math.PI;
+          const [a, b] = [size * PAD.wide * 0.9 * Math.cos(t), size * PAD.high * Math.sin(t)];
+          const foot = place.c.clone().addScaledVector(place.u, a).addScaledVector(place.v, b)
+            .addScaledVector(place.n, clamp(place.skinAt(a, b), -0.002, 0.002) + 0.00002 + (size === 1 ? 0.0002 : 0));
+          if (!way) return foot;
+          const on = rimAt(sign, -1, (py + 0.001 - y + Math.sin(t) * PAD.high * 1.5) / ry);
+          on.x += Math.cos(t) * rim.wide * 0.7;
+          const reach = foot.distanceTo(on) * 0.45;
+          return new THREE.CubicBezierCurve3(foot, foot.clone().addScaledVector(place.n, reach), on.clone().add(V(0, 0, -reach)), on).getPoint(way);
+        }))));
+      } else {
+        add('pad', cushion(place, PAD), silicone);
+        add('plate', cushion(place, { wide: 0.0011, high: 0.0024, thick: 0.0011, low: PAD.thick * 0.7 }));
+        const from = rimAt(sign, -1, (py + 0.0042 - y) / ry);
+        const to = place.c.clone().addScaledVector(place.n, PAD.thick + 0.0008);
+        const reach = from.distanceTo(to);
+        add('arm', rod(bezier(from, from.clone().add(V(0, -0.0006, -reach * 0.8)), to.clone().addScaledVector(place.n, reach * 0.55).add(V(0, 0.0006, 0)), to, 14), { wide: clamp(wire * 0.6, 0.0004, 0.0007), sides: 9 }));
+      }
+
+      temple(sign);
+    }
+
+    /** From the rim out to the hinge, back over the ear and down behind it. */
+    function temple(sign) {
+      const k = sign > 0 ? 0 : 1;
+      const arm = slab ? { wide: wire * 0.75, deep: wire * 1.2, square: 3, facing: UP } : { wide: wire * 1.1, facing: UP, sides: 10 };
+      const r = arm.wide;
+      const ear = head.ears[k];
+      const root = rimAt(sign, 1, slab ? 0.45 : 0.25);
+      const hx = Math.max(sign * root.x + 0.004, side(k, root.y, root.z - 0.03) + 0.004);
+      const hinge = V(sign * hx, root.y, root.z - 0.0065);
+      const corner = Math.min(0.006, hx - sign * root.x);
+      add('endpiece', rod([root, ...bezier(V(sign * (hx - corner), root.y, root.z), V(sign * (hx - corner * 0.35), root.y, root.z), V(sign * hx, root.y, root.z - 0.0005), hinge, 10)], { ...arm, wide: slab ? arm.wide : wire * 1.15 }));
+      const turn = V(sign * (hx - r * 0.9), hinge.y, hinge.z);
+      const barrel = V(0, slab ? wire * 0.5 : wire * 1.9, 0);
+      add('hinge', rod([turn.clone().sub(barrel), turn.clone().add(barrel)], { wide: wire * (slab ? 0.7 : 1.05) }));
+
+      // Where the ear grows out of the head it makes a shelf, highest at the front
+      let shelf = null;
+      const above = ear.y + 0.05;
+      for (let d = 0.03; d >= -0.005; d -= 0.001) {
+        const at = ear.z + d;
+        const x = side(k, above - 0.012, at);
+        const y0 = Math.max(...[0.2, 1, 2].map((w) => floor(k, x + w * r, above, at)));
+        if (!shelf || y0 > shelf.y) shelf = V(0, y0, at);
+      }
+      const tall = arm.deep || r;
+      shelf.y = tall + (Number.isFinite(shelf.y) ? shelf.y : ear.y + 0.03);
+      /** Half width of the head beside the temple, over its whole height but where the ear grows out below it. */
+      const beside = (p, down = p.z > ear.z + 0.03) => Math.max(...[0, 0.8, ...(down ? [-0.8] : [])].map((h) => side(k, p.y + h * tall, p.z)));
+      shelf.x = beside(shelf) + r + 0.0003;
+      // Straight to the ear, pushed out only where the head is in the way
+      const need = Array.from({ length: 25 }, (_, i) => {
+        const p = V(0, 0, 0).lerpVectors(hinge, shelf, i / 24);
+        p.x = i === 0 ? hx : i === 24 ? shelf.x : beside(p) + r + 0.0006;
+        return p;
+      });
+      const hull = [0];
+      for (let i = 1; i < need.length; i++) {
+        while (hull.length > 1) {
+          const [a, b] = [need[hull.at(-2)], need[hull.at(-1)]];
+          if ((b.x - a.x) * (need[i].z - a.z) < (need[i].x - a.x) * (b.z - a.z)) break;
+          hull.pop();
+        }
+        hull.push(i);
+      }
+      const path = [];
+      for (let j = 1; j < hull.length; j++) {
+        const [a, b] = [hull[j - 1], hull[j]];
+        for (let i = a; i < b; i++) path.push(need[a].clone().lerp(need[b], (i - a) / (b - a)));
+      }
+      path.push(shelf.clone());
+      // The end bends down behind the ear and lies against the head. It gets as steep as the ear leaves room for
+      const start = Math.atan2(hinge.y - shelf.y, hinge.z - shelf.z);
+      const slim = (i) => (slab ? 1 - 0.35 * Math.min(1, i / 5) : 1);
+      const tip = (steep) => {
+        const [p, points] = [shelf.clone(), []];
+        for (let i = 1; i <= 15; i++) {
+          const angle = start + (steep - start) * Math.min(1, i / 4);
+          p.z -= Math.cos(angle) * 0.002;
+          p.y -= Math.sin(angle) * 0.002;
+          const places = [0, -0.8, 0.8].map((h) => [p.y + h * tall * Math.cos(angle), p.z - h * tall * Math.sin(angle)]);
+          const wide = places.map(([y, z]) => side(k, y, z));
+          points.push({ p: p.clone(), r: r * slim(i), head: Math.max(...wide), rough: Math.max(...wide) - wide[0], ear: Math.min(...places.map(([y, z], j) => wide[j] + slot(k, y, z))) });
+        }
+        // Skin has bumps and folds there, a temple has none
+        const near = (list, i) => list.slice(Math.max(0, i - 2), i + 3);
+        const inner = points.map((_, i) => Math.max(...near(points, i).map((q) => q.head)));
+        const fitted = points.map((q, i) => V(near(inner, i).reduce((sum, x) => sum + x, 0) / near(inner, i).length + q.r + 0.0003, q.p.y, q.p.z));
+        // What is left to the back of the ear. Where the head suddenly is much wider, that is the ear itself
+        const room = Math.min(...points.map((q, i) => (q.rough > 0.002 || (i && q.head - points[i - 1].head > 0.002) ? -0.01 : q.ear - fitted[i].x - q.r)));
+        return { room, fitted };
+      };
+      let end = null;
+      for (let steep = 1.15; steep > 0.3 && !(end?.room > 0.0002); steep -= 0.04) {
+        const next = tip(steep);
+        if (!end || next.room > end.room) end = next;
+      }
+      const length = (list) => list.reduce((sum, q, i) => sum + (i ? q.distanceTo(list[i - 1]) : 0), 0);
+      const straight = length(path);
+      path.push(...end.fitted);
+      const whole = length(path);
+      for (const q of path) q.x *= sign;
+      add('temple', rod(through(path, 70), { ...arm, grow: (f) => slim(Math.max(0, f * whole - straight) / 0.002) }));
+    }
+
+    // The bridge: one arch from rim to rim, clear of the nose
+    const ends = [-1, 1].map((s) => rimAt(s, -1, slab ? 0.38 : 0.28));
+    const rise = slab ? 0.0012 : Math.min(0.0042, ends[1].distanceTo(ends[0]) * 0.22);
+    // It grows out of an acetate front, and its ends are soldered inside the line of a wire one
+    const body = slab
+      ? { wide: wire * 1.15, deep: wire * 0.88, square: 3.2, sides: 20, grow: (f) => 1 + 1.1 * Math.abs(2 * f - 1) ** 6 }
+      : { wide: wire * 1.15, grow: (f) => 1 - 0.35 * Math.abs(2 * f - 1) ** 10 };
+    const arch = Array.from({ length: 33 }, (_, i) => {
+      const t = i / 16 - 1;
+      const q = ends[0].clone().lerp(ends[1], i / 32);
+      q.y += rise * (1 - Math.abs(t) ** 2.2);
+      return [t, q];
+    });
+    let out = 0.0006;
+    for (const [t, q] of arch) {
+      if (Math.abs(t) < 0.9) out = Math.max(out, (head.front(q.x, q.y - body.wide) + 0.001 + (body.deep || body.wide) - q.z) / (1 - t ** 4));
+    }
+    add('bridge', rod(arch.map(([t, q]) => q.add(V(0, 0, out * (1 - t ** 4) - (slab ? wire * 0.3 * t ** 8 : 0)))), body));
   }
 
   function update(state) {
     group.visible = Boolean(EYEWEAR_STYLES[state.style]?.rx);
     if (!group.visible) return;
+    const version = gnmModel.getIdentityVersion();
     group.matrix.copy(gnmModel.getHeadMatrix());
     group.matrixWorldNeedsUpdate = true;
-    const z = gnmModel.getRawIdentity();
-    const moved = !shapeKey || shapeKey.some((v, i) => v !== z[i]);
+    const moved = version !== shapeVersion;
     if (moved) {
-      shapeKey = Float32Array.from(z);
-      shape = identityShape(z);
+      shapeVersion = version;
+      head = measure(gnmModel.getIdentityOrigVertices());
     }
     const key = [state.style, state.size, state.lensHeight, state.thickness, state.height].join();
     if (moved || key !== styleKey) {
@@ -213,14 +449,18 @@ export function createEyewear(gnmModel) {
   /** Points on the frame at rest, for leaving it out of the skin read from photos. */
   function framePoints() {
     if (!group.visible) return null;
-    return group.children.filter((m) => m.material === frame).flatMap((m) => Array.from(m.geometry.attributes.position.array));
+    return group.children.filter((m) => m.material !== lens).flatMap((m) => Array.from(m.geometry.attributes.position.array));
   }
+
+  /** The pieces with their names and points, for the checks. */
+  const pieces = () => group.children.map((m) => ({ part: m.userData.part, points: m.geometry.attributes.position.array }));
 
   function dispose() {
     clear();
     frame.dispose();
     lens.dispose();
+    silicone.dispose();
   }
 
-  return { group, update, framePoints, dispose };
+  return { group, update, framePoints, pieces, dispose };
 }

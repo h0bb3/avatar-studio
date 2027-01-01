@@ -2037,7 +2037,7 @@ export async function loadGnmModel(textures, onProgress) {
         }
       } else if (n.startsWith('eyewear')) {
         mat = new THREE.MeshStandardMaterial({
-          name: n === 'eyewear_lens' ? 'EyewearLens' : 'EyewearFrame',
+          name: { eyewear_lens: 'EyewearLens', eyewear_pad: 'EyewearPad' }[n] || 'EyewearFrame',
           color: srcMat.color.clone(),
           roughness: srcMat.roughness,
           metalness: srcMat.metalness,
@@ -2221,7 +2221,11 @@ export async function loadGnmModel(textures, onProgress) {
     getDeformVersion: () => deformVersion,
     // The head's own shape (identity + asymmetry), without expression and pose
     getIdentityOrigVertices: () => canonicalRest,
-    getIdentityVersion: () => identityVersion,
+    /** Counts the shapes the head has had. What was set since the last picture is worked in first, so that the vertices above fit it. */
+    getIdentityVersion: () => {
+      if (identityDirty) evaluateMesh();
+      return identityVersion;
+    },
     setPhotoAlbedo,
     clearPhotoAlbedo,
     getPhotoAlbedoState,
