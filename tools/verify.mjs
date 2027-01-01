@@ -14,6 +14,7 @@ import { fileURLToPath } from 'node:url';
 import puppeteer from 'puppeteer-core';
 import { checkRecipes } from './check-recipes.mjs';
 import { checkHairLoading } from './check-hair-loading.mjs';
+import { checkNormals, normalsOk } from './check-normals.mjs';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -1088,6 +1089,8 @@ async function main() {
       return ragged;
     });
     assertCheck('jaw_shadow_has_a_soft_edge', Object.values(jaw).every((j) => j.pixels > 50000 && j.edges < 150), jaw);
+    const normals = checkNormals();
+    assertCheck('evened_normals_do_not_lean', normalsOk(normals), normals);
 
     // 13c. Swedish decimal & spaced-thousands expansion assertion
     const svTimeline = await page.evaluate(() =>
