@@ -43,13 +43,25 @@ def move_lips(raw, steps):
     reach = lambda v: lips['reach'][int(v >= 0)]
     s = reach(a) * np.sinh(a / reach(a)) + steps * lips['step']
     b = reach(s) * np.arcsinh(s / reach(s))
-    return raw + np.array(d['vectors']['lipFullness']) / lips['step'] * (b - a) + np.array(lips['bend']) * (b * b - a * a)
+    out = raw.copy(); n = len(lips['bend'])
+    out[:n] += np.array(d['vectors']['lipFullness']) / lips['step'] * (b - a) + np.array(lips['bend']) * (b * b - a * a)
+    return out
+
+
+def own_mouth(raw, steps):
+    """As `addMouth` there: the sliders for the bow of the upper lip and the groove above it, both at `steps`."""
+    out = raw.copy()
+    for o in json.loads((ASSETS / 'semantic_sliders.json').read_text())['lips']['own'].values():
+        now = o['mean'] + o['unit'] * raw[o['mode']]
+        out[o['mode']] += (np.clip(now + steps * o['step'], o['least'], o['most']) - now) / o['unit']
+    return out
 
 
 def at_age(raw, steps, lips=0):
     """As `addSliders` in src/rig/sliders.js does the age and the lip slider."""
     d = json.loads((ASSETS / 'semantic_sliders.json').read_text()); change = steps * np.array(d['vectors']['age']) + steps ** 2 * np.array(d['age']['bend'])
-    return move_lips(raw + np.r_[change, np.array(d['lips']['keep']) @ change], steps * d['age']['lips'] + lips)
+    change = np.r_[change, np.array(d['lips']['keep']) @ change]
+    return move_lips(raw + np.r_[change, np.zeros(len(raw) - len(change))], steps * d['age']['lips'] + lips)
 
 
 def in_front(p, skin, verts):
@@ -86,11 +98,12 @@ def main():
     sex = np.array(d['vectors']['gender'])
     draws -= np.outer((1 - d['sameSex']) * (draws @ sex[:learned]) / (sex @ sex), sex[:learned])     # and their sex
     draws -= np.outer(draws @ d['age']['reads'], d['vectors']['age'])                                # and their age
-    raws = [np.zeros(len(modes))] + [np.r_[r, keep @ r] for r in draws]
+    raws = [np.zeros(len(modes))] + [np.r_[r, keep @ r, np.zeros(len(modes) - len(r) - len(keep))] for r in draws]
     heads = [mean + (r @ modes).reshape(-1, 3) for r in raws]
     heads += [mean + (move_lips(r, v) @ modes).reshape(-1, 3) for r in raws[:HEADS // 2] for v in (-2, 2)]     # the slider's ends
     heads += [mean + (at_age(r, v, w) @ modes).reshape(-1, 3) for r in raws[:HEADS // 2] for v in (-1, 1) for w in (-2, 0, 2)]  # and both ends of the age
-    settings = [(0, 0)] * len(raws) + [(0, v) for _ in raws[:HEADS // 2] for v in (-2, 2)] + [(v, w) for _ in raws[:HEADS // 2] for v in (-1, 1) for w in (-2, 0, 2)]
+    heads += [mean + (own_mouth(move_lips(r, w), v) @ modes).reshape(-1, 3) for r in raws[:HEADS // 4] for v in (-1, 1) for w in (-2, 2)]  # and of the bow and the groove
+    settings = [(0, 0)] * len(raws) + [(0, v) for _ in raws[:HEADS // 2] for v in (-2, 2)] + [(v, w) for _ in raws[:HEADS // 2] for v in (-1, 1) for w in (-2, 0, 2)] + [(f'0, bow and groove {v}', w) for _ in raws[:HEADS // 4] for v in (-1, 1) for w in (-2, 2)]
     parts = {n: np.unique(ids(n)) for n in ('upper_teeth', 'lower_teeth', 'tongue')}
     global one
 

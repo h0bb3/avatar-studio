@@ -4,7 +4,7 @@ import path from 'node:path';
 
 // Something in every part, so that a setting left out of the recipes shows
 const CHANGES = `
-  s.setSemanticSliders({ jawWidth: 0.7, noseLength: 0.6, lipFullness: -1.4, lidFold: -0.8, age: 0.5 });
+  s.setSemanticSliders({ jawWidth: 0.7, noseLength: 0.6, lipFullness: -1.4, lipBow: 0.6, philtrum: -0.4, lidFold: -0.8, age: 0.5 });
   s.setIdentityDetail(Array.from({ length: 64 }, (_, k) => Math.sin(k * 1.7)));
   s.setAsymmetry({ faceSeed: 44, faceVariation: 0.9, mouthAsym: 0.5 });
   s.setAppearance({ skinTone: 0.55, freckles: 0.6, wrinkles: 0.5, eyeColor: '#33aa66', eyeCenterColor: '#aa7733', lipOpacity: 0.5, lipColor: '#aa3355', eyeliner: 0.4,
@@ -106,12 +106,12 @@ export async function checkRecipes(page, { assertCheck, snap, outDir }) {
   }
   assertCheck('recipe_bad_files_refused', Object.values(said).every(Boolean) && (await recipe()) === before, { said });
 
-  // A recipe of version 1 still loads: two more numbers of detail, and the gender slider on today's scale
+  // A recipe of version 1 still loads: more numbers of detail (the last says it keeps its mouth), and the gender slider on today's scale
   fs.writeFileSync(path.join(dir, 'old.json'), JSON.stringify({ format: good.format, version: 1, name: 'Old', identity: { gender: -0.3 }, identityDetail: Array(64).fill(0.1) }));
   await upload('old.json');
   await toast('Loaded "Old"');
   const old = JSON.parse(await recipe());
-  assertCheck('recipe_of_version_1_loads', old.version === 3 && old.identity.gender === -0.6 && old.identityDetail?.length === 68 && old.identityDetail[67] === 0,
+  assertCheck('recipe_of_version_1_loads', old.version === 4 && old.identity.gender === -0.6 && old.identityDetail?.length === 71 && old.identityDetail[67] === 0 && old.identityDetail[70] === 1,
     { version: old.version, gender: old.identity.gender, detail: old.identityDetail?.length });
 
   // One of version 2 with a fitted face: what its age slider did to the shape is in the detail now
@@ -120,7 +120,7 @@ export async function checkRecipes(page, { assertCheck, snap, outDir }) {
   await toast('Loaded "Aged"');
   const aged = JSON.parse(await recipe());
   const moved = Math.hypot(...(aged.identityDetail ?? [0]));
-  assertCheck('recipe_of_version_2_keeps_a_fitted_face', aged.version === 3 && !aged.identity.age && moved > 1.5 && moved < 2, { age: aged.identity.age, moved: Number(moved.toFixed(2)) });
+  assertCheck('recipe_of_version_2_keeps_a_fitted_face', aged.version === 4 && !aged.identity.age && moved > 1.8 && moved < 2.3, { age: aged.identity.age, moved: Number(moved.toFixed(2)) });
 
   // A file without a name takes that of the file, which may be too long for one
   const { name: _, ...unnamed } = good;

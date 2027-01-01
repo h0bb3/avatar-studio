@@ -125,6 +125,10 @@ export function createSkinMaterial(textures = {}, opts = {}) {
     uKeyLightColor: { value: new THREE.Color('#fff4e6') },
     uKeyLightPower: { value: 2.38 },
     uLidsShut: { value: new THREE.Vector2() },   // the left and the right eye
+    uGroove: { value: new THREE.Vector4() },     // the middle of the groove between nose and lip, at the lip and under the nose
+    uGrooveWide: { value: new THREE.Vector2(1, 1) },   // from there to the top of a column
+    uGrooveDeep: { value: new THREE.Vector2() },       // how deep it is, and how much deeper than the one in the learned skin (all in metres)
+    uHeadTurn: { value: new THREE.Matrix3() },
   };
 
   // Self-load hairline_mask.png if caller did not pass it via textures
@@ -155,7 +159,7 @@ export function createSkinMaterial(textures = {}, opts = {}) {
     envMapIntensity: 0.66,
   });
 
-  material.customProgramCacheKey = () => 'avatar-studio-skin-v27';
+  material.customProgramCacheKey = () => 'avatar-studio-skin-v28';
   // By default the far sides cast the shadow, and light leaked in where the nose rests on the lip
   material.shadowSide = THREE.FrontSide;
   material.defines = { ...material.defines, SHADOW_LEANS: '' }; // see softboxShadow in scene.js
@@ -261,6 +265,10 @@ export function createSkinMaterial(textures = {}, opts = {}) {
         uniform vec3 uKeyLightColor;
         uniform float uKeyLightPower;
         uniform vec2 uLidsShut;
+        uniform vec4 uGroove;
+        uniform vec2 uGrooveWide;
+        uniform vec2 uGrooveDeep;
+        uniform mat3 uHeadTurn;
 
         varying vec2 vSkinUv;
         varying vec3 vLid;
@@ -307,6 +315,13 @@ export function createSkinMaterial(textures = {}, opts = {}) {
           if (abs(det) < 1e-10) return N;
           vec3 surfGrad = sign(det) * (dHdx * r1 + dHdy * r2);
           return normalize(abs(det) * N - strength * surfGrad);
+        }
+
+        // Height of the skin in a groove one deep between nose and lip, p as the head lies at rest (groove() in export_shape.py)
+        float groove(vec2 p) {
+          float t = (p.y - uGroove.y) / (uGroove.w - uGroove.y), x = abs(p.x - mix(uGroove.x, uGroove.z, t)) / mix(uGrooveWide.x, uGrooveWide.y, t);
+          float across = (x < 1.0 ? -0.5 - 0.5 * cos(3.14159265 * x) : 0.0) + 0.12 * exp(-(x - 1.0) * (x - 1.0) / 0.16);
+          return across * smoothstep(-0.45, 0.35, t) * (1.0 - smoothstep(0.6, 1.35, t));
         }
 
         // The fine folds across the lips, about one a millimetre, none like the next (0 to 1 deep)
@@ -367,6 +382,7 @@ export function createSkinMaterial(textures = {}, opts = {}) {
         vec3 lidLine;      // how deep the folds under the eye are here, and one pixel to the right and up
         vec3 crepe;        // the same of the crepe
         vec3 cornered;     // and of the crease beyond the outer corner
+        float grooveWall = 0.0;      // how steep the side of the groove between nose and lip is here
 
         // The grain of the skin, laid on the person's own head from the sides it faces, so that it is as dense and as even
         // in all directions everywhere. Nine sides: with three, skin halfway between two is drawn out 1.4 times. No more
@@ -583,6 +599,7 @@ export function createSkinMaterial(textures = {}, opts = {}) {
         }
         crepe = vec3(0.0);
         vec3 grainX = dFdx(vGrain), grainY = dFdy(vGrain);
+        baseCol *= exp(50.0 * uGrooveDeep.y * min(groove(vGrain.xy), 0.0));      // the learned skin holds the shade of an ordinary one
         float fine = smoothstep(0.30, 1.0, vLidSkin.z) * (1.0 - smoothstep(0.0435, 0.0475, abs(vSkinRestPos.x))) * (1.0 - max(vLid.x, vLid.y)) * (1.0 - smoothstep(0.07, 0.20, 1000.0 * max(length(grainX), length(grainY))));
         if (fine > 0.004) {
           crepe = fine * vec3(lidCrepe(vGrain), lidCrepe(vGrain + grainX), lidCrepe(vGrain + grainY));
@@ -849,6 +866,12 @@ export function createSkinMaterial(textures = {}, opts = {}) {
           normal = perturbByHeight(normal, stepX, stepY, hx + dot(skinGrain.xyz, dFdx(vGrain)), hy + dot(skinGrain.xyz, dFdy(vGrain)), 0.0005 * uPoreStrength * (1.0 - mouthM));
           if (crepe.x > 0.0) normal = perturbByHeight(normal, stepX, stepY, crepe.y - crepe.x, crepe.z - crepe.x, mix(0.00009, 0.00005, max(-vLid.z, 0.0)));
           if (cornered.x > 0.0) normal = perturbByHeight(normal, stepX, stepY, cornered.x - cornered.y, cornered.x - cornered.z, 0.00010);
+          // The slopes of the groove between nose and lip, seen from the front of the head, less what the light evens out inside the skin
+          float grooved = groove(vGrain.xy);
+          vec2 slope = 0.8 * uGrooveDeep.x * vec2(groove(vGrain.xy + vec2(1e-4, 0.0)) - grooved, groove(vGrain.xy + vec2(0.0, 1e-4)) - grooved) * 1e4;
+          vec3 ahead = (viewMatrix * vec4(uHeadTurn[2], 0.0)).xyz;
+          normal = normalize(normal - max(dot(normal, ahead), 0.0) * (viewMatrix * vec4(uHeadTurn * vec3(slope, 0.0), 0.0)).xyz);
+          grooveWall = min(1.0, 4.0 * length(slope));
           if (lidLine.x > 0.0) normal = perturbByHeight(normal, stepX, stepY, lidLine.x - lidLine.y, lidLine.x - lidLine.z, 0.00008);
 
           vec4 wSmoothN = evalSmoothWrinkles(vCrease);
@@ -922,6 +945,8 @@ export function createSkinMaterial(textures = {}, opts = {}) {
           reflectedLight.indirectDiffuse += diffuseColor.rgb * RECIPROCAL_PI * uKeyLightColor * uKeyLightPower * max(uKeyLightDir.z, 0.0) * vec3(0.30, 0.175, 0.13) * seep;
           // The thin skin of the lids hardly shines
           lipShade *= (1.0 - 0.55 * vLidSkin.z * (1.0 - max(vLid.x, vLid.y))) * (1.0 - 0.8 * max(lidShade, 0.75 * lidCast));
+          // In the groove between nose and lip the two sides shade each other: the blue side lamp drew a thin violet line there
+          lipShade *= 1.0 - 0.45 * grooveWall;
           // The rounded front of the wet edge caught the lamps from the side as a hard white wire
           lipShade *= 1.0 - 0.6 * smoothstep(0.0, 0.3, vLid.x) * (1.0 - vLid.y);
           // Tears stand along the inside of the lower edge, and what light there is glints in them, here more and there less

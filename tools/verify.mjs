@@ -1049,6 +1049,25 @@ async function main() {
     assertCheck('skin_grain_lies_even_and_the_face_is_round', skin.heads === 11 && skin.triangles > 10000 && skin.lidTriangles > 5000 && skin.drawnOut < 0.02
       && skin.lidsDrawnOut < 0.12 && skin.turnedAway < 0.02 && skin.gazeMm < 0.001 && skin.cornerMm < 0.12, skin);
 
+    // 13b5. The bow of the upper lip and the groove above it: the start avatars differ, the sliders go from next to nothing to clear
+    const bow = await page.evaluate(async () => {
+      const s = window.__avatarStudio, { lips } = await (await fetch('./assets/semantic_sliders.json')).json();
+      const edge = lips.upper.at(-1), mid = (edge.length - 1) / 2, mm = (v) => Number((1000 * v).toFixed(2));
+      const [lip, , left, right] = lips.groove.points;
+      const measure = () => {
+        const p = s._model.getIdentityOrigVertices(), y = (c) => p[edge[c] * 3 + 1], z = (v) => p[v * 3 + 2];
+        const top = (way) => Math.max(...[2, 3, 4].map((c) => y(mid + way * c)));
+        return { bow: mm((top(-1) + top(1)) / 2 - y(mid)), lip: mm(z(lip) - (z(left) + z(right)) / 2) };
+      };
+      const start = ['nordicStudio', 'warmEditorial', 'silverSage', 'eastAsianPortrait', 'afroTexturedStudio', 'androgynousMinimal', 'elin', 'leila', 'amara'].map((id) => { s.applyPreset(id); return measure().bow; });
+      s.applyPreset('nordicStudio');
+      const ends = [-1, 1].map((v) => { s.setSemanticSliders({ lipBow: v, philtrum: v }); return measure(); });
+      s.applyPreset('nordicStudio');
+      return { start, ends };
+    });
+    assertCheck('lips_have_a_bow_and_a_groove', Math.min(...bow.start) > 0.5 && Math.max(...bow.start) < 3 && Math.max(...bow.start) - Math.min(...bow.start) > 0.8
+      && bow.ends[0].bow < 0.7 && bow.ends[1].bow > 2 && bow.ends[0].lip - bow.ends[1].lip > 0.8, bow);
+
     // 13b4. The shadow under the jaw has a soft edge on the neck. Measured on the triangles of the skin it was ragged, with
     // pale spots. A picture with the key light over one without it leaves the light alone, without the skin's own colour
     const jaw = await page.evaluate(async () => {

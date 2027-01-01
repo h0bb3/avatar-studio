@@ -231,6 +231,26 @@
       "maxLabel": "Full"
     },
     {
+      "id": "lipBow",
+      "label": "Cupid's Bow",
+      "category": "Mouth",
+      "min": -1,
+      "max": 1,
+      "default": 0,
+      "minLabel": "Flat",
+      "maxLabel": "Clear"
+    },
+    {
+      "id": "philtrum",
+      "label": "Philtrum",
+      "category": "Mouth",
+      "min": -1,
+      "max": 1,
+      "default": 0,
+      "minLabel": "Smooth",
+      "maxLabel": "Deep"
+    },
+    {
       "id": "earSize",
       "label": "Ear Size",
       "category": "Ears",
@@ -1988,7 +2008,10 @@
       4.446914,
       7e-06,
       -2.1e-05,
-      -1.2e-05
+      -1.2e-05,
+      0.0,
+      0.0,
+      0.0
     ],
     "bend": [
       0.0,
@@ -2639,7 +2662,46 @@
         4602,
         5155
       ]
-    ]
+    ],
+    "own": {
+      "lipBow": {
+        "mean": 1.5,
+        "step": 1.4,
+        "man": 0.14,
+        "age": -0.15,
+        "spread": 0.5,
+        "least": 0,
+        "most": 3.5,
+        "unit": 0.55,
+        "mode": 68,
+        "before": 1.15
+      },
+      "philtrum": {
+        "mean": 1.2,
+        "step": 1.1,
+        "man": 0.15,
+        "age": -0.2,
+        "spread": 0.35,
+        "least": 0,
+        "most": 2.8,
+        "unit": 0.4,
+        "mode": 69,
+        "before": 0
+      }
+    },
+    "before": 70,
+    "groove": {
+      "points": [
+        12276,
+        12293,
+        10731,
+        4603
+      ],
+      "wide": [
+        0.445,
+        0.311
+      ]
+    }
   },
   "age": {
     "lips": -0.429,

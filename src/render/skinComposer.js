@@ -25,7 +25,7 @@ const GRAIN_SIZE = 1024;
 const GRAIN_LINES = 0.35;              // how much of the net of fine lines is seen beside the pores
 /** The slope of the grain is stored this many times as steep. */
 export const GRAIN_SLOPE = 4;
-const LIP_POINTS = 58;                 // round the red of both lips
+const LIP_POINTS = 114;                // round the red of both lips
 // Measured across the lip edge on 120 scanned people's own maps (four texels a millimetre): about half of the change
 // in colour lies within a millimetre at the edge, the rest comes gradually over the next three. So the lip colour is
 // taken from close inside the edge, and the red keeps deepening inwards as the map has it. Taken from 2.5 texels in,

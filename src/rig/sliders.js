@@ -12,6 +12,10 @@
  * high and as far out as they were (age thins them, along the same curve). Left to chance and to the age slider, half of the start avatars had a mouth
  * further in than most people's, and the same Lip Fullness meant other lips on every face.
  *
+ * The bow of the upper lip and the groove above it (`lips.own`) have a mode each, and the sex, the age, chance and a slider
+ * add up in millimetres (`mouthMm`). `lips.before` takes the average head back to the mouth it had before it got them
+ * (1: all the way). A head fitted to photos back then carries that, so sex, age and chance leave its mouth as it was.
+ *
  * Age bends: people grow heavier until fifty and thinner after it (`scripts/scans/learn_age.py`). It is counted in
  * steps: 0 is 35 years, -1 is 17 and 1 is 72.
  */
@@ -70,10 +74,35 @@ export function plainSliders(values, { sliderDefs, sliderVectors, lips, age }) {
   return out;
 }
 
-/** Adds the sliders to `raw`. The lips come last, since they start from the head the others make. */
-export function addSliders(raw, values, data) {
+/** How deep `id`, the bow of the upper lip or the groove above it, is on the head `raw` (mm). */
+export function mouthMm(raw, id, lips) {
+  const own = lips.own[id], before = raw[lips.before] || 0;
+  return own.mean + before * (own.before - own.mean) + own.unit * (raw[own.mode] || 0);
+}
+
+/** What sex, age and chance (`luck`, in standard deviations) add to it, in mm. Without `age` that slider does nothing. */
+export function mouthByItself(raw, id, values, { lips, age }, luck = 0) {
+  const own = lips.own[id], of = (name) => Number(values[name]) || 0;
+  return (1 - (raw[lips.before] || 0)) * (own.man * of('gender') + (age ? own.age * of('age') : 0) + own.spread * luck);
+}
+
+/** Adds the bow and the groove that the sliders ask for, within what people have. */
+function addMouth(raw, values, data, luck) {
+  Object.entries(data.lips.own).forEach(([id, own], i) => {
+    const now = mouthMm(raw, id, data.lips);
+    const mm = now + mouthByItself(raw, id, values, data, luck[i]) + own.step * (Number(values[id]) || 0);
+    raw[own.mode] += (Math.min(own.most, Math.max(own.least, mm)) - now) / own.unit;
+  });
+}
+
+/**
+ * Adds the sliders to `raw`. The lips come last, since they start from the head the others make.
+ * `luck`: how far from ordinary the bow and the groove of this face are by chance, in standard deviations.
+ */
+export function addSliders(raw, values, data, luck = []) {
   const plain = plainSliders(values, data);
   for (let k = 0; k < Math.min(raw.length, plain.length); k++) raw[k] += plain[k];
   const aged = data.age ? (Number(values.age) || 0) * data.age.lips : 0; // lips grow thinner with age
   moveLips(raw, (Number(values.lipFullness) || 0) + aged, data.sliderVectors, data.lips);
+  addMouth(raw, values, data, luck);
 }

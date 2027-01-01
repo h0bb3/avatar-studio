@@ -1,4 +1,4 @@
-import { addSliders, keepLips, lipHeight } from './sliders.js';
+import { addSliders, keepLips, lipHeight, mouthMm } from './sliders.js';
 import { bindFrontPoint } from './skinPoint.js';
 import * as THREE from 'three';
 import { GLTFExporter } from 'three/examples/jsm/exporters/GLTFExporter.js';
@@ -514,6 +514,38 @@ export async function loadGnmModel(textures, onProgress) {
   });
   let lipsNow = 0;
 
+  // The groove between nose and lip is three points wide in the mesh, too few for the light: its slopes are drawn in the
+  // shader, and the normals are those of the skin without it. What one mm of it does to each point, and how deep it is:
+  const grooveWay = [];
+  for (let i = 0, k = lips.own.philtrum.mode, w = idScales[k] / 32767 / lips.own.philtrum.unit; i < numOrig; i++) {
+    const way = [0, 1, 2].map((a) => w * idQ[(k * numOrig + i) * 3 + a]);
+    if (Math.hypot(...way) > 1e-7) grooveWay.push([i * 3, ...way]);
+  }
+  let grooveMm = 0;
+  let drawGroove = true;
+  function moveGroove(mm) {
+    const m = headMat.elements;
+    for (const [o, x, y, z] of grooveWay) for (let a = 0; a < 3; a++) deformedOrig[o + a] += mm * (m[a] * x + m[4 + a] * y + m[8 + a] * z);
+  }
+  /** Runs `take` with the groove in the normals too, for what is drawn without the shader. */
+  function withGroove(take) {
+    const lay = (drawn) => { drawGroove = drawn; poseDirty = true; evaluateMesh(); };
+    lay(false);
+    const out = take();
+    lay(true);
+    return out;
+  }
+  /** Tells the shader where the groove lies on this head: its middle at the lip and under the nose, and how wide it is. */
+  function placeGroove() {
+    const [lip, nose, left, right] = lips.groove.points.map((v) => v * 3), p = canonicalRest;
+    grooveMm = mouthMm(rawIdentity, 'philtrum', lips);
+    const ordinary = lips.own.philtrum.mean * (1 - rawIdentity[lips.before]);
+    const { uGroove, uGrooveWide, uGrooveDeep } = skinMatCtrl.uniforms, apart = Math.abs(p[right] - p[left]);
+    uGroove.value.set(p[lip], p[lip + 1], p[nose], p[nose + 1]);
+    uGrooveWide.value.set(...lips.groove.wide.map((w) => w * apart));
+    uGrooveDeep.value.set(grooveMm / 1000, (grooveMm - ordinary) / 1000);
+  }
+
   function recomputeRawIdentity() {
     if (hasRawOverride) {
       rawIdentity.set(rawIdentityOverride);
@@ -522,6 +554,7 @@ export async function loadGnmModel(textures, onProgress) {
     rawIdentity.set(identityDetail);
     // What the sliders have no name for: a random draw from how people's faces vary
     const { faceVariation, faceSeed } = asymmetryState;
+    let luck = [];
     if (faceVariation > 0) {
       let h = (Math.floor(faceSeed * 9973) ^ 0x5bd1e995) >>> 0;
       const rnd = () => {
@@ -530,7 +563,9 @@ export async function loadGnmModel(textures, onProgress) {
         t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
         return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
       };
-      const draw = Float64Array.from({ length: lips.modes[0] }, () => faceVariation * Math.sqrt(-2 * Math.log(1 - rnd())) * Math.cos(2 * Math.PI * rnd()));
+      const chance = () => faceVariation * Math.sqrt(-2 * Math.log(1 - rnd())) * Math.cos(2 * Math.PI * rnd());
+      const draw = Float64Array.from({ length: lips.modes[0] }, chance);
+      luck = Object.keys(lips.own).map(chance);
       // A random face keeps its sex: along the gender slider, people of one sex differ less than everybody does
       const gender = sliderVectors.gender;
       const dot = (a, b) => a.reduce((s, v, k) => s + v * b[k], 0);
@@ -540,7 +575,7 @@ export async function loadGnmModel(textures, onProgress) {
       const older = dot(face, sliderData.age.reads);
       keepLips(rawIdentity, face.map((v, k) => v - older * sliderVectors.age[k]), lips);
     }
-    addSliders(rawIdentity, semanticValues, { sliderDefs, sliderVectors, lips, age: sliderData.age });
+    addSliders(rawIdentity, semanticValues, { sliderDefs, sliderVectors, lips, age: sliderData.age }, luck);
   }
 
   function updateEyePartGeometry(partName, jointIdx) {
@@ -1115,6 +1150,7 @@ export async function loadGnmModel(textures, onProgress) {
       seatLids();
       seatLips();
       shapeTeeth(canonicalRest, { ...teethState, seed: asymmetryState.faceSeed });
+      placeGroove();
 
       identityVersion++;
       lidsMoved = lidsRestMoved = true;
@@ -1207,7 +1243,10 @@ export async function loadGnmModel(textures, onProgress) {
         }
       }
 
+      skinMatCtrl.uniforms.uHeadTurn.value.setFromMatrix4(headMat);
+      if (drawGroove) moveGroove(-grooveMm);
       computeCanonicalNormals();
+      if (drawGroove) moveGroove(grooveMm);
 
       // Scatter deformed positions & smooth canonical normals to render meshes
       for (const name of nonEyeParts) {
@@ -1308,7 +1347,14 @@ export async function loadGnmModel(textures, onProgress) {
     const rim = [...lips.upper[lips.upper.length - 1], ...[...lips.lower[lips.lower.length - 1]].reverse()];
     const all = rim.map((o) => lipDrawn.get(o).map((i) => [uv.getX(i), uv.getY(i)]));
     const mid = [0, 1].map((a) => all.flat().map((q) => q[a]).sort((x, y) => x - y)[Math.floor(all.flat().length / 2)]);
-    composer.setLipEdge(all.map((qs) => qs.reduce((best, q) => (Math.hypot(q[0] - mid[0], q[1] - mid[1]) < Math.hypot(best[0] - mid[0], best[1] - mid[1]) ? q : best))));
+    const edge = all.map((qs) => qs.reduce((best, q) => (Math.hypot(q[0] - mid[0], q[1] - mid[1]) < Math.hypot(best[0] - mid[0], best[1] - mid[1]) ? q : best)));
+    // The points lie two to three millimetres apart: one more between each two, on the curve through them, or the bow has corners
+    const round = (row) => row.flatMap((p, i) => {
+      if (i === row.length - 1) return [p];
+      const [before, next, after] = [row[Math.max(0, i - 1)], row[i + 1], row[Math.min(row.length - 1, i + 2)]];
+      return [p, [0, 1].map((a) => (9 * (p[a] + next[a]) - before[a] - after[a]) / 16)];
+    });
+    composer.setLipEdge([edge.slice(0, LIP_COLS), edge.slice(LIP_COLS)].flatMap(round));
     skinMatCtrl.setSkinMaps(composer.texture, composer.shine, composer.grain);
   }
 
@@ -1751,7 +1797,7 @@ export async function loadGnmModel(textures, onProgress) {
     // Clone geometry with ALL 68 relative OpenXR morph targets for skin, teeth, and tongue
     const buildExportGeometryWithMorphs = (partName, srcGeom) => {
       const pm = partMeta[partName];
-      const cloneGeom = srcGeom.clone();
+      const cloneGeom = partName === 'skin' ? withGroove(() => srcGeom.clone()) : srcGeom.clone();
       tempGeometries.push(cloneGeom);
       if (partName === 'skin') {
         // Without the points that round off the skin: with all expressions they would double the file

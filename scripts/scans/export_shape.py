@@ -11,6 +11,7 @@ import sys
 
 import numpy as np
 import scipy.sparse as sp
+from scipy.interpolate import CubicSpline
 from scipy.sparse.linalg import factorized
 
 import ava
@@ -217,6 +218,77 @@ def lip_rows(m, T):
     return rows
 
 
+# The bow of the upper lip (Cupid's bow) and the groove above it (the philtrum). The registered heads' points lie three
+# millimetres apart there and round both away: the red of their upper lip dips 0.6 mm in the middle (0.4 to 0.9) and the
+# groove is 0.0 mm deep on all of them. Measured on the same people's skin, the edge of the red dips 1.2 mm (0.1 to 2.6)
+# between two tops 6 mm out, and the groove is a fifth darker than its two sides, in the scanner's even light as much as 2
+# to 3 mm of depth gives. The learned modes are differences between registered heads and carry neither, so the average head
+# takes both, and a mode of its own says how much more or less of each one head has.
+AT = (0, 2, 4, 6, 8, 10, 12, 14, 18)                                  # mm from the middle of the lip
+EDGE = (.12, -.11, -.16, .15, .50, .78, .71, .60, 0)                 # so much higher (mm) the red ends than the mesh has it
+BOW = (-.65, -.33, .01, .28, .36, .26, .12, .04, 0)                   # what a mm of deeper bow does to the edge
+ABOVE, RED = (1, .62, .30, .10), (.55, .20)                           # how the rows of points above and below the edge go along
+WIDE = 6.0, 4.2      # mm from the middle of the groove to the top of a column, at the lip and under the nose
+# In mm: the average head, one step of the slider, what a man (+1) or a woman (-1) and a step of age add, how much people
+# differ (SD) and between which limits they lie; `unit` is what one of the mode gives. The bow is measured on 176 people,
+# the groove by its shade on 189, where it fades by a seventh a step of age. Age does nothing to the bow there (0.06 +-
+# 0.10), but it flattens from fifty on among 161 measured women (Zhao et al. 2021, PMC7984336), so it gets a little.
+MOUTH = {'lipBow': dict(mean=1.5, step=1.4, man=.14, age=-.15, spread=.5, least=0, most=3.5, unit=.55),
+         'philtrum': dict(mean=1.2, step=1.1, man=.15, age=-.2, spread=.35, least=0, most=2.8, unit=.4)}
+
+
+def rows_above(m, rows, count):
+    """Rows of skin above the red of the upper lip, each point right above the one before it, from the edge upwards."""
+    at = {}
+    for q in m['quads'].astype(int):
+        for k in range(4):
+            at.setdefault(int(q[k]), []).extend([int(q[(k + 1) % 4]), int(q[(k + 3) % 4])])
+    done = {v for row in rows['upper'] for v in row}; out = [list(rows['upper'][-1])]
+    for _ in range(count):
+        row = out[-1]; up = []
+        for v in row:
+            near = [n for n in at.get(v, []) if n not in done and n not in row]
+            up.append(max(set(near), key=near.count) if near else -1)
+        done |= set(row); out.append(up)
+    return out
+
+
+def groove(x, t):
+    """Height of the skin for a groove one mm deep: x mm from the middle, t from the edge of the lip (0) to under the nose (1).
+    `groove` in skinShader.js draws the same one."""
+    x = np.abs(x) / (WIDE[0] + (WIDE[1] - WIDE[0]) * t); step = lambda a, b: (lambda u: u * u * (3 - 2 * u))(np.clip((t - a) / (b - a), 0, 1))
+    across = np.where(x < 1, -(1 + np.cos(np.pi * x)) / 2, 0) + .12 * np.exp(-((x - 1) / .4) ** 2)
+    return across * step(-.45, .35) * (1 - step(.6, 1.35))
+
+
+def bow_and_groove(m, mean, rows):
+    """Three fields on the average head: the way to one whose upper lip ends where people's does, what one mm of deeper bow
+    does, and what one mm of deeper groove does. With them the points by which the rig finds the groove: in the middle at the
+    lip and under the nose, and one on each column."""
+    up = rows_above(m, rows, 6); red = rows['upper'][::-1]; mid = len(up[0]) // 2
+    edge, bow, deep = (np.zeros_like(mean) for _ in range(3))
+    # Each point goes along the skin, up or down the column of points it stands in
+    for share, above, here, below in [(ABOVE[0], up[1], up[0], red[1])] + [(ABOVE[r], up[r + 1], up[r], up[r - 1]) for r in (1, 2, 3)] + [(RED[r - 1], red[r - 1], red[r], red[r + 1]) for r in (1, 2)]:
+        for c in range(mid - 10, mid + 11):
+            x = abs(mean[up[0][c], 0]) * 1000
+            for field, how in ((edge, EDGE), (bow, BOW)):
+                mm = share * np.interp(x, AT, how); v = here[c]
+                way = mean[above[c]] - mean[v] if mm > 0 else mean[v] - mean[below[c]]
+                field[v] = mm / 1000 * way / max(way[1], .5 * np.linalg.norm(way))
+    lip, nose = up[0][mid], up[5][mid]; low, high = mean[lip, 1], mean[nose, 1]
+    v = np.flatnonzero(group(m, 'skin_exterior') & (np.abs(mean[:, 0]) < .012) & (mean[:, 1] > low - .007) & (mean[:, 1] < high + .004) & (mean[:, 2] > .12))
+    face = compute_vertex_normals(mean, m['triangles'].astype(np.int32))[v].mean(0) * [0, 1, 1]; face /= np.linalg.norm(face)
+    deep[v] = (groove(mean[v, 0] * 1000, (mean[v, 1] - low) / (high - low)) / 1000)[:, None] * face
+    return edge, bow, deep, [int(i) for i in (lip, nose, up[0][mid - 3], up[0][mid + 3])]
+
+
+def bow_of(V, rows):
+    """mm from the middle of the upper lip's edge up to its two tops, on the round line through its points."""
+    V = V[rows['upper'][-1]] * 1000; x = np.linspace(0, 11, 111); line = CubicSpline(V[:, 0], V[:, 1])
+    y = (line(x) + line(-x)) / 2
+    return float(y.max() - y[0]), float(x[y.argmax()])
+
+
 def sexes(coef, ids):
     """One step of the gender slider in the modes: from the middle between the average woman and the average man to
     the average man. And how much people of one sex differ along it, against how much everybody does: a random face
@@ -323,6 +395,24 @@ def main():
     lips = {'mean': round(float(lip_height(mean)), 3), 'step': STEP, 'reach': REACH, 'modes': list(range(K, K + len(pure))),
             'height': [round(float(c), 6) for c in height], 'bend': [0.] * (K + 1) + [round(float(v / u), 7) for v, u in zip(curve, unit[1:])],
             'keep': [[round(float(c), 5) for c in row] for row in keep / unit[:, None]], **rows}
+    # The bow and the groove come last, so that everything above is measured without them. `before` takes the average
+    # head back to the mouth it had without them: a head fitted to photos before they were there stays as it was fitted.
+    edge, bow, deep, at = bow_and_groove(m, mean, rows)
+    was = bow_of(mean, rows)
+    bow /= bow_of(mean + edge + bow, rows)[0] - bow_of(mean + edge, rows)[0]
+    edge += bow * (MOUTH['lipBow']['mean'] - bow_of(mean + edge, rows)[0])
+    print('bow: %.2f mm with its tops at %.1f mm before, now' % was, np.round(bow_of(mean + edge, rows), 2))
+    change = edge + MOUTH['philtrum']['mean'] * deep; offset = offset + change
+    lips['own'] = {k: {**MOUTH[k], 'mode': len(basis) + i} for i, k in enumerate(MOUTH)}
+    lips['own']['lipBow']['before'], lips['own']['philtrum']['before'] = round(was[0], 2), 0
+    lips['before'] = len(basis) + 2
+    lips['groove'] = {'points': at, 'wide': [round(w / float(np.ptp(mean[at[2:], 0]) * 1000), 3) for w in WIDE]}   # of the way between the two points at the lip
+    basis = np.concatenate([basis, [bow * MOUTH['lipBow']['unit'], deep * MOUTH['philtrum']['unit'], -change]])
+    jbasis = np.concatenate([jbasis, np.zeros_like(jbasis[:3])])
+    lips['height'] += [0.] * 3     # the height of the lips is counted without the bow
+    after = [s['id'] for s in meta].index('lipFullness') + 1
+    meta[after:after] = [{'id': k, 'label': label, 'category': 'Mouth', 'min': -1, 'max': 1, 'default': 0, 'minLabel': low, 'maxLabel': high}
+                         for k, label, low, high in (('lipBow', "Cupid's Bow", 'Flat', 'Clear'), ('philtrum', 'Philtrum', 'Smooth', 'Deep'))]
     K = len(basis)
     q = lambda x, s: np.clip(np.round(x / s * 32767), -32767, 32767).astype(np.int16)
     scales = np.abs(basis).max((1, 2)).astype(np.float32); ms = np.float32(np.abs(offset).max())

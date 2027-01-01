@@ -91,6 +91,8 @@ const OLD_AGE = [
  * Version 2 had an age slider drawn by hand, that hardly made anybody older. Today's is learned and changes the skin too.
  * A face fitted to photos keeps its shape: what age did to it moves into the detail. Other faces keep the number, and
  * now look it.
+ * Version 3 had hardly any bow in the upper lip and no groove above it. A face fitted to photos keeps the mouth it had (the
+ * last number of the detail says so, see sliders.js), and its two new sliders work from there. Other faces get both.
  */
 function asToday(recipe) {
   if (recipe.version === 1) {
@@ -106,6 +108,10 @@ function asToday(recipe) {
       recipe.identity.age = 0;
     }
     recipe.version = 3;
+  }
+  if (recipe.version === 3) {
+    if (Array.isArray(recipe.identityDetail) && recipe.identityDetail.length === 68) recipe.identityDetail.push(0, 0, 1);
+    recipe.version = 4;
   }
   return recipe;
 }

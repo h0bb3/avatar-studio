@@ -1335,7 +1335,7 @@ async function init() {
       ui?.syncAsymmetry?.(state.asymmetry);
       gnmModel.setIdentityDetail(detail);
       state.restingFace = { ...rest }; // expression edits change this copy, not the fit
-      applySemanticSliders({ lidFold: 0, age: 0, ...fit.sliders }, true); // these are not read from photos: not the last avatar's
+      applySemanticSliders({ lidFold: 0, age: 0, lipBow: 0, philtrum: 0, ...fit.sliders }, true); // these are not read from photos: not the last avatar's
       photoState.poses = fit.poses;
 
       // Apply calibrated appearance estimates

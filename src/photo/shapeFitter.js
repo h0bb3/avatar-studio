@@ -9,7 +9,7 @@
  * face follows from the numbers. Expressions are solved per photo, so that a raised
  * brow or a lowered lid is not mistaken for the shape of the skull.
  */
-import { lipSteps, moveLips, plainSliders } from '../rig/sliders.js';
+import { lipSteps, mouthByItself, mouthMm, moveLips, plainSliders } from '../rig/sliders.js';
 import { HEAD_PIVOT, buildRotationYXZ } from './landmarkMap.js';
 import { solveLinearSystem, solveWeakPerspectivePose } from './photoFitter.js';
 
@@ -46,7 +46,7 @@ const MAX_ERROR_MM = 6;
  * @returns {{ identity, expressions, poses, errorMm, photoErrorsMm } | null} null when it found no believable face
  */
 export function fitShape(photos, gnm, table, options = {}) {
-  const { meanPos, idQ, idScales, expressions, exprIndices, exprDeltas } = gnm;
+  const { meanPos, idQ, idScales, expressions, exprIndices, exprDeltas, lips } = gnm;
   const K = idScales.length;
   const stride = meanPos.length;
   const strength = options.strength ?? 6; // measured on people the model never saw: weaker is no truer, only blander
@@ -62,7 +62,12 @@ export function fitShape(photos, gnm, table, options = {}) {
   for (const [v, i] of slot) {
     for (let a = 0; a < 3; a++) {
       base[i * 3 + a] = meanPos[v * 3 + a];
-      for (let k = 0; k < K; k++) idDir[(i * 3 + a) * K + k] = (idQ[k * stride + v * 3 + a] * idScales[k]) / 32767;
+      for (let k = 0; k < K; k++) {
+        const d = (idQ[k * stride + v * 3 + a] * idScales[k]) / 32767;
+        // Where each face point lies was measured on heads that had no bow in their lips yet
+        if (k === lips.before) base[i * 3 + a] += d;
+        else idDir[(i * 3 + a) * K + k] = d;
+      }
     }
   }
   const shapes = REST_SHAPES.map(([name, sigma]) => ({ info: expressions.find((e) => e.name === name), name, sigma })).filter((s) => s.info);
@@ -239,5 +244,11 @@ export function splitIdentity(identity, { sliderDefs, sliderVectors, lips }) {
   moveLips(detail, -sliders.lipFullness, sliderVectors, lips); // first off, since the rig puts it on last
   const plain = plainSliders(sliders, { sliderDefs, sliderVectors, lips }); // as the rig adds them, the mouth kept
   for (let k = 0; k < detail.length; k++) detail[k] -= plain[k] || 0;
+  // The bow and the groove are read off it too, in mm
+  for (const [id, own] of Object.entries(lips.own)) {
+    const byItself = mouthByItself(identity, id, sliders, { lips });
+    sliders[id] = within({}, (mouthMm(identity, id, lips) - own.mean - byItself) / own.step);
+    detail[own.mode] -= (byItself + sliders[id] * own.step) / own.unit;
+  }
   return { sliders, detail };
 }
