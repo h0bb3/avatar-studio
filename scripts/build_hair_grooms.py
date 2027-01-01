@@ -527,7 +527,7 @@ def soften_edge(gr, i, rng, width, tile, reach=0.021):
     return width, tile
 
 
-RIM = dict(dense=1.7e6, far=0.024, long=(0.005, 0.018), burn=(0.004, 0.010), nape=(0.004, 0.011), thick=(0.024, 0.072), up=0.0, stray=0.17, curl=None)
+RIM = dict(dense=1.7e6, far=0.024, long=(0.005, 0.018), burn=(0.004, 0.010), nape=(0.004, 0.011), thick=(0.024, 0.072), up=0.0, stray=0.17, bent=24, tuft=0.55, curl=None)
 
 
 def rim_hairs(gr, seed, comb, **own):
@@ -565,7 +565,7 @@ def rim_hairs(gr, seed, comb, **own):
     thick = lerp(*o["thick"], into) * rng.uniform(0.75, 1.25, m) * 1e-3
     # Neighbours lean and bend alike. Only the finest, out on the skin, go their own way
     turn = 0.30 * noise3(p, 45, seed + 2)[:, 0] + rng.normal(0, 1, m) * lerp(0.40, o["stray"], smoothstep(-0.004, 0.005, e)) * (1 + 0.5 * burn)
-    bend = 26 * noise3(p, 38, seed + 3)[:, 1] + rng.normal(0, 24, m)
+    bend = 26 * noise3(p, 38, seed + 3)[:, 1] + rng.normal(0, o["bent"], m)
     rise = lerp(0.0004, 0.0024, smoothstep(-0.002, 0.009, e)) * rng.uniform(0.3, 1.3, m) + o["up"] * L
     steps = 12
     ds = (L / steps)[:, None]
@@ -591,7 +591,7 @@ def rim_hairs(gr, seed, comb, **own):
     own = tuft[own]
     u = np.linspace(0, 1, P.shape[1])[None, :, None]
     near = P[own] + (p - p[own])[:, None]           # as the middle one goes, each from its own root
-    hold = (0.55 * smoothstep(-0.2, 0.7, noise3(p, 70, seed + 5)[:, 0]) * rng.uniform(0.3, 1, m) * (1 - 2 * o["up"]) * (1 - 0.6 * back))[:, None, None]
+    hold = (o["tuft"] * smoothstep(-0.2, 0.7, noise3(p, 70, seed + 5)[:, 0]) * rng.uniform(0.3, 1, m) * (1 - 0.85 * back))[:, None, None]
     near = near - (p - p[own])[:, None] * 0.75 * u
     P = push_out(lerp(P, near, hold * u ** 1.2 * (L[own] / L).clip(0, 1)[:, None, None]), gr.f, gr.fs, 0.0002)
     if o["curl"]:
@@ -677,7 +677,7 @@ def style_buzz(gr):
     far = rng.random(len(i)) < smoothstep(0.003, 0.011, gr.ins[i])
     tufts = dict(P=resample(P, 3)[far], width=w[far], tile=np.full(far.sum(), 7), root=i[far], roll=0.15)
     return [tufts, rim_hairs(gr, 13, lambda q, u: unit(np.cross(gr.fs.grad(q), q - WHORL) * 0.5 + q - WHORL) + noise3(q, 60, 5) * 0.25,
-                             long=(0.0025, 0.0062), burn=(0.0025, 0.0055), nape=(0.0025, 0.0055), thick=(0.030, 0.085), far=0.016, up=0.45, stray=0.30)]
+                             long=(0.0025, 0.0062), burn=(0.0025, 0.0055), nape=(0.0025, 0.0055), thick=(0.030, 0.085), far=0.026, up=0.45, stray=0.45, bent=130, tuft=0.0)]
 
 
 # ---------------------------------------------------------------------------
@@ -688,9 +688,9 @@ def beard_field(p, kind):
     x, y, z = np.abs(p[:, 0]), p[:, 1], p[:, 2]
     wob = 0.0016 * (np.sin(p[:, 0] * 610 + 1.3) + np.sin(p[:, 1] * 470 + p[:, 0] * 390)) / 2
     # Upper edge: from the sideburn in front of the ear in a bow to the corner of the mouth
-    top = np.interp(x, [0.024, 0.030, 0.040, 0.052, 0.062, 0.068, 0.076], [0.238, 0.241, 0.2425, 0.248, 0.262, 0.285, 0.300]) + wob
-    cheek = smoothstep(0, 0.008, top - y) * smoothstep(0.020, 0.027, x + 0.3 * np.maximum(0.232 - y, 0) * (y < 0.232))
-    back = np.interp(y, [0.205, 0.240, 0.300], [0.022, 0.024, 0.029])  # in front of the ear, below it behind the jaw
+    top = np.interp(x, [0.024, 0.030, 0.040, 0.052, 0.062, 0.068, 0.076], [0.238, 0.241, 0.2425, 0.248, 0.262, 0.285, 0.314]) + wob
+    cheek = smoothstep(0, lerp(0.008, 0.022, smoothstep(0.066, 0.075, x)), top - y) * smoothstep(0.020, 0.027, x + 0.3 * np.maximum(0.232 - y, 0) * (y < 0.232))
+    back = np.interp(y, [0.205, 0.240, 0.254, 0.262, 0.300], [0.022, 0.024, 0.026, 0.030, 0.031])  # in front of the ear, below it behind the jaw
     front = smoothstep(back, back + 0.008, z + wob)
     # Lower edge: from the ear lobe down behind the angle of the jaw to the throat
     low = np.interp(z, [0.010, 0.022, 0.036, 0.055, 0.080], [0.226, 0.208, 0.194, 0.184, 0.181])
@@ -715,7 +715,7 @@ def beard_skin(gr, kind, stubble=False):
     h = gr.head
     v, t = h["verts"], h["r2o"][h["tri_outer"]]
     cen = v[t].mean(1)
-    t = t[(cen[:, 1] > 0.17) & (cen[:, 1] < 0.31) & (cen[:, 2] > 0.0)]
+    t = t[(cen[:, 1] > 0.17) & (cen[:, 1] < 0.32) & (cen[:, 2] > 0.0)]
     vn = vertex_normals(v, h["r2o"][h["tri_outer"]])
     a, b, c = v[t[:, 0]], v[t[:, 1]], v[t[:, 2]]
     area = np.linalg.norm(np.cross(b - a, c - a), axis=1)
@@ -734,7 +734,8 @@ def beard_skin(gr, kind, stubble=False):
     corner = red[np.argmax(np.abs(red[:, 0]))]
     dens = dens * smoothstep(*((0.0004, 0.0012) if stubble else (0.0008, 0.0026)), cKDTree(red).query(p)[0])
     dens = dens * smoothstep(*((0.0020, 0.0045) if stubble else (0.0035, 0.0070)), np.hypot(np.abs(p[:, 0]) - abs(corner[0]), p[:, 1] - corner[1]))
-    dens = dens * (1 - lips) * ~((np.abs(p[:, 0]) > 0.0735) & (p[:, 1] > 0.232))  # not on the ears
+    # Not on the ears, but on all of the cheek up to them: cut sooner, a bare step stood between beard and sideburn
+    dens = dens * (1 - lips) * ~((np.abs(p[:, 0]) > 0.0735) & (p[:, 1] > 0.232) & (p[:, 2] < np.interp(p[:, 1], [0.250, 0.260], [0.034, 0.030])))
     ok = dens > 0.02
     g = object.__new__(Groomer)
     g.__dict__.update(gr.__dict__)
@@ -1371,9 +1372,11 @@ def long_style(gr, *, seed, part_x, part_bend, layers, ylen, rise, wave=None, cl
     out.append(dict(P=resample(P, k)[ok], width=wd[ok], tile=tile[ok], root=i[ok], roll=0.25))
 
     def edge(q, u):
-        sd = part_side(q)
-        bk = smoothstep(0.0, -0.05, q[:, 2])
-        return v3(sd * 1.0, -0.35 - bk, -0.55) + noise3(q, 30, seed + 71) * 0.35
+        # At the mouth of the parting they go back, some to this side and some to that: combed straight apart they
+        # leave a clean gap with a row of spikes on either side
+        sd = np.tanh((q[:, 0] - line(q)) / 0.008 + 0.6 * noise3(q, 60, seed + 72)[:, 0] + 0.5 * noise3(q, 400, seed + 73)[:, 0]) * smoothstep(-0.02, 0.02, q[:, 2]) + part_side(q) * smoothstep(0.02, -0.02, q[:, 2])
+        bk, mid = smoothstep(0.0, -0.05, q[:, 2]), np.exp(-(((q[:, 0] - line(q)) / 0.016) ** 2)) * smoothstep(0.02, 0.05, q[:, 2])
+        return v3(sd * (1 - 0.35 * mid), lerp(-0.35 - bk, 0.35, mid), -0.55 - 0.5 * mid) + noise3(q, 30, seed + 71) * 0.35
 
     out.append(rim_hairs(gr, seed + 8, edge))
     if frame:
