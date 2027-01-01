@@ -527,7 +527,7 @@ def soften_edge(gr, i, rng, width, tile, reach=0.021):
     return width, tile
 
 
-RIM = dict(dense=1.7e6, far=0.024, long=(0.005, 0.018), burn=(0.004, 0.010), nape=(0.004, 0.011), thick=(0.024, 0.072), up=0.0, stray=0.17, bent=42, tuft=0.25, wander=1.0, down=(0.0025, 0.0070), curl=None)
+RIM = dict(dense=1.7e6, far=0.024, long=(0.005, 0.018), burn=(0.004, 0.010), nape=(0.004, 0.011), thick=(0.024, 0.066), up=0.0, stray=0.17, bent=42, tuft=0.25, wander=1.0, down=(0.0025, 0.0070), curl=None)
 
 
 def walk(gr, p, n, L, comb, turn, bend, rise, steps=12):
@@ -569,7 +569,7 @@ def rim_hairs(gr, seed, comb, **own):
     p, n, vi, d = gr.rim
     # The line itself wanders, by a millimetre or two over one to three centimetres
     e = d + o["wander"] * lerp(1, 1.6, smoothstep(0.0, -0.02, p[:, 2])) * (0.0022 * noise3(p, 40, seed)[:, 0] + 0.0013 * noise3(p, 110, seed + 1)[:, 1])
-    e = e + 0.0022 * noise3(p, 18, seed + 9)[:, 2]  # and over the whole forehead: an even arc is a wig's
+    e = e + lerp(0.0022, 0.0034, smoothstep(0.0, -0.02, p[:, 2])) * noise3(p, 18, seed + 9)[:, 2]  # and over the whole forehead: an even arc is a wig's
     dens = np.interp(e, [-0.0075, -0.0045, -0.002, 0.001, 0.005, 0.009, 0.7 * o["far"], o["far"]], [0, 0.05, 0.22, 0.54, 0.92, 1, 0.9, 0.2]) * (e < o["far"])
     # Thicker here and thinner there
     dens = dens * (1 + 0.7 * o["wander"] * noise3(p, 130, seed + 6)[:, 0] * smoothstep(0.012, 0.004, e) * smoothstep(-0.005, 0.003, e)).clip(0.25, 1.6)
@@ -1171,7 +1171,7 @@ def curtain(gr, seed, line, count, k, reach=(0.62, 1.0), wide=0.017, clumps=26, 
     ok = np.ones(m, bool)
     for sd in (-1, 1):
         if bangs:  # fewer and fewer, or they end along a ruler
-            ok &= (side != sd) | (rng.random(m) > smoothstep(*np.quantile(ahead[side == sd], (0.25, 0.85)), ahead))
+            ok &= (side != sd) | (rng.random(m) > smoothstep(*np.quantile(ahead[side == sd], (0.05, 0.60)), ahead))
     return dict(falls=True, P=resample_bent(P, k)[ok], width=wd[ok], tile=tile[ok], root=i[ok], roll=0.25)
 
 
@@ -1542,7 +1542,7 @@ def style_highBun(gr):
     P = grow(gr.f, gr.fs, p, n, L, comb, np.full(m, 0.0034), 0.030, rng.random(m), np.full(m, 0.06), stiff=0.2, hug=0.8)
     out.append(dict(P=resample(push_out(P, gr.f, gr.fs, 0.0007), 9), width=card_width(9, rng.uniform(0.0024, 0.0042, m), root=0.25, tip=0.5),
                     tile=pick_tiles(rng, m, [0, 0, 0, 0, 1, 1, 2, 0]), root=i, roll=0.12))
-    out.append(rim_hairs(gr, 109, hang_free(comb), wander=1.9, tuft=0.12, burn=(0.005, 0.014), nape=(0.005, 0.013)))
+    out.append(rim_hairs(gr, 109, hang_free(comb), wander=1.9, tuft=0.12, bent=14, long=(0.008, 0.034), burn=(0.005, 0.014), nape=(0.005, 0.013)))
 
     # Loose hair along the hairline and at the nape
     near = lambda q: (inside(q) < 0.012) * (q[:, 2] < 0.070) * 1.0
@@ -1705,7 +1705,7 @@ def style_lowBun(gr):
     fine_w[:, 0] *= 0.3
     out.append(dict(P=resample(push_out(P, gr.f, gr.fs, 0.0008), k)[ok], width=fine_w[ok], tile=np.full(m, 6)[ok], root=i[ok], roll=0.2))
     # Loose: a thin lock from behind the hairline on either side
-    out.append(curtain(gr, 136, line, 900, k, reach=(0.42, 0.80), wide=0.014, clumps=12, wid=(0.0034, 0.0060), tight=(0.30, 0.75), start=0.026, swing=0.0045))
+    out.append(curtain(gr, 136, line, 420, k, reach=(0.42, 0.80), wide=0.014, clumps=24, wid=(0.0030, 0.0052), tight=(0.10, 0.45), start=0.026, swing=0.0045))
     knot = knot_of_hair(gr, 140, at + axis * 0.004, axis, (0.036, 0.024), k)
     return [l if "vi" in l else l | dict(vi=gr.vi[l["root"]]) for l in out + knot]
 
@@ -1833,7 +1833,7 @@ def write_style(gr, sid, label, layers, kind="groom"):
             r = l["P"][:, 0]
             far, at = out_of.query(r, workers=8)
             # (of long hair nearly all stay: they are what frames the face)
-            keep = (rng.random(len(r)) < smoothstep(*((0.001, 0.008) if sid in LONG else (0.003, 0.010) if sid == "buzz" else (0.003, 0.017)), dd[at])) | (far > 0.004)
+            keep = (rng.random(len(r)) < smoothstep(*((0.001, 0.008) if sid in LONG else (0.003, 0.010) if sid in ("buzz", "highBun") else (0.003, 0.017)), dd[at])) | (far > 0.004)
             # and none of the short, airy ones that used to veil a bare edge: over the fine hairs they are twigs
             L = np.linalg.norm(np.diff(l["P"], axis=1), axis=-1).sum(1)
             off, by = out_of.query(l["P"].reshape(-1, 3), workers=8)
