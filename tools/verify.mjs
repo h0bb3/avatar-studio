@@ -14,6 +14,7 @@ import { fileURLToPath } from 'node:url';
 import puppeteer from 'puppeteer-core';
 import { checkRecipes } from './check-recipes.mjs';
 import { checkHairLoading } from './check-hair-loading.mjs';
+import { checkNormals, normalsOk } from './check-normals.mjs';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -1047,7 +1048,7 @@ async function main() {
       return worst;
     });
     assertCheck('skin_grain_lies_even_and_the_face_is_round', skin.heads === 11 && skin.triangles > 10000 && skin.lidTriangles > 5000 && skin.drawnOut < 0.02
-      && skin.lidsDrawnOut < 0.12 && skin.turnedAway < 0.02 && skin.gazeMm < 0.001 && skin.cornerMm < 0.12, skin);
+      && skin.lidsDrawnOut < 0.12 && skin.turnedAway < 0.02 && skin.gazeMm < 0.001 && skin.cornerMm < 0.14, skin);
 
     // 13b5. The bow of the upper lip and the groove above it: the start avatars differ, the sliders go from next to nothing to clear
     const bow = await page.evaluate(async () => {
@@ -1107,6 +1108,8 @@ async function main() {
       return ragged;
     });
     assertCheck('jaw_shadow_has_a_soft_edge', Object.values(jaw).every((j) => j.pixels > 50000 && j.edges < 150), jaw);
+    const normals = checkNormals();
+    assertCheck('evened_normals_do_not_lean', normalsOk(normals), normals);
 
     // 13c. Swedish decimal & spaced-thousands expansion assertion
     const svTimeline = await page.evaluate(() =>

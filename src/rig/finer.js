@@ -87,6 +87,10 @@ export function splitEdges(index, own, positions, choose, first) {
  * millimetre out of place, and on a cheek the light showed that as small flat fields. Where the skin bends (lips, nostrils,
  * the edge of an ear) nothing changes.
  *
+ * Near neighbours count more than far ones, by mean value weights (Floater 2003), so that skin that bends evenly passes
+ * through as it is. With all alike every point leaned towards its far neighbours, and where the net goes from large
+ * triangles to small ones halfway along the jaw, the edge of the light bent like a corner.
+ *
  * @param {Uint32Array} index       triangles between points of the head
  * @param {Float32Array} positions  of the average head
  * @returns {(normals: Float32Array) => void}
@@ -97,28 +101,38 @@ export function calmNormals(index, positions, rounds = 3) {
     const v = [index[t], index[t + 1], index[t + 2]], [a, b, c] = v.map((i) => i * 3);
     const ux = P[b] - P[a], uy = P[b + 1] - P[a + 1], uz = P[b + 2] - P[a + 2], vx = P[c] - P[a], vy = P[c + 1] - P[a + 1], vz = P[c + 2] - P[a + 2];
     for (const i of [a, b, c]) { N[i] += uy * vz - uz * vy; N[i + 1] += uz * vx - ux * vz; N[i + 2] += ux * vy - uy * vx; }
-    for (const i of v) { if (!near.has(i)) near.set(i, new Set()); for (const j of v) if (j !== i) near.get(i).add(j); }
+    for (let k = 0; k < 3; k++) {
+      const [i, j, l] = [v[k], v[(k + 1) % 3], v[(k + 2) % 3]], to = (q, x) => P[q * 3 + x] - P[i * 3 + x];
+      const u = [to(j, 0), to(j, 1), to(j, 2)], w = [to(l, 0), to(l, 1), to(l, 2)], a = Math.hypot(...u) || 1e-6, b = Math.hypot(...w) || 1e-6;
+      const half = Math.tan(Math.acos(Math.min(1, Math.max(-1, (u[0] * w[0] + u[1] * w[1] + u[2] * w[2]) / (a * b)))) / 2);
+      if (!near.has(i)) near.set(i, new Map());
+      const weights = near.get(i);
+      weights.set(j, (weights.get(j) || 0) + half / a); weights.set(l, (weights.get(l) || 0) + half / b);
+    }
   }
-  const at = [], share = [], start = [0], next = [];
+  const at = [], share = [], start = [0], next = [], weight = [];
   for (const [i, set] of near) {
-    let bends = 0;      // degrees to the neighbours, on the average
-    for (const j of set) {
+    let bends = 0, all = 0;      // degrees to the neighbours, on the average; the sum of their weights
+    for (const [j, g] of set) {
+      all += g;
       const [a, b] = [i * 3, j * 3], len = Math.hypot(N[a], N[a + 1], N[a + 2]) * Math.hypot(N[b], N[b + 1], N[b + 2]) || 1;
       bends += (Math.acos(Math.min(1, (N[a] * N[b] + N[a + 1] * N[b + 1] + N[a + 2] * N[b + 2]) / len)) * 180) / Math.PI / set.size;
     }
     const w = Math.min(1, Math.max(0, (14 - bends) / 6));
     if (!w) continue;
-    at.push(i * 3); share.push(w); next.push(...[...set].map((j) => j * 3)); start.push(next.length);
+    at.push(i * 3); share.push(w);
+    for (const [j, g] of set) { next.push(j * 3); weight.push(g / all); }
+    start.push(next.length);
   }
-  const points = Uint32Array.from(at), shares = Float32Array.from(share), starts = Uint32Array.from(start), nexts = Uint32Array.from(next);
+  const points = Uint32Array.from(at), shares = Float32Array.from(share), starts = Uint32Array.from(start), nexts = Uint32Array.from(next), weights = Float32Array.from(weight);
   const out = new Float32Array(points.length * 3);
   return (n) => {
     for (let round = 0; round < rounds; round++) {
       for (let k = 0; k < points.length; k++) {
         let x = 0, y = 0, z = 0;
-        for (let q = starts[k]; q < starts[k + 1]; q++) { const j = nexts[q]; x += n[j]; y += n[j + 1]; z += n[j + 2]; }
-        const i = points[k], w = shares[k], m = w / (starts[k + 1] - starts[k]);
-        x = n[i] * (1 - w / 2) + (x * m) / 2; y = n[i + 1] * (1 - w / 2) + (y * m) / 2; z = n[i + 2] * (1 - w / 2) + (z * m) / 2;
+        for (let q = starts[k]; q < starts[k + 1]; q++) { const j = nexts[q], g = weights[q]; x += g * n[j]; y += g * n[j + 1]; z += g * n[j + 2]; }
+        const i = points[k], w = shares[k] / 2;
+        x = n[i] * (1 - w) + x * w; y = n[i + 1] * (1 - w) + y * w; z = n[i + 2] * (1 - w) + z * w;
         const len = Math.sqrt(x * x + y * y + z * z) || 1;
         out[k * 3] = x / len; out[k * 3 + 1] = y / len; out[k * 3 + 2] = z / len;
       }
