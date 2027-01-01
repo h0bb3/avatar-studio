@@ -1169,13 +1169,21 @@ def curtain(gr, seed, line, count, k, reach=(0.62, 1.0), wide=0.017, clumps=26, 
     # height along the temple, the fewer are kept. At one fixed depth they would end along a ruler
     ok = np.ones(m, bool)
     if bangs:
-        P = smooth_path(P, 12)
+        # Smoothed into one arc they hang like the strings of a harp, so each gets a slow wave of its own along the skin
+        P, s = smooth_path(P, 12), arclen(P)
+        own = rng.uniform(0.0010, 0.0026, (m, 1)) * np.sin(s * 2 * np.pi / rng.uniform(0.045, 0.085, (m, 1)) + rng.uniform(0, 2 * np.pi, (m, 1))) + rng.normal(0, 0.020, (m, 1)) * np.clip(s - 0.01, 0, 0.09)
+        P = P + unit(np.cross(unit(np.gradient(P, axis=1)), gr.fs.grad(P))) * (own * smoothstep(0.005, 0.045, s) * smoothstep(0.372, 0.345, P[..., 1]))[..., None]
+        P = push_out(P, gr.f, gr.fs, 0.0010)
         luck = rng.random(m)
         for y in (0.360, 0.335, 0.310, 0.290):
             at = np.abs(P[..., 1] - y).argmin(1)
             ahead = P[np.arange(m), at, 2] - 0.8 * np.abs(P[np.arange(m), at, 0])
             for sd in (-1, 1):
                 ok &= (side != sd) | (luck > smoothstep(*np.quantile(ahead[side == sd], (0.10, 0.70)), ahead))
+                row = np.flatnonzero(ok & (side == sd))
+                row = row[np.argsort(-ahead[row])]
+                while len(row) > 9 and ahead[row[0]] - ahead[row[6]] > 0.0035:
+                    ok[row[0]], row = False, row[1:]
     return dict(falls=True, P=resample_bent(P, k)[ok], width=wd[ok], tile=tile[ok], root=i[ok], roll=0.25)
 
 
