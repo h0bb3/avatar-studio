@@ -101,7 +101,7 @@ export async function checkHairLoading(browser, url, { assertCheck }) {
       for (const { id } of (await (await fetch('./assets/hair/manifest.json')).json()).hair) {
         if (['highBun', 'lowBun'].includes(id)) continue;
         s.setHair({ style: id });
-        await within(s.waitForHairReady(), 10000);
+        if ((await within(s.waitForHairReady(), 10000)) !== true) out.notLoaded = id;
       }
       const { verts } = s.getStats();
       out.broken = [];
@@ -115,7 +115,7 @@ export async function checkHairLoading(browser, url, { assertCheck }) {
     const ok = seen.onlyHairMissing === 'the hairstyle "buzz"' && seen.hairStillLoads === 'waits' && seen.bothAreHere[0] === true && seen.bothAreHere[1] === 'the hair'
       && seen.leftBehind === true && seen.beard === true && seen.beardLeftBehind[1] < 0.05 && seen.beardLeftBehind[2] > 1 && seen.nextBeard === true
       && seen.missing === false && seen.toasts.every((t) => t?.includes('failed: the beard "goatee" could not be loaded'))
-      && seen.beardCame === 'the hairstyle "sidePart"' && seen.late === true && String(seen.broken) === 'false,0,false,0';
+      && seen.beardCame === 'the hairstyle "sidePart"' && seen.late === true && !seen.notLoaded && String(seen.broken) === 'false,0,false,0';
     assertCheck('slow_missing_and_broken_hair_files', ok, seen);
   } finally {
     await page.close();

@@ -599,7 +599,7 @@ export function createGroomHair({ beard = false } = {}) {
       const rec = records.get(style);
       return (rec && !(rec instanceof Promise) ? rec : shown)?.shade ?? null;
     },
-    /** Waits until the style last asked for is loaded and shown, or could not be: see `getMissing`. */
+    /** Waits until the style last asked for is loaded, or could not be. Then `refresh`, and see `getMissing`. */
     async ready() {
       let change, stop;
       do {
@@ -608,8 +608,9 @@ export function createGroomHair({ beard = false } = {}) {
         await new Promise((done) => { stop = done; waiting.add(done); load(wanted).then(done); });
         waiting.delete(stop);
       } while (change !== asked);
-      if (last) update(...last);
     },
+    /** Shows what has been loaded since the last update. */
+    refresh: () => { if (last) update(...last); },
     /** Goes up each time another style is asked for. */
     getAsked: () => asked,
     /** The style asked for, when it is not the one that shows. */

@@ -942,6 +942,8 @@ export function createHairSystem() {
       do { // another hairstyle may be asked for while the beard loads
         asked = scalpHair.getAsked() + beardHair.getAsked();
         await Promise.all([scalpHair.ready(), beardHair.ready()]);
+        scalpHair.refresh();
+        beardHair.refresh();
       } while (asked !== scalpHair.getAsked() + beardHair.getAsked());
       // As it is now: one that failed may have come while the other loaded
       return started && !gone && !scalpHair.getMissing() && !beardHair.getMissing();
