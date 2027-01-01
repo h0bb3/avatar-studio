@@ -63,7 +63,7 @@ try {
     for (let h = 0; h < heads; h++) {
       studio.applyPreset('nordicStudio');
       studio.setAsymmetry({ asymmetry: 0, eyeHeightAsym: 0, browAsym: 0, noseDeviation: 0, mouthAsym: 0, jawAsym: 0, faceVariation: 0 });
-      studio.setSemanticSliders(Object.fromEntries(data.sliderDefs.map((s) => [s.id, 0])));
+      studio.setSemanticSliders({ ...Object.fromEntries(data.sliderDefs.map((s) => [s.id, 0])), lipBow: 0, philtrum: 0 });
       const z = Array.from(idScales, (_, k) => (k === lips.before ? 0 : Math.max(-2.2, Math.min(2.2, gauss())))); // (not the mouth of old fits)
       studio.setIdentityDetail(z);
       studio.setAppearance({ skinTone: 0.1 + 0.7 * rand(), stubble: 0 });

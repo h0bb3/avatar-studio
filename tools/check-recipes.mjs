@@ -136,8 +136,9 @@ export async function checkRecipes(page, { assertCheck, snap, outDir }) {
     return detail;
   }, fitted);
   const tool = TOOLS.find((t) => t.name === 'apply_recipe').inputSchema;
-  const faults = [1, 2, 3].map((version) => findProblem(tool, { recipe: { ...fitted, version, identityDetail: Array(version === 1 ? 64 : 68).fill(0.1) } }));
-  assertCheck('recipe_of_version_3_keeps_a_fitted_mouth', mouths[0]?.length === 71 && mouths[0][70] === 1 && mouths[1] === null && faults.every((f) => f === null), { last: mouths[0]?.at(-1), faults });
+  const fault = (version, length) => findProblem(tool, { recipe: { ...fitted, version, identityDetail: Array(length).fill(0.1) } });
+  const faults = [fault(1, 64), fault(2, 68), fault(3, 68)];
+  assertCheck('recipe_of_version_3_keeps_a_fitted_mouth', mouths[0]?.length === 71 && mouths[0][70] === 1 && mouths[1] === null && faults.every((f) => f === null) && fault(1, 63) && fault(4, 72), { last: mouths[0]?.at(-1), faults });
 
   // A file without a name takes that of the file, which may be too long for one
   const { name: _, ...unnamed } = good;

@@ -544,7 +544,8 @@ export async function loadGnmModel(textures, onProgress) {
     // The learned skin holds the shade of an ordinary groove. A face from before it had one keeps that skin until its own is deeper
     const { mean } = lips.own.philtrum, ordinary = mean + rawIdentity[lips.before] * Math.min(0, grooveMm - mean);
     const { uGroove, uGrooveWide, uGrooveDeep } = skinMatCtrl.uniforms, apart = Math.abs(p[right] - p[left]);
-    uGroove.value.set(p[lip], p[lip + 1], p[nose], p[nose + 1]);
+    const top = Math.max(p[nose + 1], p[lip + 1] + 0.004); // full lips under a low nose can reach past it
+    uGroove.value.set(p[lip], p[lip + 1], p[nose], top);
     uGrooveWide.value.set(...lips.groove.wide.map((w) => w * apart));
     uGrooveDeep.value.set(grooveMm / 1000, (grooveMm - ordinary) / 1000);
   }
