@@ -7,7 +7,7 @@ import json
 import re
 import struct
 import sys
-from concurrent.futures import ThreadPoolExecutor
+from multiprocessing import get_context
 from pathlib import Path
 
 import numpy as np
@@ -46,10 +46,10 @@ def move_lips(raw, steps):
     return raw + np.array(d['vectors']['lipFullness']) / lips['step'] * (b - a) + np.array(lips['bend']) * (b * b - a * a)
 
 
-def at_age(raw, steps):
-    """As `addSliders` in src/rig/sliders.js does the age."""
+def at_age(raw, steps, lips=0):
+    """As `addSliders` in src/rig/sliders.js does the age and the lip slider."""
     d = json.loads((ASSETS / 'semantic_sliders.json').read_text()); change = steps * np.array(d['vectors']['age']) + steps ** 2 * np.array(d['age']['bend'])
-    return move_lips(raw + np.r_[change, np.array(d['lips']['keep']) @ change], steps * d['age']['lips'])
+    return move_lips(raw + np.r_[change, np.array(d['lips']['keep']) @ change], steps * d['age']['lips'] + lips)
 
 
 def in_front(p, skin, verts):
@@ -83,30 +83,38 @@ def main():
     learned = json.loads((ASSETS / 'semantic_sliders.json').read_text())['lips'].get('modes', [len(modes)])[0]
     keep = np.array(json.loads((ASSETS / 'semantic_sliders.json').read_text())['lips']['keep'])
     d = json.loads((ASSETS / 'semantic_sliders.json').read_text()); draws = rng.normal(0, .9, (HEADS, learned))
+    sex = np.array(d['vectors']['gender'])
+    draws -= np.outer((1 - d['sameSex']) * (draws @ sex[:learned]) / (sex @ sex), sex[:learned])     # and their sex
     draws -= np.outer(draws @ d['age']['reads'], d['vectors']['age'])                                # and their age
     raws = [np.zeros(len(modes))] + [np.r_[r, keep @ r] for r in draws]
     heads = [mean + (r @ modes).reshape(-1, 3) for r in raws]
     heads += [mean + (move_lips(r, v) @ modes).reshape(-1, 3) for r in raws[:HEADS // 2] for v in (-2, 2)]     # the slider's ends
-    heads += [mean + (at_age(r, v) @ modes).reshape(-1, 3) for r in raws[:HEADS // 4] for v in (-1, 1)]       # the youngest and the oldest
+    heads += [mean + (at_age(r, v, w) @ modes).reshape(-1, 3) for r in raws[:HEADS // 2] for v in (-1, 1) for w in (-2, 0, 2)]  # and both ends of the age
+    settings = [(0, 0)] * len(raws) + [(0, v) for _ in raws[:HEADS // 2] for v in (-2, 2)] + [(v, w) for _ in raws[:HEADS // 2] for v in (-1, 1) for w in (-2, 0, 2)]
     parts = {n: np.unique(ids(n)) for n in ('upper_teeth', 'lower_teeth', 'tongue')}
-    def one(weights):
+    global one
+
+    def one(job):
+        weights, some = job
         worst = []
-        for h in heads:
-            p = h.copy()
+        for h in some:
+            p = heads[h].copy()
             for n, w in weights.items():
                 e = names[n]
-                s = raw[e['offset']:e['offset'] + e['count']]
-                p[s[:, 0].view(np.uint16)] += w * s[:, 1:] * (e['scale'] / 32767)
+                q = raw[e['offset']:e['offset'] + e['count']]
+                p[q[:, 0].view(np.uint16)] += w * q[:, 1:] * (e['scale'] / 32767)
             worst.append([in_front(p, tri, v).max() for v in parts.values()])
         return np.array(worst)
 
-    bad = 0
-    with ThreadPoolExecutor(6) as ex:
-        results = list(ex.map(one, faces.values()))
+    bad, halves = 0, np.array_split(np.arange(len(heads)), 2)
+    with get_context('fork').Pool(12) as pool:      # threads spent their time waiting for each other
+        results = pool.map(one, [(w, some) for w in faces.values() for some in halves], 1)
+    results = [np.concatenate(results[k:k + 2]) for k in range(0, len(results), 2)]
     for face, worst in zip(faces, results):
         shows = (worst > SHOWS).sum(0)
         bad += shows.sum() if face in ('neutral', 'warmSmile') else max(0, shows.sum() - 2)
-        print(f'{face:10s}', ', '.join(f'{n} {w * 1000:+.1f} mm, {k} of {len(heads)}' for n, w, k in zip(parts, worst.max(0), shows)))
+        print(f'{face:10s}', ', '.join(f'{n} {w * 1000:+.1f} mm, {k} of {len(heads)}' for n, w, k in zip(parts, worst.max(0), shows)),
+              *(f'| age {settings[h][0]}, lips {settings[h][1]}: {worst[h].max() * 1000:+.1f}' for h in np.flatnonzero((worst > SHOWS).any(1))))
     sys.exit(1 if bad else 0)
 
 
