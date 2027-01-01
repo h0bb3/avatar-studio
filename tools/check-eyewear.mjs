@@ -8,7 +8,8 @@ const PRESETS = ['nordicStudio', 'elin', 'silverSage', 'warmEditorial', 'eastAsi
 const NOSES = [{ noseWidth: 1 }, { noseWidth: -1 }, { noseBridge: 1 }, { noseBridge: -1 }, { noseLength: 1, eyeSpacing: -1 }, { eyeDepth: 1, browRidge: 1 }];
 const FRAMES = [{}, { size: 0.7 }, { size: 1.3 }, { lensHeight: 1.5 }, { lensHeight: 0.6 }, { thickness: 2 }, { height: 1 }, { height: -1 }];
 
-/** In the page: how far the points of each piece are from the skin, in millimetres and below 0 inside it. Nothing is looked for beyond 5. */
+/** In the page: how far the points of each piece are from the skin, in millimetres and below 0 inside it. Nothing is looked for beyond 5.
+ * `above`: how far a temple hangs straight over skin that faces up, the top of an ear's root. */
 export function eyewearDistances({ pieces, head, index }) {
   const cell = 0.005;
   const key = (x, y, z) => ((x + 512) * 1024 + y + 512) * 1024 + z + 512;
@@ -56,14 +57,51 @@ export function eyewearDistances({ pieces, head, index }) {
       const d = Math.hypot(...away);
       if (d >= best) continue;
       best = d;
-      sign = ids.reduce((sum, id, k) => sum + (w[k] * dot(away, normals.subarray(id * 3, id * 3 + 3))) / (Math.hypot(...normals.subarray(id * 3, id * 3 + 3)) || 1), 0) < 0 ? -1 : 1;
+      const n = [0, 1, 2].map((a) => ids.reduce((sum, id, k) => sum + (w[k] * normals[id * 3 + a]) / (Math.hypot(...normals.subarray(id * 3, id * 3 + 3)) || 1), 0));
+      sign = dot(away, n) < 0 ? -1 : 1;
     }
     return best < cell ? best * sign * 1000 : Infinity;
   };
+  /** Is a point inside the head? The skin is folded in places, where its nearest triangle says the opposite, so all of it is asked. */
+  const inside = (p) => {
+    let angle = 0;
+    for (let t = 0; t < index.length; t += 3) {
+      const [a, b, c] = [sub(at(index[t]), p), sub(at(index[t + 1]), p), sub(at(index[t + 2]), p)];
+      const [la, lb, lc] = [Math.hypot(...a), Math.hypot(...b), Math.hypot(...c)];
+      const volume = a[0] * (b[1] * c[2] - b[2] * c[1]) + a[1] * (b[2] * c[0] - b[0] * c[2]) + a[2] * (b[0] * c[1] - b[1] * c[0]);
+      angle += 2 * Math.atan2(volume, la * lb * lc + dot(a, b) * lc + dot(b, c) * la + dot(c, a) * lb);
+    }
+    return angle > 2 * Math.PI;
+  };
+  /** How far down from a point the skin is that faces up there. */
+  const drop = ([x, y, z]) => {
+    let least = Infinity;
+    for (let t = 0; t < index.length; t += 3) {
+      const [a, b, c] = [index[t] * 3, index[t + 1] * 3, index[t + 2] * 3];
+      if (Math.abs(head[a] - x) > 0.008 || Math.abs(head[a + 2] - z) > 0.008) continue;
+      const [u1, w1, u2, w2] = [head[b] - head[a], head[b + 2] - head[a + 2], head[c] - head[a], head[c + 2] - head[a + 2]];
+      const area = w1 * u2 - u1 * w2; // above 0 where the triangle faces up
+      if (area < 1e-12) continue;
+      const [s, r] = [((z - head[a + 2]) * u2 - (x - head[a]) * w2) / area, (w1 * (x - head[a]) - u1 * (z - head[a + 2])) / area];
+      if (s < 0 || r < 0 || s + r > 1) continue;
+      const gap = (y - head[a + 1] - s * (head[b + 1] - head[a + 1]) - r * (head[c + 1] - head[a + 1])) * 1000;
+      if (gap > -2) least = Math.min(least, gap);
+    }
+    return least;
+  };
   return pieces.filter((piece) => piece.part !== 'lens').map(({ part, points }) => {
     const all = [];
-    for (let i = 0; i < points.length; i += part === 'pad' ? 3 : 9) all.push(distance([points[i], points[i + 1], points[i + 2]]));
-    return { part, least: Math.min(...all), close: all.filter((d) => d < 0.25).length / all.length };
+    for (let i = 0; i < points.length; i += part === 'pad' ? 3 : 9) {
+      const p = [points[i], points[i + 1], points[i + 2]];
+      const d = distance(p);
+      all.push(d < -0.3 && !inside(p) ? -d : d);
+    }
+    return {
+      part,
+      least: Math.min(...all),
+      above: part === 'temple' ? Math.min(...Array.from({ length: points.length / 3 }, (_, i) => drop(points.slice(i * 3, i * 3 + 3)))) : 0,
+      close: all.filter((d) => d < 0.25).length / all.length,
+    };
   });
 }
 
@@ -71,10 +109,10 @@ export function eyewearDistances({ pieces, head, index }) {
 export function eyewearFaults(pieces) {
   // Skin gives way a little under a pad and behind an ear, and not under a rim
   const deepest = { pad: -0.4, temple: -0.9 };
-  return pieces.flatMap(({ part, least, close }) => [
+  return pieces.flatMap(({ part, least, above, close }) => [
     least < (deepest[part] ?? -0.05) && `${part} ${least.toFixed(2)} mm into the skin`,
     part === 'pad' && close < 0.25 && `only ${Math.round(close * 100)} % of a pad touches the nose`,
-    part === 'temple' && least > 0.6 && `temple ${least.toFixed(1)} mm from the head`,
+    part === 'temple' && above > 1 && `temple ${above.toFixed(1)} mm above the ear`,
   ]).filter(Boolean);
 }
 

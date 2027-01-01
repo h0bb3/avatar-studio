@@ -323,25 +323,27 @@ export function createEyewear(gnmModel) {
     function temple(sign) {
       const k = sign > 0 ? 0 : 1;
       const arm = slab ? { wide: wire * 0.75, deep: wire * 1.2, square: 3, facing: UP } : { wide: wire * 1.1, facing: UP, sides: 10 };
-      const r = arm.wide;
+      const r = Math.max(arm.wide, 0.0008); // the thinnest wire lies where an ordinary one would
       const ear = head.ears[k];
       const root = rimAt(sign, 1, slab ? 0.45 : 0.25);
       const hx = Math.max(sign * root.x + 0.004, side(k, root.y, root.z - 0.03) + 0.004);
       const hinge = V(sign * hx, root.y, root.z - 0.0065);
       const corner = Math.min(0.006, hx - sign * root.x);
       add('endpiece', rod([root, ...bezier(V(sign * (hx - corner), root.y, root.z), V(sign * (hx - corner * 0.35), root.y, root.z), V(sign * hx, root.y, root.z - 0.0005), hinge, 10)], { ...arm, wide: slab ? arm.wide : wire * 1.15 }));
-      const turn = V(sign * (hx - r * 0.9), hinge.y, hinge.z);
+      const turn = V(sign * (hx - arm.wide * 0.9), hinge.y, hinge.z);
       const barrel = V(0, slab ? wire * 0.5 : wire * 1.9, 0);
       add('hinge', rod([turn.clone().sub(barrel), turn.clone().add(barrel)], { wide: wire * (slab ? 0.7 : 1.05) }));
 
-      // Where the ear grows out of the head it makes a shelf, highest at the front
-      let shelf = null;
-      const above = ear.y + 0.05;
-      for (let d = 0.03; d >= -0.005; d -= 0.001) {
-        const at = ear.z + d;
-        const x = side(k, above - 0.012, at);
-        const y0 = Math.max(...[0.2, 1, 2].map((w) => floor(k, x + w * r, above, at)));
-        if (!shelf || y0 > shelf.y) shelf = V(0, y0, at);
+      // Where the ear grows out of the head it makes a shelf, highest at the front. What slides down along the head lands on it
+      let shelf = V(0, -Infinity, ear.z);
+      for (let z = ear.z + 0.03; z >= ear.z - 0.005; z -= 0.0015) {
+        for (let h = ear.y + 0.046; h > Math.max(ear.y, shelf.y); h -= 0.002) {
+          const x = side(k, h, z);
+          const below = Math.max(floor(k, x + r, h, z), floor(k, x + 2 * r, h, z));
+          if (below < h - 0.002) continue;
+          if (below > shelf.y) shelf = V(0, below, z);
+          break;
+        }
       }
       const tall = arm.deep || r;
       shelf.y = tall + (Number.isFinite(shelf.y) ? shelf.y : ear.y + 0.03);
@@ -369,13 +371,13 @@ export function createEyewear(gnmModel) {
         for (let i = a; i < b; i++) path.push(need[a].clone().lerp(need[b], (i - a) / (b - a)));
       }
       path.push(shelf.clone());
-      // The end bends down behind the ear and lies against the head. It gets as steep as the ear leaves room for
+      // The end bends down behind the ear and lies against the head: as near the ear and as steep as there is room for
       const start = Math.atan2(hinge.y - shelf.y, hinge.z - shelf.z);
       const slim = (i) => (slab ? 1 - 0.35 * Math.min(1, i / 5) : 1);
-      const tip = (steep) => {
+      const tip = (steep, late) => {
         const [p, points] = [shelf.clone(), []];
-        for (let i = 1; i <= 15; i++) {
-          const angle = start + (steep - start) * Math.min(1, i / 4);
+        for (let i = 1; i <= 15 + late; i++) {
+          const angle = start + (steep - start) * clamp((i - late) / 4, 0, 1);
           p.z -= Math.cos(angle) * 0.002;
           p.y -= Math.sin(angle) * 0.002;
           const places = [0, -0.8, 0.8].map((h) => [p.y + h * tall * Math.cos(angle), p.z - h * tall * Math.sin(angle)]);
@@ -391,9 +393,11 @@ export function createEyewear(gnmModel) {
         return { room, fitted };
       };
       let end = null;
-      for (let steep = 1.15; steep > 0.3 && !(end?.room > 0.0002); steep -= 0.04) {
-        const next = tip(steep);
-        if (!end || next.room > end.room) end = next;
+      for (const steep of [1.05, 0.9, 0.75, 0.6]) {
+        for (let late = 0; late <= 7 && !(end?.room > 0.0002); late++) {
+          const next = tip(steep, late);
+          if (!end || next.room > end.room) end = next;
+        }
       }
       const length = (list) => list.reduce((sum, q, i) => sum + (i ? q.distanceTo(list[i - 1]) : 0), 0);
       const straight = length(path);
