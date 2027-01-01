@@ -237,6 +237,16 @@ export async function loadGnmModel(textures, onProgress) {
   });
   const sliderVectors = sliderData.vectors || {};
   const lips = sliderData.lips;
+  // Where the skin is that of an ear, how much of the light that falls on the ear comes through it there, and which way the
+  // skin lies open (ears.py)
+  const earSkin = new Float32Array(numOrig * 2), earOpen = new Float32Array(numOrig * 3);
+  const { points: earPoints, share, thick, open } = sliderData.ears, solid = Math.exp(-15 / 5);
+  earPoints.forEach((left, i) => {
+    for (const v of [left, mirrorIndices[left]]) {
+      earSkin.set([share[i], share[i] * Math.max(0, Math.exp(-thick[i] / 5) - solid) * 1.9], v * 2);
+      earOpen.set([v === left ? open[i * 3] : -open[i * 3], open[i * 3 + 1], open[i * 3 + 2]], v * 3);
+    }
+  });
   const semanticValues = {};
   for (const s of sliderDefs) {
     semanticValues[s.id] = s.default ?? 0;
@@ -354,11 +364,11 @@ export async function loadGnmModel(textures, onProgress) {
     }])),
   });
 
-  /** Which edges of the skin get a point in the middle: those that bend on the average head, finest in the face. */
+  /** Which edges of the skin get a point in the middle: those that bend on the average head, finest in the face and on the ears. */
   function finerSkin(info, renderToOrig, first) {
     const inMouth = new Uint8Array(numOrig), sock = readTypedSlice(meshBuf, info.attrs.mouthSock);
     renderToOrig.forEach((o, i) => { if (sock[i] > 0.3) inMouth[o] = 1; });
-    const inFace = (o) => meanPos[o * 3 + 2] > 0.02 && meanPos[o * 3 + 1] > 0.19;
+    const inFace = (o) => (meanPos[o * 3 + 2] > 0.02 && meanPos[o * 3 + 1] > 0.19) || earSkin[o * 2] > 0;
     const skin = lidRing.index.subarray(0, lidRing.index.length - lidRing.own[0].length - lidRing.own[1].length);
     const finer = splitEdges(skin, (v) => renderToOrig[v], meanPos, (a, b, bends) => !(inMouth[a] && inMouth[b]) && bends > (inFace(a) && inFace(b) ? 0.00004 : 0.00012), first);
     const index = new Uint32Array(finer.index.length + lidRing.own[0].length + lidRing.own[1].length);
@@ -408,6 +418,8 @@ export async function loadGnmModel(textures, onProgress) {
         geom.setAttribute('aLid', new THREE.BufferAttribute(lidsOnly(lidRing.paint), 3));
         geom.setAttribute('aLidSkin', new THREE.BufferAttribute(lidsOnly(lidRing.skinFrom(geom.attributes.uv.array), 4), 4));
         geom.setAttribute('aCrease', new THREE.BufferAttribute(withLids(creasePositions(basePos, meanPos, indices, renderToOrig), 3), 3));
+        geom.setAttribute('aEar', new THREE.BufferAttribute(withLids(Float32Array.from({ length: info.numVerts * 2 }, (_, i) => earSkin[renderToOrig[i >> 1] * 2 + (i & 1)]), 2), 2));
+        geom.setAttribute('aEarOpen', new THREE.BufferAttribute(withLids(Float32Array.from({ length: info.numVerts * 3 }, (_, i) => earOpen[renderToOrig[(i / 3) | 0] * 3 + (i % 3)]), 3), 3));
         geom.setAttribute('aLipNear', new THREE.BufferAttribute(new Float32Array(total * 2), 2));
         geom.setAttribute('aGrain', new THREE.BufferAttribute(new Float32Array(total * 3), 3));
         geom.setAttribute('aGrainWay', new THREE.BufferAttribute(new Float32Array(total * 3), 3));
@@ -2188,6 +2200,7 @@ export async function loadGnmModel(textures, onProgress) {
     meta,
     sliders: sliderDefs,
     anchors,
+    earFolds: [sliderData.ears.fold, mirrorIndices[sliderData.ears.fold]],   // where a temple rests: left and right
     expressionNames,
     mirrorIndices,
     setSemanticSliders,

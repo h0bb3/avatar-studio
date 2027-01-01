@@ -145,11 +145,9 @@ export function createEyewear(gnmModel) {
       tube([root, new THREE.Vector3((root.x + hinge.x) / 2, root.y, root.z + 0.0004), hinge], wire * 1.1, false, 12);
       ball(root, wire * 1.7);
       ball(hinge, wire * 1.8);
-      let top = ear.y;
-      for (const v of skin) {
-        if (sign * pos[v * 3] > sign * ear.x - 0.012 && Math.abs(pos[v * 3 + 2] - ear.z) < 0.02 && Math.abs(pos[v * 3 + 1] - ear.y) < 0.045) top = Math.max(top, pos[v * 3 + 1]);
-      }
-      const rest = new THREE.Vector3(0, top - 0.010, ear.z + 0.002);
+      // It lies in the fold where the ear grows out of the head
+      const fold = at(gnmModel.earFolds[sign > 0 ? 0 : 1]);
+      const rest = new THREE.Vector3(0, fold.y + wire * 1.15 + 0.0005, fold.z - 0.004);
       // The head widens towards the ear. The ear itself sticks out, so the
       // last stretch keeps the width measured just in front of it.
       const path = [hinge];
@@ -158,7 +156,7 @@ export function createEyewear(gnmModel) {
         const py = hinge.y + (rest.y - hinge.y) * f;
         const pz = hinge.z + (rest.z - hinge.z) * f;
         const side = sideAt(pos, py, Math.max(pz, ear.z + 0.022), sign) + wire * 1.15 + 0.001;
-        width = Math.max(side, width - 0.0015);
+        width = Math.max(side, width - 0.0015, f === 1 ? sign * fold.x + wire * 1.15 : 0);
         path.push(new THREE.Vector3(sign * width, py, pz));
       }
       const last = path.at(-1);
