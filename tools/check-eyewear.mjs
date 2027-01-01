@@ -19,10 +19,12 @@ export function eyewearDistances({ pieces, head, index }) {
   const dot = (a, b) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
   const normals = new Float64Array(head.length);
   const cells = new Map();
+  const tops = []; // skin flat enough to carry something, as the top of an ear's root is and the side of the head is not
   for (let t = 0; t < index.length; t += 3) {
     const corners = [at(index[t]), at(index[t + 1]), at(index[t + 2])];
     const [u, v] = [sub(corners[1], corners[0]), sub(corners[2], corners[0])];
     const n = [u[1] * v[2] - u[2] * v[1], u[2] * v[0] - u[0] * v[2], u[0] * v[1] - u[1] * v[0]];
+    if (n[1] > 0.35 * Math.hypot(...n)) tops.push(t);
     for (let k = 0; k < 3; k++) for (let a = 0; a < 3; a++) normals[index[t + k] * 3 + a] += n[a];
     const [low, high] = [Math.min, Math.max].map((f, side) => [0, 1, 2].map((a) => Math.floor((f(...corners.map((c) => c[a])) + (side ? cell : -cell)) / cell)));
     for (let x = low[0]; x <= high[0]; x++) {
@@ -74,21 +76,21 @@ export function eyewearDistances({ pieces, head, index }) {
     }
     return angle > 2 * Math.PI;
   };
-  /** How far down from a point the skin is that faces up there, as the top of an ear's root does and the side of the head does not. */
+  /** How far down from a point the nearest of `tops` is. */
   const drop = ([x, y, z]) => {
     let least = Infinity;
-    for (let t = 0; t < index.length; t += 3) {
+    for (const t of tops) {
       const [a, b, c] = [index[t] * 3, index[t + 1] * 3, index[t + 2] * 3];
       if (Math.min(head[a], head[b], head[c]) > x || Math.max(head[a], head[b], head[c]) < x) continue;
       if (Math.min(head[a + 2], head[b + 2], head[c + 2]) > z || Math.max(head[a + 2], head[b + 2], head[c + 2]) < z) continue;
       const [u1, w1, u2, w2] = [head[b] - head[a], head[b + 2] - head[a + 2], head[c] - head[a], head[c + 2] - head[a + 2]];
-      const area = w1 * u2 - u1 * w2; // above 0 where the triangle faces up
+      const area = w1 * u2 - u1 * w2;
       const [h1, h2] = [head[b + 1] - head[a + 1], head[c + 1] - head[a + 1]];
-      if (area < 1e-12 || area < 0.35 * Math.hypot(area, h1 * w2 - w1 * h2, u1 * h2 - h1 * u2)) continue;
       const [s, r] = [((z - head[a + 2]) * u2 - (x - head[a]) * w2) / area, (w1 * (x - head[a]) - u1 * (z - head[a + 2])) / area];
       if (s < 0 || r < 0 || s + r > 1) continue;
       const gap = (y - head[a + 1] - s * h1 - r * h2) * 1000;
-      if (gap > -2) least = Math.min(least, gap);
+      // Skin above the point counts only when the point is in it, and not when it hangs over it as the ear does over a temple's end
+      if (gap > -2 && gap < least && (gap > 0 || inside([x, y, z]))) least = gap;
     }
     return least;
   };

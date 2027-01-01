@@ -96,9 +96,9 @@ export function createEyewear(gnmModel) {
   // The skin a frame can come near, with room for what identities do to it
   const region = (keep) => trianglesNear(data.basePos, triangles, keep);
   const parts = {
-    // without the edges of the lids, thousands of small triangles that no rim passes
+    // without the edges of the lids, thousands of small triangles that no rim and no pad comes near
     front: region((x, y, z) => z > 0.045 && y > 0.235 && y < 0.37 && Math.abs(x) < 0.075
-      && eyes.every((e) => ((x - e.x) / 0.016) ** 2 + ((y - e.y) / 0.008) ** 2 > 1)),
+      && (Math.abs(x) < 0.02 || eyes.every((e) => ((x - e.x) / 0.014) ** 2 + ((y - e.y) / 0.005) ** 2 > 1))),
     nose: region((x, y, z) => z > 0.085 && y > 0.275 && y < 0.335 && Math.abs(x) < 0.03),
     sides: [1, -1].map((s) => region((x, y, z) => s * x > 0.045 && y > 0.235 && y < 0.35 && z > -0.06 && z < 0.11)),
     ears: [1, -1].map((s) => region((x, y, z) => s * x > 0.06 && y > 0.25 && y < 0.34 && z > -0.02 && z < 0.06)),
@@ -355,13 +355,14 @@ export function createEyewear(gnmModel) {
         }
       }
       const tall = arm.deep || r;
+      const square = arm.square || 2;
       shelf.y = tall + (Number.isFinite(shelf.y) ? shelf.y : ear.y + 0.03);
       /** Half width of the head beside the temple, over its whole height but where the ear grows out below it. */
       const beside = (p, down = p.z > ear.z + 0.03) => Math.max(...[0, 0.8, ...(down ? [-0.8] : [])].map((h) => side(k, p.y + h * tall, p.z)));
       // The head leans, so what it rests on is looked up again where it came to lie
       for (let round = 0; round < 3; round++) {
         shelf.x = beside(shelf) + r + 0.0003;
-        const y = Math.max(...[-0.8, -0.4, 0, 0.4, 0.8].map((a) => floor(k, shelf.x + a * r, shelf.y, shelf.z) + tall * (slab ? 1 : Math.sqrt(1 - a * a))));
+        const y = Math.max(...[-0.8, -0.4, 0, 0.4, 0.8].map((a) => floor(k, shelf.x + a * r, shelf.y + 0.002, shelf.z) + tall * (1 - Math.abs(a) ** square) ** (1 / square)));
         if (Math.abs(shelf.y - y) < 0.004) shelf.y = y;
       }
       shelf.x = beside(shelf) + r + 0.0003;
@@ -395,7 +396,8 @@ export function createEyewear(gnmModel) {
           const angle = start + (steep - start) * clamp((i - late) / 4, 0, 1);
           p.z -= Math.cos(angle) * 0.002;
           p.y -= Math.sin(angle) * 0.002;
-          const places = [0, -0.8, 0.8].map((h) => [p.y + h * tall * Math.cos(angle), p.z - h * tall * Math.sin(angle)]);
+          // Until it bends it rests on the ear's root, so its underside has skin against it there
+          const places = (i > late ? [0, 0.8, -0.8] : [0, 0.8]).map((h) => [p.y + h * tall * Math.cos(angle), p.z - h * tall * Math.sin(angle)]);
           const wide = places.map(([y, z]) => side(k, y, z));
           points.push({ p: p.clone(), r: r * slim(i), head: Math.max(...wide), rough: Math.max(...wide) - wide[0], ear: Math.min(...places.map(([y, z], j) => wide[j] + slot(k, y, z))) });
         }
