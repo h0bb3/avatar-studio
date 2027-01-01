@@ -392,26 +392,31 @@ export function createGroomHair({ beard = false } = {}) {
     const d = new Float32Array(N * 3);
     for (let i = 0; i < N; i++) for (let a = 0; a < 3; a++) d[i * 3 + a] = now[cage[i] * 3 + a] - base[cage[i] * 3 + a];
     const pos = rec.geom.attributes.position.array;
+    const way = new Float32Array(k * 3); // how far each point of one lock moves
     for (let c = 0; c < n; c++) {
-      let rx = 0, ry = 0, rz = 0, s = 0;
       for (let j = 0; j < k; j++) {
-        const p = c * k + j, p3 = p * 3;
         let x = 0, y = 0, z = 0;
-        for (let q = p * CAGE_K, e = q + CAGE_K; q < e; q++) {
+        for (let q = (c * k + j) * CAGE_K, e = q + CAGE_K; q < e; q++) {
           const o = idx[q] * 3, w = wgt[q];
           x += d[o] * w; y += d[o + 1] * w; z += d[o + 2] * w;
         }
-        if (j === 0) {
-          const r = rootVert[c] * 3;
-          rx = now[r] - base[r] - x; ry = now[r + 1] - base[r + 1] - y; rz = now[r + 2] - base[r + 2] - z;
-        } else {
-          s += Math.hypot(centers[p3] - centers[p3 - 3], centers[p3 + 1] - centers[p3 - 2], centers[p3 + 2] - centers[p3 - 1]);
-        }
+        way[j * 3] = x; way[j * 3 + 1] = y; way[j * 3 + 2] = z;
+      }
+      // Where the nearest points of the cage change from one to the next the hair would get a kink
+      for (let r = 0; r < 3; r++) for (let a = 0; a < 3; a++) {
+        let last = way[a];
+        for (let o = a + 3; o < k * 3 - 3; o += 3) { const own = way[o]; way[o] = (last + 2 * own + way[o + 3]) / 4; last = own; }
+      }
+      const r = rootVert[c] * 3;
+      let s = 0;
+      for (let j = 0; j < k; j++) {
+        const p3 = (c * k + j) * 3, o = p3 * 2;
+        if (j) s += Math.hypot(centers[p3] - centers[p3 - 3], centers[p3 + 1] - centers[p3 - 2], centers[p3 + 2] - centers[p3 - 1]);
         const f = Math.exp(-s / reach);
-        x += centers[p3] + rx * f; y += centers[p3 + 1] + ry * f; z += centers[p3 + 2] + rz * f;
-        const o = p * 6;
-        pos[o] = pos[o + 3] = x; pos[o + 1] = pos[o + 4] = y; pos[o + 2] = pos[o + 5] = z;
-        rec.at[p3] = x; rec.at[p3 + 1] = y; rec.at[p3 + 2] = z;
+        for (let a = 0; a < 3; a++) {
+          const at = centers[p3 + a] + way[j * 3 + a] + (now[r + a] - base[r + a] - way[a]) * f;
+          pos[o + a] = pos[o + 3 + a] = rec.at[p3 + a] = at;
+        }
       }
     }
     rec.geom.attributes.position.needsUpdate = true;

@@ -177,6 +177,8 @@ const VERT = /* glsl */ `
     // So near the skin they take its warm light
     base *= mix(vec3(1.0), mix(vec3(1.06, 1.0, 0.92), vec3(0.98, 1.0, 1.04), smoothstep(0.02, 0.16, dot(base, vec3(0.30, 0.59, 0.11)))), uRim);
     float turned = smoothstep(tone * 0.80, tone * 0.80 + 0.12, uGray);
+    // The finest have hardly any pigment: against pale skin they are brown where the hair is black
+    base = mix(base, max(base, vec3(0.085, 0.050, 0.030)), uRim * (1.0 - smoothstep(0.000024, 0.000052, p1.w)));
     turned = mix(uGray * sqrt(uGray), turned, mix(0.70 * apart, 0.9, uRim)) * smoothstep(0.0, 0.05, uGray);
     // (the single ones along the hairline from dark to white, or they fade into the skin)
     base = mix(base, vec3(0.40, 0.395, 0.385) * mix(mix(0.72, 0.22, uRim), 1.20, q.x), turned * 0.96);

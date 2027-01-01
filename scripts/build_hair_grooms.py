@@ -664,7 +664,7 @@ def style_buzz(gr):
     p, n = gr.p[i], gr.n[i]
     L = rng.uniform(0.0055, 0.0085, len(i)) * lerp(0.65, 1, smoothstep(0, 0.012, gr.ins[i]))
 
-    stray_dir = rng.normal(0, 0.28, (len(i), 3))  # clipped hair has no locks: every tuft leans its own way
+    stray_dir = rng.normal(0, 0.16, (len(i), 3))  # clipped hair has no locks: every tuft leans its own way
 
     def comb(q, u):
         d = q - WHORL
@@ -677,7 +677,7 @@ def style_buzz(gr):
     far = rng.random(len(i)) < smoothstep(0.003, 0.011, gr.ins[i])
     tufts = dict(P=resample(P, 3)[far], width=w[far], tile=np.full(far.sum(), 7), root=i[far], roll=0.15)
     return [tufts, rim_hairs(gr, 13, lambda q, u: unit(np.cross(gr.fs.grad(q), q - WHORL) * 0.5 + q - WHORL) + noise3(q, 60, 5) * 0.25,
-                             long=(0.0025, 0.0062), burn=(0.0025, 0.0055), nape=(0.0025, 0.0055), thick=(0.030, 0.085), far=0.026, up=0.45, stray=0.45, bent=130, tuft=0.0)]
+                             long=(0.0025, 0.0062), burn=(0.0025, 0.0055), nape=(0.0025, 0.0055), thick=(0.024, 0.066), dense=2.3e6, far=0.026, up=0.45, stray=0.20, bent=60, tuft=0.0)]
 
 
 # ---------------------------------------------------------------------------
@@ -689,7 +689,7 @@ def beard_field(p, kind):
     wob = 0.0016 * (np.sin(p[:, 0] * 610 + 1.3) + np.sin(p[:, 1] * 470 + p[:, 0] * 390)) / 2
     # Upper edge: from the sideburn in front of the ear in a bow to the corner of the mouth
     top = np.interp(x, [0.024, 0.030, 0.040, 0.052, 0.062, 0.068, 0.076], [0.238, 0.241, 0.2425, 0.248, 0.262, 0.285, 0.314]) + wob
-    cheek = smoothstep(0, lerp(0.008, 0.022, smoothstep(0.066, 0.075, x)), top - y) * smoothstep(0.020, 0.027, x + 0.3 * np.maximum(0.232 - y, 0) * (y < 0.232))
+    cheek = smoothstep(0, lerp(0.012, 0.022, smoothstep(0.066, 0.075, x)), top - y) * smoothstep(0.020, 0.027, x + 0.3 * np.maximum(0.232 - y, 0) * (y < 0.232))
     back = np.interp(y, [0.205, 0.240, 0.254, 0.262, 0.300], [0.022, 0.024, 0.026, 0.030, 0.031])  # in front of the ear, below it behind the jaw
     front = smoothstep(back, back + 0.008, z + wob)
     # Lower edge: from the ear lobe down behind the angle of the jaw to the throat
@@ -828,7 +828,7 @@ def style_beard(gr, kind, layers, length, chin_length, curl, rise):
         P, whole, room = trim_at_lips(push_out(P, gr.f, gr.fs, 0.0005), g.mouths, g.vi[i])
         P, i, chin, m = P[whole], i[whole], chin[whole], int(whole.sum())
         # The hairs of a lock stand half its width to either side: near the lips a lock is no wider than its room
-        width = np.minimum(rng.uniform(*wid, m) * lerp(0.6, 1, g.ins[i] / 0.014), 2 * (room[whole] - 0.0008))
+        width = np.minimum(rng.uniform(*wid, m) * lerp(0.35, 1, g.ins[i] / 0.014), 2 * (room[whole] - 0.0008))
         width = card_width(k, width, root=0.7, tip=0.7)
         out.append(dict(P=resample(P, k), width=width, tile=pick_tiles(rng, m, probs), vi=g.vi[i], root=i, roll=0.5))
     return out
@@ -1119,8 +1119,13 @@ def curtain(gr, seed, line, count, k, reach=(0.62, 1.0), wide=0.017, clumps=26, 
     P = push_out(P, gr.f, gr.fs, (0.0012 + (0.0030 + 0.0030 * rng.random((m, 1))) * smoothstep(0.0, 0.015, s) * (smoothstep(0.345, 0.315, P[..., 1]) if swing or bangs else 1)))
     wd, tile = soften_edge(gr, i, rng, card_width(k, rng.uniform(*wid, m), tip=0.35), pick_tiles(rng, m, MIXED), reach=0.021)
     # Over the temple they swing in one wide arc: a sharp bend there is a wire's
-    wide_arc = smoothstep(0.255, 0.300, P[..., 1])[..., None]
-    P = push_out(lerp(smooth_path(P, 4), smooth_path(P, 80), wide_arc), gr.f, gr.fs, 0.0010)
+    # A bend where it meets the skin is a wire's too, so it is smoothed again clear of it
+    wide_arc = smoothstep(0.200, 0.255, P[..., 1])[..., None]
+    P = lerp(smooth_path(P, 4), smooth_path(P, 120), wide_arc)
+    for _ in range(4):
+        P = push_out(P, gr.f, gr.fs, 0.0010 + 0.0020 * smoothstep(0.01, 0.04, arclen(P)))
+        P = lerp(smooth_path(P, 2), smooth_path(P, 30), wide_arc)
+    P = push_out(P, gr.f, gr.fs, 0.0008)
     return dict(falls=True, P=resample_bent(P, k), width=wd, tile=tile, root=i, roll=0.25)
 
 
