@@ -317,9 +317,12 @@ export function createSkinMaterial(textures = {}, opts = {}) {
           return normalize(abs(det) * N - strength * surfGrad);
         }
 
-        // Height of the skin in a groove one deep between nose and lip, p as the head lies at rest (groove() in export_shape.py)
-        float groove(vec2 p) {
-          float t = (p.y - uGroove.y) / (uGroove.w - uGroove.y), x = abs(p.x - mix(uGroove.x, uGroove.z, t)) / mix(uGrooveWide.x, uGrooveWide.y, t);
+        // Height of the skin in a groove one deep between nose and lip, p as the head lies at rest (groove() in export_shape.py).
+        // Only there: the back of the neck is as high up and as near the middle, and higher up the width ends in nothing
+        float groove(vec3 p) {
+          float t = (p.y - uGroove.y) / (uGroove.w - uGroove.y);
+          if (p.z < 0.05 || t < -0.45 || t > 1.35) return 0.0;
+          float x = abs(p.x - mix(uGroove.x, uGroove.z, t)) / mix(uGrooveWide.x, uGrooveWide.y, t);
           float across = (x < 1.0 ? -0.5 - 0.5 * cos(3.14159265 * x) : 0.0) + 0.12 * exp(-(x - 1.0) * (x - 1.0) / 0.16);
           return across * smoothstep(-0.45, 0.35, t) * (1.0 - smoothstep(0.6, 1.35, t));
         }
@@ -382,7 +385,7 @@ export function createSkinMaterial(textures = {}, opts = {}) {
         vec3 lidLine;      // how deep the folds under the eye are here, and one pixel to the right and up
         vec3 crepe;        // the same of the crepe
         vec3 cornered;     // and of the crease beyond the outer corner
-        float grooveWall = 0.0;      // how steep the side of the groove between nose and lip is here, where it turns away from the eye
+        float grooveWall = 0.0;      // how steep the side of the groove between nose and lip is here, above all where it turns away from the eye
 
         // The grain of the skin, laid on the person's own head from the sides it faces, so that it is as dense and as even
         // in all directions everywhere. Nine sides: with three, skin halfway between two is drawn out 1.4 times. No more
@@ -599,7 +602,7 @@ export function createSkinMaterial(textures = {}, opts = {}) {
         }
         crepe = vec3(0.0);
         vec3 grainX = dFdx(vGrain), grainY = dFdy(vGrain);
-        baseCol *= exp(50.0 * uGrooveDeep.y * min(groove(vGrain.xy), 0.0));      // the learned skin holds the shade of an ordinary one
+        baseCol *= exp(50.0 * uGrooveDeep.y * min(groove(vGrain), 0.0));      // the learned skin holds the shade of an ordinary one
         float fine = smoothstep(0.30, 1.0, vLidSkin.z) * (1.0 - smoothstep(0.0435, 0.0475, abs(vSkinRestPos.x))) * (1.0 - max(vLid.x, vLid.y)) * (1.0 - smoothstep(0.07, 0.20, 1000.0 * max(length(grainX), length(grainY))));
         if (fine > 0.004) {
           crepe = fine * vec3(lidCrepe(vGrain), lidCrepe(vGrain + grainX), lidCrepe(vGrain + grainY));
@@ -867,11 +870,11 @@ export function createSkinMaterial(textures = {}, opts = {}) {
           if (crepe.x > 0.0) normal = perturbByHeight(normal, stepX, stepY, crepe.y - crepe.x, crepe.z - crepe.x, mix(0.00009, 0.00005, max(-vLid.z, 0.0)));
           if (cornered.x > 0.0) normal = perturbByHeight(normal, stepX, stepY, cornered.x - cornered.y, cornered.x - cornered.z, 0.00010);
           // The slopes of the groove between nose and lip, seen from the front of the head, less what the light evens out inside the skin
-          float grooved = groove(vGrain.xy);
-          vec2 slope = 0.8 * uGrooveDeep.x * vec2(groove(vGrain.xy + vec2(1e-4, 0.0)) - grooved, groove(vGrain.xy + vec2(0.0, 1e-4)) - grooved) * 1e4;
+          float grooved = groove(vGrain);
+          vec2 slope = 0.8 * uGrooveDeep.x * vec2(groove(vGrain + vec3(1e-4, 0.0, 0.0)) - grooved, groove(vGrain + vec3(0.0, 1e-4, 0.0)) - grooved) * 1e4;
           vec3 ahead = (viewMatrix * vec4(uHeadTurn[2], 0.0)).xyz;
           normal = normalize(normal - max(dot(normal, ahead), 0.0) * (viewMatrix * vec4(uHeadTurn * vec3(slope, 0.0), 0.0)).xyz);
-          grooveWall = min(1.0, 4.0 * length(slope)) * (1.0 - smoothstep(0.35, 0.80, dot(normal, normalize(vViewPosition))));
+          grooveWall = min(1.0, 4.0 * length(slope)) * (1.0 - 0.5 * smoothstep(0.35, 0.80, dot(normal, normalize(vViewPosition))));
           if (lidLine.x > 0.0) normal = perturbByHeight(normal, stepX, stepY, lidLine.x - lidLine.y, lidLine.x - lidLine.z, 0.00008);
 
           vec4 wSmoothN = evalSmoothWrinkles(vCrease);
@@ -945,8 +948,8 @@ export function createSkinMaterial(textures = {}, opts = {}) {
           reflectedLight.indirectDiffuse += diffuseColor.rgb * RECIPROCAL_PI * uKeyLightColor * uKeyLightPower * max(uKeyLightDir.z, 0.0) * vec3(0.30, 0.175, 0.13) * seep;
           // The thin skin of the lids hardly shines
           lipShade *= (1.0 - 0.55 * vLidSkin.z * (1.0 - max(vLid.x, vLid.y))) * (1.0 - 0.8 * max(lidShade, 0.75 * lidCast));
-          // A side of the groove between nose and lip that turns away from the eye lies in the shade of the other: the blue
-          // side lamp drew a thin violet line there
+          // The sides of the groove between nose and lip shade each other: the blue side lamp drew a thin violet line on the
+          // one that turns away from the eye, and on dark skin the other got a greasy streak
           lipShade *= 1.0 - 0.6 * grooveWall;
           // The rounded front of the wet edge caught the lamps from the side as a hard white wire
           lipShade *= 1.0 - 0.6 * smoothstep(0.0, 0.3, vLid.x) * (1.0 - vLid.y);

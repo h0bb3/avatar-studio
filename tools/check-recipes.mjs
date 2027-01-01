@@ -1,6 +1,8 @@
 /** Checks avatar recipes in an open studio (used by verify.mjs): there and back, by file and by list, on desktop and phone. */
 import fs from 'node:fs';
 import path from 'node:path';
+import { TOOLS } from '../src/api/schema.js';
+import { findProblem } from '../src/api/validate.js';
 
 // Something in every part, so that a setting left out of the recipes shows
 const CHANGES = `
@@ -121,6 +123,21 @@ export async function checkRecipes(page, { assertCheck, snap, outDir }) {
   const aged = JSON.parse(await recipe());
   const moved = Math.hypot(...(aged.identityDetail ?? [0]));
   assertCheck('recipe_of_version_2_keeps_a_fitted_face', aged.version === 4 && !aged.identity.age && moved > 1.8 && moved < 2.3, { age: aged.identity.age, moved: Number(moved.toFixed(2)) });
+
+  // One of version 3: a fitted face keeps the mouth it had, any other gets a bow. And a client that checks an old recipe
+  // against the tool's own schema before it sends it must not find fault with it
+  const fitted = { format: good.format, version: 3, name: 'Fitted', identity: { gender: 1 }, identityDetail: Array(68).fill(0.1) };
+  const mouths = await page.evaluate(async (fitted) => {
+    const s = window.__avatarStudio, detail = [];
+    for (const recipe of [fitted, { ...fitted, identityDetail: undefined }]) {
+      await s.applyRecipe(JSON.parse(JSON.stringify(recipe)));
+      detail.push(s.getRecipe('x').identityDetail ?? null);
+    }
+    return detail;
+  }, fitted);
+  const tool = TOOLS.find((t) => t.name === 'apply_recipe').inputSchema;
+  const faults = [1, 2, 3].map((version) => findProblem(tool, { recipe: { ...fitted, version, identityDetail: Array(version === 1 ? 64 : 68).fill(0.1) } }));
+  assertCheck('recipe_of_version_3_keeps_a_fitted_mouth', mouths[0]?.length === 71 && mouths[0][70] === 1 && mouths[1] === null && faults.every((f) => f === null), { last: mouths[0]?.at(-1), faults });
 
   // A file without a name takes that of the file, which may be too long for one
   const { name: _, ...unnamed } = good;

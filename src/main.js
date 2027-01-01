@@ -1983,8 +1983,8 @@ async function init() {
       renderFrameNow(0);
     },
     getEyeForwardVectors: () => gnmModel.getEyeForwardVectors?.(),
-    /** For the checks: every point of the head at rest, x, y and z in metres. */
-    getRestingHead: () => gnmModel.getIdentityOrigVertices(),
+    /** For the checks: a copy of every point of the head at rest, x, y and z in metres. */
+    getRestingHead: () => gnmModel.getIdentityOrigVertices().slice(),
     /** For the checks: the skin's triangles, and where their corners lie, face and have their grain. `inner`: wet or in the mouth. `lids`: first and last point of the lids. */
     getSkin: () => {
       const { geom: { index, attributes: a }, lids } = gnmModel.getSkinSurface();

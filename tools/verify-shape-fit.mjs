@@ -44,29 +44,19 @@ try {
   const rows = await page.evaluate(async (heads, strength) => {
     const studio = window.__avatarStudio;
     const data = studio.getPhotoFitData();
-    const { basePos, meanPos, idQ, idScales, skinRenderToOrig, mouthSock, sliderVectors } = data;
+    const { basePos, meanPos, idScales, skinRenderToOrig, mouthSock, lips } = data;
     let seed = 90210;
     const rand = () => {
       seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0;
       return seed / 4294967296;
     };
     const gauss = () => Math.sqrt(-2 * Math.log(rand() + 1e-9)) * Math.cos(2 * Math.PI * rand());
-    const mesh = (z) => {
-      const pos = Float64Array.from(meanPos);
-      z.forEach((c, k) => {
-        const w = (c * idScales[k]) / 32767;
-        if (w) for (let i = 0; i < pos.length; i++) pos[i] += w * idQ[k * pos.length + i];
-      });
-      return pos;
-    };
     const front = [...new Set(skinRenderToOrig.filter((v, i) => !mouthSock?.[i]))]
       .filter((v) => basePos[v * 3 + 2] > 0.055 && basePos[v * 3 + 1] > 0.19 && basePos[v * 3 + 1] < 0.36);
     const distance = (a, b) => window.__alignedRmsMm(a, b, front);
-    const fitted = () => {
-      const state = studio.getAvatarState();
-      const z = Array.from(state.identityDetail);
-      for (const [id, v] of Object.entries(state.identity)) (sliderVectors[id] || []).forEach((w, k) => { z[k] += v * w; });
-      return mesh(z);
+    const head = () => {
+      studio.renderFrames(1);
+      return studio.getRestingHead();
     };
     studio.setLiveAnimation(false);
     const out = [];
@@ -74,7 +64,7 @@ try {
       studio.applyPreset('nordicStudio');
       studio.setAsymmetry({ asymmetry: 0, eyeHeightAsym: 0, browAsym: 0, noseDeviation: 0, mouthAsym: 0, jawAsym: 0, faceVariation: 0 });
       studio.setSemanticSliders(Object.fromEntries(data.sliderDefs.map((s) => [s.id, 0])));
-      const z = Array.from(idScales, () => Math.max(-2.2, Math.min(2.2, gauss())));
+      const z = Array.from(idScales, (_, k) => (k === lips.before ? 0 : Math.max(-2.2, Math.min(2.2, gauss())))); // (not the mouth of old fits)
       studio.setIdentityDetail(z);
       studio.setAppearance({ skinTone: 0.1 + 0.7 * rand(), stubble: 0 });
       studio.setHair({ style: h % 2 ? 'bald' : 'shortTextured' });
@@ -88,12 +78,12 @@ try {
           { width: 768, height: 768 }, { height: 768 },
         ).png,
       }));
-      const truth = mesh(z);
+      const truth = head();
       const row = [distance(meanPos, truth)];
       await studio.uploadPhotos(photos, { clearExisting: true });
       for (const dense of [false, true]) {
         await studio.fitAvatarFromPhotos({ dense, strength });
-        row.push(distance(fitted(), truth));
+        row.push(distance(head(), truth));
       }
       studio.setExpressions({ eyes_closed_l: 0, eyes_closed_r: 0, brow_lowerer_l: 0, lip_corner_depressor_l: 0 });
       out.push(row);

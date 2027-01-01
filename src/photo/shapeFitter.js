@@ -244,11 +244,12 @@ export function splitIdentity(identity, { sliderDefs, sliderVectors, lips }) {
   moveLips(detail, -sliders.lipFullness, sliderVectors, lips); // first off, since the rig puts it on last
   const plain = plainSliders(sliders, { sliderDefs, sliderVectors, lips }); // as the rig adds them, the mouth kept
   for (let k = 0; k < detail.length; k++) detail[k] -= plain[k] || 0;
-  // The bow and the groove are read off it too, in mm
+  // The bow and the groove are read off it too, in mm, no deeper or flatter than the rig makes them: their sliders would stand still
   for (const [id, own] of Object.entries(lips.own)) {
-    const byItself = mouthByItself(identity, id, sliders, { lips });
-    sliders[id] = within({}, (mouthMm(identity, id, lips) - own.mean - byItself) / own.step);
-    detail[own.mode] -= (byItself + sliders[id] * own.step) / own.unit;
+    const byItself = mouthByItself(identity, id, sliders, { lips }), read = mouthMm(identity, id, lips);
+    const mm = Math.min(own.most, Math.max(own.least, read));
+    sliders[id] = within({}, (mm - own.mean - byItself) / own.step);
+    detail[own.mode] += (mm - read - byItself - sliders[id] * own.step) / own.unit;
   }
   return { sliders, detail };
 }

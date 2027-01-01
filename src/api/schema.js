@@ -119,7 +119,7 @@ const sliderProps = Object.fromEntries(
         : key === 'lipBow'
         ? "Cupid's bow: how far the edge of the upper lip dips between its two tops. -1 next to flat, 0 ordinary for this face (about 1.5 mm, a little more on men and on the young, and different on every faceSeed), 1 clear (3 mm, as much as people have)."
         : key === 'philtrum'
-        ? 'The groove between nose and upper lip: -1 next to smooth, 0 ordinary for this face (about 1.2 mm deep, shallower with age, and different on every faceSeed), 1 deep with clear ridges (2.3 mm).'
+        ? 'The groove between nose and upper lip: -1 next to smooth, 0 ordinary for this face (about 1.2 mm deep, a little deeper on men, shallower with age, and different on every faceSeed), 1 deep with clear ridges (2.3 mm).'
         : key === 'lidFold'
         ? 'Fold of the upper eyelid: -1 none, with skin over the corner by the nose (monolid with epicanthus), -0.6 a low narrow fold, 0 ordinary, 1 deep and high. Does not move the brows.'
         : `Semantic identity slider "${key}" in [-1, 1].`,
@@ -683,6 +683,7 @@ export function recipeSchema(expressionNames) {
 }
 
 const WEIGHTS = { type: 'object', additionalProperties: NUMBER(0, 1) };
+const OLD_OR_NEW = { ...RECIPE_PARTS.identityDetail, minItems: 64 }; // recipes of version 1 to 3 have fewer, and readRecipe adds the rest
 TOOLS.push({
   name: 'apply_recipe',
   description:
@@ -691,7 +692,7 @@ TOOLS.push({
     ...SETTINGS({
       recipe: {
         ...recipeSchema([]),
-        properties: { ...recipeSchema([]).properties, restingFace: WEIGHTS, expressions: WEIGHTS },
+        properties: { ...recipeSchema([]).properties, identityDetail: OLD_OR_NEW, restingFace: WEIGHTS, expressions: WEIGHTS },
       },
     }),
     required: ['recipe'],

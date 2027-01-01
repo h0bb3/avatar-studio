@@ -530,16 +530,19 @@ export async function loadGnmModel(textures, onProgress) {
   /** Runs `take` with the groove in the normals too, for what is drawn without the shader. */
   function withGroove(take) {
     const lay = (drawn) => { drawGroove = drawn; poseDirty = true; evaluateMesh(); };
-    lay(false);
-    const out = take();
-    lay(true);
-    return out;
+    try {
+      lay(false);
+      return take();
+    } finally {
+      lay(true);
+    }
   }
   /** Tells the shader where the groove lies on this head: its middle at the lip and under the nose, and how wide it is. */
   function placeGroove() {
     const [lip, nose, left, right] = lips.groove.points.map((v) => v * 3), p = canonicalRest;
     grooveMm = mouthMm(rawIdentity, 'philtrum', lips);
-    const ordinary = lips.own.philtrum.mean * (1 - rawIdentity[lips.before]);
+    // The learned skin holds the shade of an ordinary groove. A face from before it had one keeps that skin until its own is deeper
+    const { mean } = lips.own.philtrum, ordinary = mean + rawIdentity[lips.before] * Math.min(0, grooveMm - mean);
     const { uGroove, uGrooveWide, uGrooveDeep } = skinMatCtrl.uniforms, apart = Math.abs(p[right] - p[left]);
     uGroove.value.set(p[lip], p[lip + 1], p[nose], p[nose + 1]);
     uGrooveWide.value.set(...lips.groove.wide.map((w) => w * apart));

@@ -220,7 +220,7 @@ def lip_rows(m, T):
 
 # The bow of the upper lip (Cupid's bow) and the groove above it (the philtrum). The registered heads' points lie three
 # millimetres apart there and round both away: the red of their upper lip dips 0.6 mm in the middle (0.4 to 0.9) and the
-# groove is 0.0 mm deep on all of them. Measured on the same people's skin, the edge of the red dips 1.2 mm (0.1 to 2.6)
+# groove is 0.0 mm deep on all of them. Measured on the same people's skin, the edge of the red dips 1.1 mm (0.1 to 2.6)
 # between two tops 6 mm out, and the groove is a fifth darker than its two sides, in the scanner's even light as much as 2
 # to 3 mm of depth gives. The learned modes are differences between registered heads and carry neither, so the average head
 # takes both, and a mode of its own says how much more or less of each one head has.
@@ -233,6 +233,8 @@ WIDE = 6.0, 4.2      # mm from the middle of the groove to the top of a column, 
 # differ (SD) and between which limits they lie; `unit` is what one of the mode gives. The bow is measured on 176 people,
 # the groove by its shade on 189, where it fades by a seventh a step of age. Age does nothing to the bow there (0.06 +-
 # 0.10), but it flattens from fifty on among 161 measured women (Zhao et al. 2021, PMC7984336), so it gets a little.
+# The mean bow lies above people's, since the drawn one comes out 0.3 mm shallower than the points: the learned colour is
+# blurred over the edge. The groove is shallower than its shade asks for: at 2 mm it looked like the print of a thumb.
 MOUTH = {'lipBow': dict(mean=1.5, step=1.4, man=.14, age=-.15, spread=.5, least=0, most=3.5, unit=.55),
          'philtrum': dict(mean=1.2, step=1.1, man=.15, age=-.2, spread=.35, least=0, most=2.8, unit=.4)}
 
@@ -406,7 +408,7 @@ def main():
     lips['own'] = {k: {**MOUTH[k], 'mode': len(basis) + i} for i, k in enumerate(MOUTH)}
     lips['own']['lipBow']['before'], lips['own']['philtrum']['before'] = round(was[0], 2), 0
     lips['before'] = len(basis) + 2
-    lips['groove'] = {'points': at, 'wide': [round(w / float(np.ptp(mean[at[2:], 0]) * 1000), 3) for w in WIDE]}   # of the way between the two points at the lip
+    lips['groove'] = {'points': at, 'wide': [round(w / float(np.ptp((mean + change)[at[2:], 0]) * 1000), 3) for w in WIDE]}   # of the way between the two points at the lip
     basis = np.concatenate([basis, [bow * MOUTH['lipBow']['unit'], deep * MOUTH['philtrum']['unit'], -change]])
     jbasis = np.concatenate([jbasis, np.zeros_like(jbasis[:3])])
     lips['height'] += [0.] * 3     # the height of the lips is counted without the bow
