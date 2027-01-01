@@ -15,6 +15,7 @@ from scipy.interpolate import CubicSpline
 from scipy.sparse.linalg import factorized
 
 import ava
+import ears
 import learn_age
 import shape
 from learn_shape import HELD_OUT, lip_gap, people
@@ -415,6 +416,10 @@ def main():
     after = [s['id'] for s in meta].index('lipFullness') + 1
     meta[after:after] = [{'id': k, 'label': label, 'category': 'Mouth', 'min': -1, 'max': 1, 'default': 0, 'minLabel': low, 'maxLabel': high}
                          for k, label, low, high in (('lipBow', "Cupid's Bow", 'Flat', 'Clear'), ('philtrum', 'Philtrum', 'Smooth', 'Deep'))]
+    # Last, so that no slider and no measure above changes with the ears
+    whole = ears.Ears(m)
+    offset, basis = offset.astype(float), basis.astype(float)
+    whole.smooth(basis); offset = whole.of(T + offset) - T
     K = len(basis)
     q = lambda x, s: np.clip(np.round(x / s * 32767), -32767, 32767).astype(np.int16)
     scales = np.abs(basis).max((1, 2)).astype(np.float32); ms = np.float32(np.abs(offset).max())
@@ -422,7 +427,7 @@ def main():
     (OUT / 'gnm_identity.bin').write_bytes(b''.join([
         struct.pack('<II', K, len(T)), scales.tobytes(), jbasis.astype(np.float32).tobytes(),
         z['joints'].astype(np.float32).tobytes(), ms.tobytes(), q(offset, ms).tobytes(), pad, q(basis, scales[:, None, None]).tobytes()]))
-    (OUT / 'semantic_sliders.json').write_text(json.dumps({'sliders': meta, 'vectors': vectors, 'lips': lips, 'age': age, 'sameSex': round(same_sex, 3)}, indent=2))
+    (OUT / 'semantic_sliders.json').write_text(json.dumps({'sliders': meta, 'vectors': vectors, 'lips': lips, 'age': age, 'ears': whole.skin(T + offset), 'sameSex': round(same_sex, 3)}, indent=2))
     print(K, 'modes;', (OUT / 'gnm_identity.bin').stat().st_size // 1024, 'kB')
     for s in meta:
         print(f"{s['id']:16s}", {k: v for k, v in s.items() if k in ('stats', 'target_p90_mm', 'other_med_mm', 'l2_sigma')})

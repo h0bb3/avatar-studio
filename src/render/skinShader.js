@@ -159,7 +159,7 @@ export function createSkinMaterial(textures = {}, opts = {}) {
     envMapIntensity: 0.66,
   });
 
-  material.customProgramCacheKey = () => 'avatar-studio-skin-v28';
+  material.customProgramCacheKey = () => 'avatar-studio-skin-v31';
   // By default the far sides cast the shadow, and light leaked in where the nose rests on the lip
   material.shadowSide = THREE.FrontSide;
   material.defines = { ...material.defines, SHADOW_LEANS: '' }; // see softboxShadow in scene.js
@@ -179,11 +179,16 @@ export function createSkinMaterial(textures = {}, opts = {}) {
         attribute vec4 aLidSkin;
         attribute vec3 aCrease;
         attribute vec2 aLipNear;
+        attribute vec2 aEar;
+        attribute vec3 aEarOpen;
+        uniform mat3 uHeadTurn;
         attribute vec3 aGrain;
         attribute vec3 aGrainWay;
         varying vec3 vGrain;
         varying vec3 vGrainWay;
         varying vec2 vLipNear;
+        varying vec2 vEar;
+        varying vec3 vEarOpen;
         varying vec3 vCrease;
         varying vec3 vLid;
         varying vec4 vLidSkin;
@@ -202,6 +207,8 @@ export function createSkinMaterial(textures = {}, opts = {}) {
         vLidSkin = aLidSkin;
         vCrease = aCrease;
         vLipNear = aLipNear;
+        vEar = aEar;
+        vEarOpen = uHeadTurn * aEarOpen;
         vGrain = aGrain;
         vGrainWay = aGrainWay;
         vMouthSock = mouthSock;
@@ -217,6 +224,14 @@ export function createSkinMaterial(textures = {}, opts = {}) {
         #define GRAIN_WIDE 0.072
         #define GRAIN_TEXELS 1024.0
         #define GRAIN_SLOPE ${GRAIN_SLOPE.toFixed(1)}
+        // The skin of an ear: thin and stretched over gristle, with pores half as wide and half as deep as a cheek's.
+        // On 39 ears of 20 people, in the scanner's even light, red is 1.20 times as strong against green as on the hairless
+        // skin in front of them, whatever their tone, and green about as strong. The learned map has 1.08 and 0.78
+        #define EAR_FINER 1.9
+        #define EAR_DEEP 0.5
+        #define EAR_TINT vec3(1.24, 1.11, 1.09)
+        #define EAR_ROUGH 0.55
+        #define EAR_GLOW vec3(0.78, 0.21, 0.09)
         uniform sampler2D uSkinMasks;
         uniform sampler2D uBeardMasks;
         uniform sampler2D uHairlineMask;
@@ -277,6 +292,8 @@ export function createSkinMaterial(textures = {}, opts = {}) {
         varying vec3 vSkinRestPos;
         varying float vMouthSock;
         varying vec2 vLipNear;
+        varying vec2 vEar;   // how much the skin here is that of an ear (x), and how much light comes through it (y)
+        varying vec3 vEarOpen;   // which way it lies open there, in the room
         varying vec3 vGrain;
         varying vec3 vGrainWay;
         vec4 skinGrain;      // the grain here: which way it rises (xyz, in the head's axes, per metre) and its height (w)
@@ -404,11 +421,14 @@ export function createSkinMaterial(textures = {}, opts = {}) {
           return 1.0 - smoothstep(0.20, 0.42, sqrt(max(half_ - sqrt(max(half_ * half_ - (A * C - B * B) / whole, 0.0)), 0.0)));
           #endif
         }
-        vec4 grainAt() {
-          float here = (1.0 - 0.5 * texture2D(uSkinMasks, vSkinUv).r)
+        // (finer: so many times smaller than on the face. What the lips take away and the steps to the next pixels are read
+        // outside every branch, as derivatives must be)
+        vec4 grainAt(float finer, float lip, vec3 stepX, vec3 stepY) {
+          float here = (1.0 - 0.5 * lip)
             * (1.0 - max(vLid.x, vLid.y)) * (1.0 - smoothstep(0.12, 0.78, vMouthSock));
           vec3 from = fract(uSkinSeed * vec3(0.37, 0.73, 0.19)) * GRAIN_WIDE;
-          vec3 at = (vGrain + from) / GRAIN_WIDE, ax = dFdx(vGrain) / GRAIN_WIDE, ay = dFdy(vGrain) / GRAIN_WIDE;
+          float wide = GRAIN_WIDE / finer;
+          vec3 at = (vGrain + from) / wide, ax = stepX / wide, ay = stepY / wide;
           if (here < 0.004) return vec4(0.0);     // the wet edge of the lids and the inside of the mouth
           vec3 way = normalize(vGrainWay);
           vec4 g = vec4(0.0);
@@ -424,7 +444,7 @@ export function createSkinMaterial(textures = {}, opts = {}) {
           }
           // Grain that does not match is added in energy
           g /= sqrt(energy);
-          g.xyz *= GRAIN_TEXELS / (GRAIN_WIDE * GRAIN_SLOPE);
+          g.xyz *= GRAIN_TEXELS / (wide * GRAIN_SLOPE);
           return g * here;
         }
 
@@ -576,7 +596,10 @@ export function createSkinMaterial(textures = {}, opts = {}) {
 
         // 1. The skin itself
         vec3 painted = texture2D(uSkinMap, vSkinUv).rgb;
+        // An ear has none of the pores and blotches of a cheek, which the map has everywhere
+        if (vEar.x > 0.0) painted = mix(painted, textureLod(uSkinMap, vSkinUv, 3.0).rgb, 0.75 * vEar.x);
         vec3 baseCol = mix(painted / 12.92, pow((painted + 0.055) / 1.055, vec3(2.4)), step(0.04045, painted));
+        baseCol *= mix(vec3(1.0), EAR_TINT, vEar.x);
 
         float loose = drawnOut();      // (outside every branch, as derivatives must be)
         // The learned map is dark with lashes near the eyes: the lids take the tone of the skin further out, a little redder
@@ -587,7 +610,10 @@ export function createSkinMaterial(textures = {}, opts = {}) {
         }
 
         // Pores are darker than the skin between them, and more red
-        skinGrain = grainAt() * (1.0 - 0.9 * loose);
+        vec3 grainX = dFdx(vGrain), grainY = dFdy(vGrain);
+        skinGrain = vEar.x < 1.0 ? grainAt(1.0, sMask.r, grainX, grainY) * sqrt(1.0 - vEar.x) : vec4(0.0);
+        if (vEar.x > 0.0) skinGrain += grainAt(EAR_FINER, sMask.r, grainX, grainY) * EAR_DEEP * sqrt(vEar.x);
+        skinGrain *= 1.0 - 0.9 * loose;
         // (the skin of the lids is thin and finer: there they are blotches)
         baseCol *= exp(vec3(0.77, 1.07, 1.37) * skinGrain.w * (1.0 - 0.6 * vLidSkin.z));
         vec3 toX = dFdx(vSkinRestPos), toY = dFdy(vSkinRestPos);
@@ -601,7 +627,6 @@ export function createSkinMaterial(textures = {}, opts = {}) {
           baseCol *= exp(vec3(-0.10, -0.15, -0.17) * lidLine.x);
         }
         crepe = vec3(0.0);
-        vec3 grainX = dFdx(vGrain), grainY = dFdy(vGrain);
         baseCol *= exp(50.0 * uGrooveDeep.y * min(groove(vGrain), 0.0));      // the learned skin holds the shade of an ordinary one
         float fine = smoothstep(0.30, 1.0, vLidSkin.z) * (1.0 - smoothstep(0.0435, 0.0475, abs(vSkinRestPos.x))) * (1.0 - max(vLid.x, vLid.y)) * (1.0 - smoothstep(0.07, 0.20, 1000.0 * max(length(grainX), length(grainY))));
         if (fine > 0.004) {
@@ -812,7 +837,8 @@ export function createSkinMaterial(textures = {}, opts = {}) {
 
         // Where a face is usually oily and where it is dry; the floor of a pore is duller than its rim
         roughnessFactor -= 0.01 + (texture2D(uShineMap, vSkinUv).r - 0.5) * 0.36;
-        roughnessFactor -= (texture2D(uSkinMap, vSkinUv).a - 0.5 + skinGrain.w) * 0.30;
+        roughnessFactor -= ((texture2D(uSkinMap, vSkinUv).a - 0.5) * (1.0 - 0.75 * vEar.x) + skinGrain.w) * 0.30;
+        roughnessFactor = mix(roughnessFactor, EAR_ROUGH + uRoughnessOffset, 0.8 * vEar.x);
 
         // Matte under hair
         roughnessFactor = mix(roughnessFactor, 0.92, scalpUnder);
@@ -863,10 +889,10 @@ export function createSkinMaterial(textures = {}, opts = {}) {
           float mouthM = smoothstep(0.12, 0.78, vMouthSock);
           vec3 stepX = dFdx(-vViewPosition), stepY = dFdy(-vViewPosition);
           // Dark pores and creases in even light lie deeper: the photographed relief, one tap per axis
-          float h0 = texture2D(uSkinMap, vSkinUv).a;
+          float h0 = texture2D(uSkinMap, vSkinUv).a, own = 1.0 - 0.75 * vEar.x;
           float hx = texture2D(uSkinMap, vSkinUv + dFdx(vSkinUv)).a - h0;
           float hy = texture2D(uSkinMap, vSkinUv + dFdy(vSkinUv)).a - h0;
-          normal = perturbByHeight(normal, stepX, stepY, hx + dot(skinGrain.xyz, dFdx(vGrain)), hy + dot(skinGrain.xyz, dFdy(vGrain)), 0.0005 * uPoreStrength * (1.0 - mouthM));
+          normal = perturbByHeight(normal, stepX, stepY, hx * own + dot(skinGrain.xyz, dFdx(vGrain)), hy * own + dot(skinGrain.xyz, dFdy(vGrain)), 0.0005 * uPoreStrength * (1.0 - mouthM));
           if (crepe.x > 0.0) normal = perturbByHeight(normal, stepX, stepY, crepe.y - crepe.x, crepe.z - crepe.x, mix(0.00009, 0.00005, max(-vLid.z, 0.0)));
           if (cornered.x > 0.0) normal = perturbByHeight(normal, stepX, stepY, cornered.x - cornered.y, cornered.x - cornered.z, 0.00010);
           // The slopes of the groove between nose and lip, seen from the front of the head, less what the light evens out inside the skin
@@ -909,6 +935,18 @@ export function createSkinMaterial(textures = {}, opts = {}) {
           return max( reach * t * t, c );
         }
         void RE_Direct_Physical`)
+      )
+      // Only the key light casts shadows. The other lamps reach the skin of an ear from the side it lies open to, or the one
+      // behind the head shines through the ear into its bowl
+      .replace(
+        '#include <lights_fragment_begin>',
+        THREE.ShaderChunk.lights_fragment_begin.replace(
+          'getDirectionalLightInfo( directionalLight, directLight );',
+          `getDirectionalLightInfo( directionalLight, directLight );
+          #if UNROLLED_LOOP_INDEX > 0
+            directLight.color *= mix( 1.0, smoothstep( - 0.1, 0.6, dot( vEarOpen, inverseTransformDirection( directLight.direction, viewMatrix ) ) / max( length( vEarOpen ), 0.01 ) ), vEar.x );
+          #endif`
+        )
       )
       // --- Warm backlit ear/nose translucency (gated above neck & out of nostrils) ---
       .replace(
@@ -962,6 +1000,8 @@ export function createSkinMaterial(textures = {}, opts = {}) {
             clearcoatSpecularDirect *= lipShade * lipShade;
             clearcoatSpecularIndirect *= lipShade * lipShade;
           #endif
+          // Seen along itself the thin rim of an ear caught the lamps as a hard white wire
+          reflectedLight.directSpecular *= 1.0 - 0.8 * vEar.x * (1.0 - smoothstep(0.1, 0.5, dot(normal, geometryViewDir)));
           // No room is mirrored inside a mouth: a corner of it shone blue
           reflectedLight.directSpecular *= 1.0 - 0.7 * mouthS;
           reflectedLight.indirectSpecular *= 1.0 - 0.95 * mouthS;
@@ -989,9 +1029,36 @@ export function createSkinMaterial(textures = {}, opts = {}) {
           // 1. Backlit forward translucency (ears, nose alae, lips glowing warmly when rim/backlit)
           vec3 backDir = normalize(keyL + N * 0.52);
           float backScatter = pow(clamp(dot(V, -backDir), 0.0, 1.0), 3.0);
-          float thinMask = smoothstep(0.38, 0.82, sMaskS.b) * (0.35 + 0.65 * sMaskS.a);
+          float thinMask = smoothstep(0.38, 0.82, sMaskS.b) * (0.35 + 0.65 * sMaskS.a) * (1.0 - vEar.x);
           reflectedLight.directDiffuse +=
             vec3(1.0, 0.26, 0.10) * uKeyLightColor * backScatter * thinMask * sssScale * 0.52;
+
+          // An ear is a thin sheet full of blood: light that falls on one side comes out of the other, red. So much as the
+          // ear is thin there, from every lamp on the far side that the head does not stand in the way of
+          #if NUM_DIR_LIGHTS > 0
+          if (vEar.y > 0.002) {
+            vec3 n = inverseTransformDirection(geometryNormal, viewMatrix), aside = uHeadTurn[0] * sign(vSkinRestPos.x), through = vec3(0.0);
+            for (int i = 0; i < NUM_DIR_LIGHTS; i++) {
+              vec3 lamp = inverseTransformDirection(directionalLights[i].direction, viewMatrix);
+              float lit = smoothstep(-0.45, 0.9, -dot(n, lamp));
+              #if defined(USE_SHADOWMAP) && NUM_DIR_LIGHT_SHADOWS > 0
+              // The key light casts shadows: how much of the far side is lit, within the few millimetres light spreads
+              if (i == 0 && lit > 0.0) {
+                vec4 far = vDirectionalShadowCoord[0] - directionalShadowMatrix[0] * vec4(n * 0.011, 0.0);
+                float turn = 6.2831853 * fract(52.9829189 * fract(dot(gl_FragCoord.xy, vec2(0.06711056, 0.00583715)))), reached = 0.0;
+                for (int k = 0; k < 16; k++) {
+                  float a = float(k) * 2.3999632 + turn;
+                  reached += step(far.z - 0.0005, unpackRGBAToDepth(textureLod(directionalShadowMap[0], far.xy + 0.016 * sqrt((float(k) + 0.5) / 16.0) * vec2(cos(a), sin(a)), 0.0)));
+                }
+                lit *= reached / 16.0;
+              }
+              #endif
+              if (i > 0) lit *= smoothstep(-0.15, 0.35, dot(lamp, aside));
+              through += directionalLights[i].color * lit;
+            }
+            reflectedLight.directDiffuse += through * RECIPROCAL_PI * vEar.y * EAR_GLOW * pow(diffuseColor.rgb, vec3(0.75)) * uSSS * (1.0 - scalpUnder);
+          }
+          #endif
 
           // 2. Subtle warm bounce into deep ambient occlusion crevices (blood scattering in skin folds)
           float crevice = (1.0 - sMaskS.a) * (1.0 - smoothstep(0.2, 0.85, vMouthSock));
