@@ -35,6 +35,7 @@ const VERT = /* glsl */ `
   uniform float uBeard;
   uniform float uBuzz;
   uniform float uRim;      // the hairs of the hairline: each has its own way and thickness, and no lock
+  uniform float uFew;      // how many of them each one drawn stands for
   uniform float uFine;     // the hairline has hairs of its own, so these need not hide it
   uniform float uTrim;     // stubble is cut to this length in metres, 0 for uncut
   uniform vec3 uColor;
@@ -144,7 +145,7 @@ const VERT = /* glsl */ `
     // and where the hair begins they are no thicker for being fewer
     float grown = smoothstep(0.004, 0.032, s);
     real *= mix(1.0, mix(0.00006 / uThick, 1.0, grown), edge * uFine);
-    real = mix(real, p1.w * (1.0 - 0.75 * t * t), uRim);
+    real = mix(real, p1.w * uFew * (1.0 - 0.75 * t * t), uRim);
     // One distance for the whole hair, or it would be torn where the choice below changes
     float px = uPixel * distance(cameraPosition, (uHeadMat * vec4(0.0, 0.30, 0.04, 1.0)).xyz);
     float wide = max(real * mix(1.0, 1.2, uSoft), px * mix(0.9, 2.0, uSoft));
@@ -270,7 +271,7 @@ export function createStrands(g, shared, own, { beard, buzz, single, hairs, rim,
   const pointTex = texture(points, TEX_W, rows, THREE.FloatType);
 
   const full = single ? 1 : hairs ?? Math.max(4, Math.round(120000 / n)); // of a lock; the groom says it for scalp hair
-  const steps = rim ? (k > 5 ? 14 : 6) : beard || buzz ? 6 : k > 20 ? 28 : k > 11 ? 18 : 10;
+  const steps = rim ? (k > 5 ? 14 : 6) : beard || buzz ? 6 : k > 20 ? 22 : k > 11 ? 18 : 10;
   const geom = new THREE.InstancedBufferGeometry();
   const pos = [], index = [];
   for (let j = 0; j < steps; j++) {
@@ -290,8 +291,8 @@ export function createStrands(g, shared, own, { beard, buzz, single, hairs, rim,
     uLocks: { value: texture(locks, TEX_W, lockRows, THREE.FloatType) },
     uK: { value: k }, uN: { value: n }, uShown: { value: n }, uHairs: { value: full }, uWiden: { value: 1 },
     uReach: { value: beard ? 1e6 : 0.025 }, uPixel: { value: 0.0005 },
-    uThick: { value: 0 },
-    uBeard: { value: beard ? 1 : 0 }, uBuzz: { value: buzz ? 1 : beard ? 0.8 : 0 }, uRim: { value: rim ? 1 : 0 }, uFine: { value: fine ? 1 : 0 },
+    uThick: { value: 0.00008 },
+    uBeard: { value: beard ? 1 : 0 }, uBuzz: { value: buzz ? 1 : beard ? 0.8 : 0 }, uRim: { value: rim ? 1 : 0 }, uFew: { value: 1 }, uFine: { value: fine ? 1 : 0 },
   };
   const make = (soft) => {
     const mat = new THREE.ShaderMaterial({
@@ -309,11 +310,17 @@ export function createStrands(g, shared, own, { beard, buzz, single, hairs, rim,
     mesh.renderOrder = soft ? 3 : 2;
     mesh.frustumCulled = false;
     mesh.userData.exportSkip = true;
-    const size = new THREE.Vector2();
+    const size = new THREE.Vector2(), middle = new THREE.Vector3();
     mesh.onBeforeRender = (renderer, scene, camera) => {
       const rt = renderer.getRenderTarget();
       const height = rt ? rt.height : renderer.getDrawingBufferSize(size).y;
       uniforms.uPixel.value = 2 / (camera.projectionMatrix.elements[5] * height);
+      if (!rim) return;
+      // From afar many of these fine hairs share each pixel: fewer, each covering more, look the same
+      const pixel = uniforms.uPixel.value * camera.position.distanceTo(middle.set(0, 0.30, 0.04).applyMatrix4(shared.uHeadMat.value));
+      const part = Math.min(1, Math.max(0.35, 0.00012 / pixel));
+      geom.instanceCount = Math.round(uniforms.uShown.value * part);
+      uniforms.uFew.value = 1 / part;
     };
     return mesh;
   };
@@ -334,7 +341,7 @@ export function createStrands(g, shared, own, { beard, buzz, single, hairs, rim,
     /** Part of the hairs to draw, 0 to 1. Fewer hairs are thicker. */
     setShare(part) {
       const hairs = Math.max(Math.min(2, full), Math.round(full * part));
-      if (geom.instanceCount === n * hairs) return;
+      if (rim || geom.instanceCount === n * hairs) return;
       geom.instanceCount = n * hairs;
       uniforms.uHairs.value = hairs;
       uniforms.uThick.value = (beard ? 0.000095 : 0.000080) * Math.sqrt(full / hairs);

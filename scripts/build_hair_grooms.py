@@ -1781,7 +1781,12 @@ def write_rim(gr, sid, l, P, W):
     G = gr.fs.grad(p)
     G = unit(G - T * (G * T).sum(-1, keepdims=True))
     # In the shade of the style and of each other, or they end in a pale band before the darker hair behind them
-    vis = bake_visibility(P, W * 0.62, gr.sdf, at=p) * bake_visibility(p, l["width"], gr.sdf, at=p)
+    over = bake_visibility(P, W * 0.62, gr.sdf, at=p)
+    vis = over * bake_visibility(p, l["width"], gr.sdf, at=p)
+    # Under long hair, behind the ears and at the nape, nobody sees them
+    seen = over.max((1, 2)) > 0.08
+    print(f"{sid:14s} rim {1 - seen.mean():.0%} under the hair")
+    p, vis, T, G, l = p[seen], vis[seen], T[seen], G[seen], {**l, "width": l["width"][seen], "vi": l["vi"][seen]}
     lo, hi, wmax = p.reshape(-1, 3).min(0), p.reshape(-1, 3).max(0), float(l["width"].max())
     q = np.round((p - lo) / (hi - lo) * 65535).astype(np.uint16)
     # In random order, so that fewer of them are still spread evenly
