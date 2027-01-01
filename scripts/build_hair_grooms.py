@@ -894,8 +894,8 @@ def LIPS(p):
     return smoothstep(0.15, 0.5, (val[i] * w).sum(1) / w.sum(1))
 
 
-SHORT = [(41, 11500, (0.0, 0.7), [0, 0, 0, 0, 0, 0, 0, 1], (0.0030, 0.0046), 4, 1.25), (42, 9500, (0.3, 1.2), [0, 0, 0, 0, 1, 1, 3, 1], (0.0014, 0.0028), 4, 1.35)]
-FULL = [(43, 7600, (0.0, 0.6), [0, 0, 0, 1, 1, 1, 1, 5], (0.0038, 0.0060), 6, 0.8), (44, 7000, (0.4, 1.2), [0, 0, 0, 1, 1, 1, 6, 6], (0.0018, 0.0040), 6, 1.0)]
+SHORT = [(41, 13500, (0.0, 0.7), [0, 0, 0, 0, 0, 0, 0, 1], (0.0030, 0.0046), 4, 1.25), (42, 11000, (0.3, 1.2), [0, 0, 0, 0, 1, 1, 3, 1], (0.0014, 0.0028), 4, 1.35)]
+FULL = [(43, 8600, (0.0, 0.6), [0, 0, 0, 1, 1, 1, 1, 5], (0.0038, 0.0060), 6, 0.8), (44, 7900, (0.4, 1.2), [0, 0, 0, 1, 1, 1, 6, 6], (0.0018, 0.0040), 6, 1.0)]
 BEARDS = {
     "stubble": ("Stubble", style_stubble),
     "shortBoxed": ("Short Boxed", lambda gr: style_beard(gr, "full", SHORT, 0.0075, 0.0105, 0.22, 0.0024)),
@@ -1125,9 +1125,9 @@ def curtain(gr, seed, line, count, k, reach=(0.62, 1.0), wide=0.017, clumps=26, 
     wd, tile = soften_edge(gr, i, rng, card_width(k, rng.uniform(*wid, m), tip=0.35), pick_tiles(rng, m, MIXED), reach=0.021)
     # Over the temple they swing in one wide arc: a sharp bend there is a wire's
     # A bend where it meets the skin is a wire's too, so it is smoothed again clear of it
-    wide_arc = smoothstep(0.200, 0.255, P[..., 1])[..., None]
-    P = lerp(smooth_path(P, 4), smooth_path(P, 120), wide_arc)
-    for _ in range(4):
+    wide_arc = smoothstep(0.255, 0.300, P[..., 1])[..., None] if swing else smoothstep(0.200, 0.255, P[..., 1])[..., None]
+    P = lerp(smooth_path(P, 4), smooth_path(P, 30 if swing else 120), wide_arc)
+    for _ in range(0 if swing else 4):
         P = push_out(P, gr.f, gr.fs, 0.0010 + 0.0020 * smoothstep(0.01, 0.04, arclen(P)))
         P = lerp(smooth_path(P, 2), smooth_path(P, 30), wide_arc)
     P = push_out(P, gr.f, gr.fs, 0.0008)
