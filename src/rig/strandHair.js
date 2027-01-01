@@ -34,6 +34,8 @@ const VERT = /* glsl */ `
   uniform float uCover;
   uniform float uBeard;
   uniform float uBuzz;
+  uniform float uRim;      // the hairs of the hairline: each has its own way and thickness, and no lock
+  uniform float uFine;     // the hairline has hairs of its own, so these need not hide it
   uniform float uTrim;     // stubble is cut to this length in metres, 0 for uncut
   uniform vec3 uColor;
   uniform float uGray;
@@ -86,6 +88,7 @@ const VERT = /* glsl */ `
     // Long hair does not start on one line: each hair has its root somewhere in the first millimetres
     float start = (1.0 - uBeard) * smoothstep(0.03, 0.08, len) * r.y * r.y * 0.009 / len;
     start = mix(start, r.y * min(0.010, 0.22 * len) / len, edge);
+    start *= 1.0 - uRim; cut = mix(cut, 1.0, uRim);
     float v = mix(start, cut, t);
     float at = v * float(uK - 1);
     int i1 = min(int(at), uK - 2);
@@ -98,31 +101,33 @@ const VERT = /* glsl */ `
     vec3 a = 0.5 * (p2.xyz - p0), b = 0.5 * (p3 - p1.xyz), d = p1.xyz - p2.xyz;
     vec3 C = p1.xyz + f * (a + f * ((-3.0 * d - 2.0 * a - b) + f * (2.0 * d + a + b)));
     vec3 T = normalize(a + f * (2.0 * (-3.0 * d - 2.0 * a - b) + 3.0 * f * (2.0 * d + a + b)) + 1e-9);
-    vec4 e = mix(texelFetch(uDirs, c1, 0), texelFetch(uDirs, c2, 0), step(0.5, f));
-    vec3 S = oct(e.xy), N = oct(e.zw);
+    // Unpacked before they are mixed: a side that jumps half way between two points bends every hair there like a twig
+    vec4 e1 = texelFetch(uDirs, c1, 0), e2 = texelFetch(uDirs, c2, 0);
+    vec3 S = mix(oct(e1.xy), oct(e2.xy), f), N = mix(oct(e1.zw), oct(e2.zw), f);
     S = normalize(S - T * dot(S, T)); N = normalize(N - T * dot(N, T));
 
     // Its place in the lock: its own at the root, nearer to its neighbours towards the tip
     float lone = step(5.5, own.z) * step(own.z, 6.5); // single hairs along the hairline
     float shorn = (1.0 - uBeard) * max(uBuzz, 1.0 - smoothstep(0.020, 0.050, len)); // short hair stands evenly, not in tufts
     float w = mix(p1.w, p2.w, f) * uWiden * (1.0 + 0.9 * shorn);
-    w = mix(w, max(w, 0.0056), max(lone * 0.6, edge));
+    w = mix(w, max(w, 0.0056), max(lone * 0.6, edge) * (1.0 - uFine));
     vec4 g = rnd(uint(lock) * 5u + uint(hair % 4) + 5000011u);
     vec2 me = r.yz * 2.0 - 1.0, us = (g.xy * 2.0 - 1.0) * 0.72;
     float gather = mix(0.05, mix(0.72, 0.48, uBeard), g.z) * smoothstep(0.05, 0.85, v) * (1.0 - 0.75 * max(max(lone, edge), shorn));
     vec2 o = mix(me, us, gather);
     float rise = smoothstep(0.0, 0.30, v);
     // Roots of neighbouring locks mix, so that the skin does not show in between
-    vec3 off = S * (o.x * mix(1.05, 0.5, rise) * w);
+    // Short hairs keep their distance: drawn together over a few millimetres each would start with a bend
+    vec3 off = S * (o.x * mix(1.05, mix(0.5, 0.95, shorn), rise) * w);
     off += mix(T * ((o.y * 0.6 - 0.22) * 0.45 * w), N * ((o.y * 0.5 + 0.35) * 0.55 * w), rise);
     // No hair is quite straight, and some go their own way
     float s = v * len;
-    float wob = 0.00045 * smoothstep(0.0, 0.012, s) * (0.4 + 1.2 * q.x) * (1.0 - 0.4 * uBuzz);
+    float wob = 0.00045 * smoothstep(0.0, 0.012, s) * (0.4 + 1.2 * q.x) * (1.0 - 0.4 * uBuzz) * (1.0 - 0.7 * shorn);
     off += S * (wob * sin(s * mix(120.0, 330.0, q.y) + q.z * 6.28)) + N * (wob * sin(s * mix(140.0, 300.0, q.z) + q.x * 6.28));
     off += S * ((g.w + r.z - 1.0) * 0.16 * s * exp(-s / 0.02) * (1.0 - 0.5 * uBeard)); // short hairs fan out
     float wild = step(0.90, q.w) * (q.w - 0.90) * 10.0;
     off += (S * (g.w - 0.5) * 1.6 + S * (r.w - 0.5) + N * (0.35 + 0.65 * r.y)) * (wild * len * 0.12 * t * t);
-    C += off + texelFetch(uRoots, ivec2(int(own.x + 0.5) % 64, int(own.x + 0.5) / 64), 0).xyz * exp(-s / uReach);
+    C += off * (1.0 - uRim) + texelFetch(uRoots, ivec2(int(own.x + 0.5) % 64, int(own.x + 0.5) / 64), 0).xyz * exp(-s / uReach);
 
     float body = 1.0 - smoothstep(uHeadBase.x, uHeadBase.y, C.y);
     mat4 M = uHeadMat * (1.0 - body) + mat4(1.0) * body;
@@ -136,6 +141,10 @@ const VERT = /* glsl */ `
 
     // Thickness: the single hairs along the hairline are the finest
     float real = uThick * mix(0.70, 1.25, r.w) * (1.0 - 0.80 * t * t * uSoft) * mix(1.0, 0.62, max(max(lone, 0.8 * edge), stub));
+    // and where the hair begins they are no thicker for being fewer
+    float grown = smoothstep(0.004, 0.032, s);
+    real *= mix(1.0, mix(0.00006 / uThick, 1.0, grown), edge * uFine);
+    real = mix(real, p1.w * (1.0 - 0.75 * t * t), uRim);
     // One distance for the whole hair, or it would be torn where the choice below changes
     float px = uPixel * distance(cameraPosition, (uHeadMat * vec4(0.0, 0.30, 0.04, 1.0)).xyz);
     float wide = max(real * mix(1.0, 1.2, uSoft), px * mix(0.9, 2.0, uSoft));
@@ -148,7 +157,10 @@ const VERT = /* glsl */ `
     float apart = clamp(1.7 * real / px, 0.40, 1.0);
     float alpha = uSoft > 0.5 ? min(1.0, real / wide * 2.0) * uCover * smoothstep(0.0, 0.08, t) * (1.0 - 0.6 * smoothstep(0.7, 1.0, t)) : 1.0;
     vec3 across = cross(T, V);
-    P += across / max(length(across), 1e-4) * (position.y * 0.5 * wide);
+    // A root is no blunt end
+    float root = mix(1.0, smoothstep(0.0, 0.005, s), uFine * (1.0 - uBuzz) * (1.0 - uSoft));
+    P += across / max(length(across), 1e-4) * (position.y * 0.5 * wide * root);
+    alpha *= mix(1.0, 1.0 - smoothstep(0.55, 1.0, t), uRim);
     vEdge = vec2(position.y, alpha);
 
     // --- Shade of this hair
@@ -157,8 +169,10 @@ const VERT = /* glsl */ `
     // At the hairline light reaches the very roots
     base *= mix(mix(0.74, 1.05, edge), 1.12, smoothstep(0.0, 0.75, v));
     base = mix(base, base * vec3(1.14, 1.0, 0.86), (q.y - 0.5) * 0.7);
+    // So near the skin they take its warm light
+    base *= mix(vec3(1.0), mix(vec3(1.12, 1.0, 0.86), vec3(0.98, 1.0, 1.04), smoothstep(0.02, 0.16, dot(base, vec3(0.30, 0.59, 0.11)))), uRim);
     float turned = smoothstep(tone * 0.80, tone * 0.80 + 0.12, uGray);
-    turned = mix(uGray * sqrt(uGray), turned, 0.70 * apart) * smoothstep(0.0, 0.05, uGray);
+    turned = mix(uGray * sqrt(uGray), turned, mix(0.70 * apart, 0.9, uRim)) * smoothstep(0.0, 0.05, uGray);
     base = mix(base, vec3(0.40, 0.395, 0.385) * mix(0.72, 1.20, q.x), turned * 0.96);
     float lum = dot(base, vec3(0.30, 0.59, 0.11));
     base = mix(base, vec3(lum) * vec3(1.06, 1.0, 0.92), 0.10 + 0.50 * smoothstep(0.03, 0.40, lum));
@@ -170,8 +184,11 @@ const VERT = /* glsl */ `
     // Hairs deep in the lock lie in the shade of the others
     float deep = mix(mix(0.62, 0.42, apart), 1.0, smoothstep(-0.9, 0.7, o.y)) * mix(0.62, 1.0, smoothstep(0.0, 0.30, v));
     deep = mix(deep, 1.0, max(max(stub, 0.85 * edge), 0.45 * uBuzz));
+    // A step darker inwards, where they lead over to the hair of the style, whose roots lie in its shade
+    deep = mix(deep, mix(1.0, 0.52, (1.0 - uBuzz) * smoothstep(0.000034, 0.000066, texelFetch(uPoints, cell(lock, 0), 0).w) * smoothstep(-0.4, 1.0, t)), uRim);
     float open = dot(visP + visN, vec3(1.0 / 6.0));
     float gloss = mix(1.0, 0.25, max(uBuzz * 0.7, smoothstep(0.34, 0.56, open)));
+    gloss *= mix(1.0, 0.45, uRim);
     float sinV = dot(T, V);
     float jitter = (q.z - 0.5) * 0.34 * apart + (own.w - 0.5) * 0.10;
     vec3 col = vec3(0.0);
@@ -195,6 +212,7 @@ const VERT = /* glsl */ `
       + vec3(0.42, 0.47, 0.56) * visN.x * (0.50 - 0.50 * N.x)
       + vec3(0.44, 0.41, 0.38) * visP.x * (0.50 + 0.50 * N.x)
       + vec3(0.36, 0.38, 0.42) * visN.z * (0.50 - 0.50 * N.z);
+    amb = mix(amb, dot(amb, vec3(1.0 / 3.0)) * vec3(1.05, 1.0, 0.94), uRim);
     col += amb * uEnv * (bodyCol * 0.62 + vec3(0.010) * pow(1.0 - abs(sinV), 3.0));
     vCol = col * deep;
 
@@ -228,7 +246,7 @@ const texture = (data, w, h, type, filter = THREE.NearestFilter) => {
  * @param g the groom as parsed: n locks of k points
  * @param shared uniforms of all styles, `own` those of this one
  */
-export function createStrands(g, shared, own, { beard, buzz, single, hairs }) {
+export function createStrands(g, shared, own, { beard, buzz, single, hairs, rim, fine }) {
   const { n, k } = g;
   const per = Math.floor(TEX_W / k), rows = Math.ceil(n / per), cells = TEX_W * rows;
   const points = new Float32Array(cells * 4), dirs = new Uint8Array(cells * 4);
@@ -252,7 +270,7 @@ export function createStrands(g, shared, own, { beard, buzz, single, hairs }) {
   const pointTex = texture(points, TEX_W, rows, THREE.FloatType);
 
   const full = single ? 1 : hairs ?? Math.max(4, Math.round(120000 / n)); // of a lock; the groom says it for scalp hair
-  const steps = beard || buzz ? 6 : k > 11 ? 18 : 10;
+  const steps = rim ? (k > 5 ? 14 : 6) : beard || buzz ? 6 : k > 20 ? 28 : k > 11 ? 18 : 10;
   const geom = new THREE.InstancedBufferGeometry();
   const pos = [], index = [];
   for (let j = 0; j < steps; j++) {
@@ -271,7 +289,7 @@ export function createStrands(g, shared, own, { beard, buzz, single, hairs }) {
     uK: { value: k }, uN: { value: n }, uShown: { value: n }, uHairs: { value: full }, uWiden: { value: 1 },
     uReach: { value: beard ? 1e6 : 0.025 }, uPixel: { value: 0.0005 },
     uThick: { value: 0 },
-    uBeard: { value: beard ? 1 : 0 }, uBuzz: { value: buzz ? 1 : beard ? 0.8 : 0 },
+    uBeard: { value: beard ? 1 : 0 }, uBuzz: { value: buzz ? 1 : beard ? 0.8 : 0 }, uRim: { value: rim ? 1 : 0 }, uFine: { value: fine ? 1 : 0 },
   };
   const make = (soft) => {
     const mat = new THREE.ShaderMaterial({
@@ -297,7 +315,7 @@ export function createStrands(g, shared, own, { beard, buzz, single, hairs }) {
     };
     return mesh;
   };
-  const meshes = [make(false), make(true)];
+  const meshes = rim ? [make(true)] : [make(false), make(true)];
 
   return {
     meshes,

@@ -155,7 +155,7 @@ export function createSkinMaterial(textures = {}, opts = {}) {
     envMapIntensity: 0.66,
   });
 
-  material.customProgramCacheKey = () => 'avatar-studio-skin-v24';
+  material.customProgramCacheKey = () => 'avatar-studio-skin-v26';
   // By default the far sides cast the shadow, and light leaked in where the nose rests on the lip
   material.shadowSide = THREE.FrontSide;
   material.defines = { ...material.defines, SHADOW_LEANS: '' }; // see softboxShadow in scene.js
@@ -680,8 +680,14 @@ export function createSkinMaterial(textures = {}, opts = {}) {
 
         // 6b. The scalp under the hair: in its shade where some of it covers the skin, and dark as its roots where all does.
         // Between the hairs of a thin edge the skin is skin: on photos there is no tone of its own
-        vec2 hairOver = texture2D(uHairShade, vSkinUv).rg * (1.0 - mouthSockMask);
+        vec3 hairOver = texture2D(uHairShade, vSkinUv).rgb * (1.0 - mouthSockMask);
+        #ifdef HAIR_PAINTED
+          // A GLB has no single hairs along the hairline: their tone is in its skin
+          hairOver.r = max(hairOver.r, hairOver.b * 0.72);
+        #endif
         float scalpUnder = hairOver.r * uHairlineTint;
+        // The hairs of the hairline take a little of the light from the skin between them
+        baseCol *= 1.0 - vec3(0.10, 0.13, 0.15) * hairOver.b;
         if (scalpUnder > 0.005) {
           float hairLum = dot(uHairColor, vec3(0.2126, 0.7152, 0.0722));
           vec3 effHairCol = mix(uHairColor, vec3(mix(0.42, 0.78, hairLum)), clamp(uHairGray, 0.0, 1.0));
@@ -1117,6 +1123,7 @@ export function createSkinMaterial(textures = {}, opts = {}) {
   /** The same colours without light, drawn flat in the UV map (for the GLB). */
   function createFlatMaterial() {
     const flat = new THREE.MeshBasicMaterial({ side: THREE.DoubleSide, toneMapped: false, depthTest: false });
+    flat.defines = { HAIR_PAINTED: '' };
     flat.customProgramCacheKey = () => `${material.customProgramCacheKey()}-flat`;
     flat.onBeforeCompile = (shader) => {
       material.onBeforeCompile(shader);

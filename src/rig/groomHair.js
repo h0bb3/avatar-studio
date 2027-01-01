@@ -181,6 +181,7 @@ const DEPTH_FRAG = /* glsl */ `
 
 // ---------------------------------------------------------------------------
 // AGR1: header, then arrays per point (positions, sides, normals, widths, visibility)
+// AGH1: the single hairs of a hairline. All but the positions is given once for each hair
 // ---------------------------------------------------------------------------
 function octDecode(src, o, out, w) {
   let x = src[o] / 127, y = src[o + 1] / 127;
@@ -198,15 +199,23 @@ const ROOT_REACH = 0.025; // metres of hair over which a root's own movement die
 
 function parseGroom(buf, reach) {
   const dv = new DataView(buf);
-  if (String.fromCharCode(...new Uint8Array(buf, 0, 4)) !== 'AGR1') throw new Error('Not a hair groom');
+  const kind = String.fromCharCode(...new Uint8Array(buf, 0, 4));
+  if (kind !== 'AGR1' && kind !== 'AGH1') throw new Error('Not a hair groom');
   const n = dv.getUint32(4, true), k = dv.getUint32(8, true), m = n * k;
   const f = Array.from({ length: 7 }, (_, i) => dv.getFloat32(12 + i * 4, true));
   let off = 40;
   const take = (C, count) => { const a = new C(buf, off, count); off += a.byteLength; return a; };
   const q = take(Uint16Array, m * 3);
   const rootVert = take(Uint16Array, n);
-  const side = take(Int8Array, m * 2), nrm = take(Int8Array, m * 2);
-  const width = take(Uint8Array, m), vis = take(Uint8Array, m * 6), tile = take(Uint8Array, n);
+  const perPoint = (C, size) => {
+    if (kind === 'AGR1') return take(C, m * size);
+    const one = take(C, n * size), all = new C(m * size);
+    for (let c = 0; c < n; c++) for (let j = 0; j < k; j++) for (let a = 0; a < size; a++) all[(c * k + j) * size + a] = one[c * size + a];
+    return all;
+  };
+  const side = perPoint(Int8Array, 2), nrm = perPoint(Int8Array, 2);
+  const width = perPoint(Uint8Array, 1), vis = perPoint(Uint8Array, 6);
+  const tile = kind === 'AGR1' ? take(Uint8Array, n) : new Uint8Array(n).fill(7);
 
   const centers = new Float32Array(m * 3);
   for (let i = 0; i < m; i++) {
@@ -328,14 +337,14 @@ export function createGroomHair({ beard = false } = {}) {
     uLightCol: { value: [new THREE.Color(2, 2, 2), new THREE.Color(1, 1, 1), new THREE.Color(1, 1, 1)] },
   };
 
-  function makeRecord(entry, buf, shade) {
+  function makeRecord(entry, buf, shade, rimBuf) {
     const g = parseGroom(buf, reach);
     const rows = Math.ceil(g.roots.length / ROOT_W);
     const rootTex = new THREE.DataTexture(new Float32Array(ROOT_W * rows * 4), ROOT_W, rows, THREE.RGBAFormat, THREE.FloatType);
     rootTex.needsUpdate = true;
     const own = { uRoots: { value: rootTex }, uWidth: { value: g.maxWidth } };
     const uniforms = { ...shared, ...own };
-    const strands = createStrands(g, shared, own, { beard, buzz: entry.id === 'buzz', single: entry.id === 'stubble', hairs: entry.hairs });
+    const strands = createStrands(g, shared, own, { beard, buzz: entry.id === 'buzz' || entry.rimOf === 'buzz', single: entry.id === 'stubble' || entry.rimOf, rim: entry.rimOf, fine: !!rimBuf, hairs: entry.hairs });
     // The locks as flat cards: never seen, but they cast the shadow and go into a GLB
     const mesh = new THREE.Mesh(g.geom, new THREE.MeshBasicMaterial({ colorWrite: false, depthWrite: false, depthTest: false }));
     mesh.name = beard ? 'beardCardsCore' : 'hairCardsCore';
@@ -347,7 +356,9 @@ export function createGroomHair({ beard = false } = {}) {
     mesh.add(...strands.meshes);
     mesh.userData = { assetId: entry.id, bakeExport: () => ({ geometry: bakeGeometry(rec), atlas: atlas.image }) };
     group.add(mesh);
+    if (entry.rimOf) { mesh.castShadow = false; mesh.userData.exportSkip = true; }
     const rec = { id: entry.id, ...g, shade, mesh, strands, own, at: new Float32Array(g.centers.length), bind: null, version: -1, pose: -1 };
+    if (rimBuf) rec.rim = makeRecord({ id: `${entry.id}-rim`, rimOf: entry.id }, rimBuf, null);
     return rec;
   }
 
@@ -358,8 +369,9 @@ export function createGroomHair({ beard = false } = {}) {
       const locks = fetch(`./assets/hair/${entry.bin}`)
         .then((r) => { if (!r.ok) throw new Error(`HTTP ${r.status} for ${entry.bin}`); return r.arrayBuffer(); });
       const shade = entry.shade ? new THREE.TextureLoader().loadAsync(`./assets/hair/${entry.shade}`) : null;
-      records.set(id, Promise.all([locks, shade])
-        .then(([buf, map]) => { const rec = makeRecord(entry, buf, map); records.set(id, rec); return rec; })
+      const rim = entry.rim ? fetch(`./assets/hair/${entry.rim}`).then((r) => r.arrayBuffer()) : null;
+      records.set(id, Promise.all([locks, shade, rim])
+        .then(([buf, map, rimBuf]) => { const rec = makeRecord(entry, buf, map, rimBuf); records.set(id, rec); return rec; })
         .catch((err) => {
           console.error('[Hair] Could not load', id, err);
           setTimeout(() => records.delete(id), 5000); // then it may be tried again
@@ -417,12 +429,12 @@ export function createGroomHair({ beard = false } = {}) {
 
   function show(rec, model) {
     const ver = model.getIdentityVersion();
-    if (rec && rec.version !== ver) { fit(rec, model); rec.version = ver; }
+    if (rec && rec.version !== ver) { fit(rec, model); if (rec.rim) fit(rec.rim, model); rec.version = ver; }
     const pose = model.getDeformVersion();
-    if (rec && rec.pose !== pose) { followSkin(rec, model); rec.pose = pose; }
+    if (rec && rec.pose !== pose) { followSkin(rec, model); if (rec.rim) followSkin(rec.rim, model); rec.pose = pose; }
     if (shown === rec) return;
-    if (shown) shown.mesh.visible = false;
-    if (rec) rec.mesh.visible = true;
+    for (const r of [shown, shown?.rim]) if (r) r.mesh.visible = false;
+    for (const r of [rec, rec?.rim]) if (r) r.mesh.visible = true;
     shown = rec;
   }
 
@@ -474,6 +486,7 @@ export function createGroomHair({ beard = false } = {}) {
     rec.strands.setDensity(cards, widen);
     pace.tick();
     rec.strands.setShare(pace.share);
+    if (rec.rim) { rec.rim.strands.setDensity(Math.round(rec.rim.n * (1 - 0.5 * thin)), 1); rec.rim.strands.setShare(1); }
     shared.uCover.value = 1 - 0.25 * thin + 0.10 * thick;
   }
 
