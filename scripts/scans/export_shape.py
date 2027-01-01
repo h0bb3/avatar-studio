@@ -296,9 +296,10 @@ def main():
     normals = compute_vertex_normals(T, m['triangles'].astype(np.int32))
     meta, vectors = build_semantic_sliders(T, normals, basis, m['mirror_indices'].astype(np.int32), groups)
     vectors['gender'] = [round(float(c), 6) for c in gender]
-    # Age bends (learn_age.py), and `reads` tells how old a head looks: a random face keeps the age it is given
+    # Age bends (learn_age.py), and `reads` tells how old a head looks: a random face keeps the age it is given. Lips grow
+    # thinner with age: so many steps of their own slider, whose curve does not draw the mouth in
     vectors['age'] = [round(float(c), 6) for c in way]
-    age = {'bend': [round(float(c), 6) for c in bend], 'reads': [round(float(c), 6) for c in reads]}
+    age = {'lips': round(LIPS_AGING / STEP, 3), 'bend': [round(float(c), 6) for c in bend], 'reads': [round(float(c), 6) for c in reads]}
     # The lips get modes of their own after the learned ones: the learned ones cannot thin the lips without drawing the
     # mouth back, since that is what thin-lipped people have. Each of the four changes one measure of OWN by one mm on
     # the average head and leaves the other three alone.
@@ -319,8 +320,7 @@ def main():
     mir = m['mirror_indices']
     height = [lip_height((b + b[mir] * [-1, 1, 1]) / 2) for b in basis]
     vectors['lipFullness'] = [0.] * K + [round(float(STEP * v / u), 6) for v, u in zip([1, *line], unit)]
-    # Lips grow thinner with age. That goes along the slider's own curve, which does not draw the mouth in
-    lips = {'aging': round(LIPS_AGING / STEP, 3), 'mean': round(float(lip_height(mean)), 3), 'step': STEP, 'reach': REACH, 'modes': list(range(K, K + len(pure))),
+    lips = {'mean': round(float(lip_height(mean)), 3), 'step': STEP, 'reach': REACH, 'modes': list(range(K, K + len(pure))),
             'height': [round(float(c), 6) for c in height], 'bend': [0.] * (K + 1) + [round(float(v / u), 7) for v, u in zip(curve, unit[1:])],
             'keep': [[round(float(c), 5) for c in row] for row in keep / unit[:, None]], **rows}
     K = len(basis)

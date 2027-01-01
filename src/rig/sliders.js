@@ -52,14 +52,17 @@ export function keepLips(raw, change, lips) {
   });
 }
 
-/** What the sliders but the lips add to a head. Women and men differ in their lips, so the sex is not taken back. */
+/**
+ * What the sliders but the lips add to a head. Women and men differ in their lips, so the sex is not taken back.
+ * Without `age` (the photo fit) that slider does nothing.
+ */
 export function plainSliders(values, { sliderDefs, sliderVectors, lips, age }) {
   const out = new Float64Array(lips.height.length);
   const change = new Float64Array(lips.modes[0]);
   for (const { id } of sliderDefs) {
     const v = Number(values[id]) || 0;
     const vec = sliderVectors[id];
-    if (!v || !vec || id === 'lipFullness') continue;
+    if (!v || !vec || id === 'lipFullness' || (id === 'age' && !age)) continue;
     const to = id === 'gender' ? out : change;
     for (let k = 0; k < Math.min(to.length, vec.length); k++) to[k] += v * vec[k] + (id === 'age' ? v * v * age.bend[k] : 0);
   }
@@ -71,5 +74,6 @@ export function plainSliders(values, { sliderDefs, sliderVectors, lips, age }) {
 export function addSliders(raw, values, data) {
   const plain = plainSliders(values, data);
   for (let k = 0; k < Math.min(raw.length, plain.length); k++) raw[k] += plain[k];
-  moveLips(raw, (Number(values.lipFullness) || 0) + (Number(values.age) || 0) * data.lips.aging, data.sliderVectors, data.lips);
+  const aged = data.age ? (Number(values.age) || 0) * data.age.lips : 0; // lips grow thinner with age
+  moveLips(raw, (Number(values.lipFullness) || 0) + aged, data.sliderVectors, data.lips);
 }
